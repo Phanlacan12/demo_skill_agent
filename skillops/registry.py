@@ -1,4 +1,5 @@
 """Lớp bọc MLflow Skill Registry cho một skill (tên lấy từ Settings)."""
+
 import tempfile
 from pathlib import Path
 
@@ -29,7 +30,7 @@ class SkillRegistry(metaclass=Singleton):
         rel = rel.relative_to(self.settings.root) if rel.is_relative_to(self.settings.root) else rel
         with log_duration(log, "registry.register", "Đã đăng ký skill vào kho", skill_dir=str(rel)) as f:
             sv = mlflow.genai.register_skill(source=str(skill_dir), name=self.name, status=status)
-            f.update(skill_uri=self.uri(sv.version), status=str(sv.status), digest=sv.digest[:12])
+            f.update(skill_uri=self.uri(sv.version), status=str(sv.status), digest=(sv.digest or "")[:12])
         return sv
 
     def get(self, version: int) -> SkillVersion:
@@ -46,8 +47,9 @@ class SkillRegistry(metaclass=Singleton):
     def pull(self, version: int) -> Path:
         """Tải một version về thư mục tạm; MLflow kiểm digest khi tải."""
         dest = Path(tempfile.mkdtemp(prefix="skillpull_")) / self.name
-        with log_duration(log, "registry.pull", "Đã tải skill từ kho", level="debug",
-                          skill_uri=self.uri(int(version)), dest=str(dest)):
+        with log_duration(
+            log, "registry.pull", "Đã tải skill từ kho", level="debug", skill_uri=self.uri(int(version)), dest=str(dest)
+        ):
             return Path(mlflow.genai.pull(self.uri(int(version)), destination=dest))
 
     def set_tags(self, version: int, tags: dict) -> None:

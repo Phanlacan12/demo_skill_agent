@@ -1,0 +1,5 @@
+[flake8]
+# cùng line-length với black / isort trong pyproject.toml
+max-line-length = 120
+# E203, W503: black format khác pycodestyle ở hai điểm này
+extend-ignore = E203, W503

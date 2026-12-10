@@ -1,4 +1,5 @@
 """Cấu hình đọc từ .env (biến môi trường đã set sẵn trong shell được ưu tiên hơn)."""
+
 import os
 from pathlib import Path
 
@@ -7,6 +8,13 @@ from dotenv import load_dotenv
 from skillops.utils import Singleton
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# ===== Tên model của agent (đặt bằng biến môi trường SKILL_MODEL trong .env) =====
+# Giá trị đặc biệt: dùng model giả lập skillops/offline_model.py, không cần API key.
+# Giá trị khác là tên model LangChain dạng "<provider>:<model>", vd "anthropic:claude-sonnet-4-5".
+OFFLINE_MODEL = "offline"
+# Dùng khi .env không đặt SKILL_MODEL
+DEFAULT_SKILL_MODEL = OFFLINE_MODEL
 
 
 class Settings(metaclass=Singleton):
@@ -23,7 +31,7 @@ class Settings(metaclass=Singleton):
         self.experiment = os.getenv("MLFLOW_EXPERIMENT_NAME", "skill-phan-loai-van-ban")
         self.skill_name = os.getenv("MLFLOW_SKILL_NAME", "phan-loai-van-ban")
         self.skill_alias = os.getenv("MLFLOW_SKILL_ALIAS", "prod")
-        self.skill_model = os.getenv("SKILL_MODEL", "offline")
+        self.skill_model = os.getenv("SKILL_MODEL", DEFAULT_SKILL_MODEL)
         self.log_level = os.getenv("LOG_LEVEL", "INFO")
         self.log_format = os.getenv("LOG_FORMAT", "text")
 
@@ -34,12 +42,18 @@ class Settings(metaclass=Singleton):
 
     def as_log_fields(self) -> dict:
         """Các trường an toàn để ghi log (không có mật khẩu)."""
-        return {"tracking_uri": self.tracking_uri, "experiment": self.experiment, "skill": self.skill_uri(),
-                "model": self.skill_model}
+        return {
+            "tracking_uri": self.tracking_uri,
+            "experiment": self.experiment,
+            "skill": self.skill_uri(),
+            "model": self.skill_model,
+        }
 
     def __repr__(self) -> str:
-        return (f"Settings(tracking_uri={self.tracking_uri!r}, experiment={self.experiment!r}, "
-                f"skill={self.skill_uri()!r}, model={self.skill_model!r})")
+        return (
+            f"Settings(tracking_uri={self.tracking_uri!r}, experiment={self.experiment!r}, "
+            f"skill={self.skill_uri()!r}, model={self.skill_model!r})"
+        )
 
 
 settings = Settings()  # import skillops.config là đã nạp .env

@@ -1,4 +1,5 @@
 """Metaclass Singleton dùng chung, an toàn khi nhiều thread cùng khởi tạo."""
+
 import threading
 
 

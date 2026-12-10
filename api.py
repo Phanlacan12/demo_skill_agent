@@ -1,4 +1,5 @@
 """API phục vụ skill đang mang alias @prod trên MLflow Skill Registry."""
+
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -35,12 +36,18 @@ async def request_log(request: Request, call_next):
         try:
             response = await call_next(request)
         except Exception:
-            log.exception("http.request.failed", "Request lỗi", **fields,
-                          duration_ms=round((time.perf_counter() - t0) * 1000, 1))
+            log.exception(
+                "http.request.failed", "Request lỗi", **fields, duration_ms=round((time.perf_counter() - t0) * 1000, 1)
+            )
             raise
         level = "warning" if response.status_code >= 400 else "info"
-        getattr(log, level)("http.request", "", **fields, status=response.status_code,
-                            duration_ms=round((time.perf_counter() - t0) * 1000, 1))
+        getattr(log, level)(
+            "http.request",
+            "",
+            **fields,
+            status=response.status_code,
+            duration_ms=round((time.perf_counter() - t0) * 1000, 1),
+        )
         response.headers["X-Request-ID"] = request_id
         return response
 

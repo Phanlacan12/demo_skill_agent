@@ -1,4 +1,5 @@
 """Phục vụ bản skill đang mang alias @prod (dùng trong API)."""
+
 import threading
 from dataclasses import dataclass
 
@@ -30,8 +31,7 @@ class SkillService(metaclass=Singleton):
         self._reload_lock = threading.Lock()
 
     def reload(self) -> LoadedSkill:
-        with self._reload_lock, log_duration(log, "service.reload", "Đã nạp bản @prod",
-                                             skill=self.registry.uri()) as f:
+        with self._reload_lock, log_duration(log, "service.reload", "Đã nạp bản @prod", skill=self.registry.uri()) as f:
             # phân giải alias -> version trước rồi pull đúng version đó, để thông tin trả về khớp nội dung đã nạp
             sv = self.registry.get_by_alias()
             if sv is None:
@@ -50,12 +50,23 @@ class SkillService(metaclass=Singleton):
         loaded = self.current  # chụp một lần cho cả request
         result = {**loaded.agent.invoke(text), "skill_version": loaded.version}
         # văn bản của người dùng có thể nhạy cảm: INFO chỉ ghi độ dài, nội dung rút gọn chỉ có ở DEBUG
-        log.info("service.classify", "Đã phân loại văn bản", skill_version=loaded.version, text_len=len(text),
-                 don_vi=result.get("don_vi"), valid_json=result.get("valid_json"))
+        log.info(
+            "service.classify",
+            "Đã phân loại văn bản",
+            skill_version=loaded.version,
+            text_len=len(text),
+            don_vi=result.get("don_vi"),
+            valid_json=result.get("valid_json"),
+        )
         log.debug("service.classify.input", "Văn bản đầu vào", text=preview(text))
         return result
 
     def info(self) -> dict:
         loaded = self.current
-        return {"skill": self.registry.uri(), "tracking_uri": self.registry.settings.tracking_uri,
-                "version": loaded.version, "skill_version": loaded.skill_version, "digest": loaded.digest}
+        return {
+            "skill": self.registry.uri(),
+            "tracking_uri": self.registry.settings.tracking_uri,
+            "version": loaded.version,
+            "skill_version": loaded.skill_version,
+            "digest": loaded.digest,
+        }

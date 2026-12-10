@@ -1,5 +1,5 @@
 # dùng chung project (và volume hisl_source_*) với stack đang chạy, dù chạy compose từ thư mục nào
-name: hisl_source
+name: skill_registry
 
 services:
   postgres:

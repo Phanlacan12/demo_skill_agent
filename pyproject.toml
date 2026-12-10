@@ -1,0 +1,42 @@
+# Cấu hình công cụ dev (make style / make test). flake8 không đọc file này: xem .flake8
+
+[tool.black]
+line-length = 120
+target-version = ["py311"]
+
+[tool.isort]
+profile = "black"
+line_length = 120
+known_first_party = ["skillops"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+explicit_package_bases = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.pylint.main]
+py-version = "3.11"
+init-hook = "import sys; sys.path[:0] = ['.', 'tests']"
+
+[tool.pylint.format]
+max-line-length = 120
+
+[tool.pylint."messages control"]
+disable = [
+    "missing-module-docstring",
+    "missing-class-docstring",
+    "missing-function-docstring",
+    "too-few-public-methods",
+    "import-outside-toplevel",  # import trễ có chủ đích: mlflow/deepagents/uvicorn nặng, chỉ nạp khi cần
+    "redefined-outer-name",     # cách dùng fixture chuẩn của pytest
+]
+
+[tool.pylint.design]
+max-args = 6
+max-locals = 25
+max-attributes = 10

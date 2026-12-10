@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kết quả phân loại văn bản đến",
+  "type": "object",
+  "required": ["don_vi", "ly_do"],
+  "additionalProperties": false,
+  "properties": {
+    "don_vi": {"type": "string", "description": "Tên đơn vị xử lý, lấy đúng như trong assets/bang-dinh-tuyen.json"},
+    "ly_do": {"type": "string", "description": "Các từ khóa đã khớp, cách nhau bằng dấu phẩy; hoặc lý do dùng đơn vị mặc định"}
+  }
+}

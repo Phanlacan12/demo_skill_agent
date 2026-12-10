@@ -1,0 +1,81 @@
+# dùng chung project (và volume hisl_source_*) với stack đang chạy, dù chạy compose từ thư mục nào
+name: hisl_source
+
+services:
+  postgres:
+    image: postgres:15
+    container_name: mlflow_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: mlflow
+      POSTGRES_PASSWORD: mlflow
+      POSTGRES_DB: mlflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  minio:
+    # minio/minio đã bị gỡ khỏi Docker Hub (quay.io/minio cũng chặn pull ẩn danh) → dùng bản build của Chainguard
+    image: cgr.dev/chainguard/minio:latest
+    container_name: mlflow_minio
+    # image Chainguard chạy user nonroot; volume mới tạo thuộc root → chạy root cho môi trường dev local
+    user: root
+    command: server /data --console-address ":9001"
+    restart: always
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  mlflow:
+    image: python:3.11
+    container_name: mlflow_server
+    restart: always
+    depends_on:
+      - postgres
+      - minio
+    ports:
+      # cổng 5000 trên macOS bị AirPlay Receiver (ControlCenter) chiếm → mở ra máy ở 5001
+      - "5001:5000"
+    environment:
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_DEFAULT_REGION: us-east-1
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+    # Tạo bucket 'mlflow' bằng boto3 (thay cho service create-bucket dùng minio/mc, image này cũng đã bị gỡ)
+    command:
+      - bash
+      - -c
+      - |
+        pip install --no-cache-dir "mlflow[genai,db]==3.18.1" boto3 &&
+        python - <<'PY'
+        import time, boto3
+        s3 = boto3.client("s3", endpoint_url="http://minio:9000")
+        for _ in range(30):
+            try:
+                if "mlflow" not in [b["Name"] for b in s3.list_buckets().get("Buckets", [])]:
+                    s3.create_bucket(Bucket="mlflow")
+                print("bucket mlflow ready")
+                break
+            except Exception as e:
+                print("waiting for minio:", e)
+                time.sleep(2)
+        PY
+        # nâng schema Postgres khi đổi phiên bản mlflow (idempotent, không đổi gì nếu đã mới nhất)
+        mlflow db upgrade postgresql://mlflow:mlflow@postgres:5432/mlflow &&
+        exec mlflow server \
+          --backend-store-uri postgresql://mlflow:mlflow@postgres:5432/mlflow \
+          --default-artifact-root s3://mlflow \
+          --serve-artifacts \
+          --artifacts-destination s3://mlflow \
+          --host 0.0.0.0 \
+          --port 5000
+
+volumes:
+  postgres_data:
+  minio_data:

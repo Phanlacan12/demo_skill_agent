@@ -1,0 +1,31 @@
+{
+  "mac_dinh": "Văn phòng",
+  "don_vi": [
+    {
+      "ten": "Phòng Tài chính - Kế toán",
+      "tu_khoa": [
+        "kinh phí",
+        "thanh toán",
+        "quyết toán",
+        "ngân sách"
+      ]
+    },
+    {
+      "ten": "Phòng Tổ chức - Nhân sự",
+      "tu_khoa": [
+        "tuyển dụng",
+        "bổ nhiệm",
+        "nghỉ phép",
+        "đào tạo"
+      ]
+    },
+    {
+      "ten": "Văn phòng",
+      "tu_khoa": [
+        "hội nghị",
+        "lịch công tác",
+        "văn thư"
+      ]
+    }
+  ]
+}

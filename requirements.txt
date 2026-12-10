@@ -1,0 +1,9 @@
+deepagents>=0.7
+# khớp phiên bản mlflow server trong docker-compose.yml
+mlflow==3.18.1
+boto3
+python-dotenv
+fastapi
+uvicorn
+pandas
+pyyaml

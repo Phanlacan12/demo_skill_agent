@@ -1,0 +1,9 @@
+{
+  "mac_dinh": "Văn phòng",
+  "don_vi": [
+    {"ten": "Phòng Tài chính - Kế toán", "tu_khoa": ["kinh phí", "thanh toán", "quyết toán", "ngân sách", "tạm ứng", "chi phí"]},
+    {"ten": "Phòng Tổ chức - Nhân sự", "tu_khoa": ["tuyển dụng", "bổ nhiệm", "nghỉ phép", "đào tạo", "khen thưởng"]},
+    {"ten": "Phòng Kỹ thuật - CNTT", "tu_khoa": ["sự cố", "hệ thống", "mạng", "máy chủ", "phần mềm", "an toàn thông tin"]},
+    {"ten": "Văn phòng", "tu_khoa": ["hội nghị", "lịch công tác", "văn thư"]}
+  ]
+}

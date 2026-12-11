@@ -489,17 +489,29 @@ và lệnh `deploy` (cần extra `[deploy]` và Redis: service `redis` trong `do
 chỉ mở 127.0.0.1); client chỉ gọi gateway:
 
 ```mermaid
-flowchart LR
-    C["Client"] --> G["gateway :8000<br/>đọc routing trong Redis"]
-    G -->|"stable"| A1["API v2 :8101<br/>ghim version 2"]
-    G -.->|"canary x%"| A2["API v3 :8102<br/>ghim version 3"]
-    D["skillops deploy"] -->|"dựng, kiểm tra, tắt"| A1
-    D --> A2
-    D -->|"đổi routing"| R[("Redis")]
-    G --> R
-    A1 -->|"heartbeat"| R
-    A2 -->|"heartbeat"| R
+flowchart TB
+    C["Client"] -->|"POST /v1/classify"| G["Gateway :8000"]
+    subgraph APIS["Tiến trình API: mỗi version một tiến trình, chỉ mở cho máy nội bộ"]
+        direction LR
+        OLD["API v2 · bản đang chạy<br/>cổng 8101 · ghim version 2"]
+        NEW["API v3 · bản mới<br/>cổng 8102 · ghim version 3"]
+    end
+    G -->|"stable: phần traffic còn lại"| OLD
+    G -.->|"canary: x% traffic"| NEW
+    G -->|"mỗi request: đọc routing,<br/>đếm request đang chạy và lỗi"| R[("Redis<br/>trạng thái service")]
+    OLD -.->|"heartbeat 5s"| R
+    NEW -.->|"heartbeat 5s"| R
+    D["skillops deploy"] -->|"① bật, health check, smoke test"| NEW
+    D -->|"② đổi routing"| R
+    D -->|"③ chờ request cũ xong, tắt"| OLD
 ```
+
+Đọc sơ đồ:
+
+- **Đường request**: Client → Gateway → API. Gateway hỏi Redis xem bản nào đang nhận traffic rồi chuyển tiếp.
+  Với `bluegreen` không có nhánh canary: toàn bộ traffic đi tới một bản.
+- **Đường triển khai**: lệnh `deploy` chạy theo thứ tự ① → ② → ③. Bản mới hỏng ở ① thì dừng luôn, không có ② và ③.
+- **Heartbeat** (nét đứt tới Redis): mỗi API tự báo còn sống. `status` dùng nó để phát hiện API đã chết.
 
 ```bash
 skillops gateway                          # điểm vào cố định (deploy.gateway_port, mặc định 8000)

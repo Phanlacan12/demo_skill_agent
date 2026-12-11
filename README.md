@@ -217,6 +217,7 @@ skillops [--config skillops.yaml] <lệnh>     # hoặc: python -m skillops ...
 | `register --skill <thư mục>` | Đăng ký thành version mới (draft, `stage=candidate`) | số version |
 | `eval --version <n>` | Tải version `<n>` về, chấm, ghi điểm lên tag của version | `run_id` |
 | `promote --version <n>` | Xét duyệt `<n>` lên alias (mục 11) | |
+| `gateway`, `deploy`, `rollback`, `status`, `undeploy` | Triển khai qua gateway (mục 12) | JSON (trừ `gateway`) |
 | `all --skill <thư mục>` | `register` + `eval --version` + `promote` | |
 | `serve [--host] [--port]` | Bật API (lớp trong `api.class`) | |
 
@@ -480,7 +481,61 @@ mlflow skills pull skills:/phan-loai-van-ban/2 -d /tmp/skill-v2
 **Quay lại bản cũ**: `skillops promote --version <bản cũ>` với gate / compare_metric cho phép, hoặc đặt alias
 bằng MLflow, rồi gọi `/admin/reload`.
 
-## 12. Dùng model thật
+## 12. Triển khai qua gateway (blue-green, canary)
+
+`promote` chỉ chuyển alias trong kho. Muốn bản `@prod` mới phục vụ người dùng **không gián đoạn** thì dùng gateway
+và lệnh `deploy` (cần extra `[deploy]` và Redis: service `redis` trong `docker-compose.yml`). Mỗi version được
+đóng gói thành **một tiến trình API riêng** (`skillops serve` ghim version, cổng trong `deploy.api_port_range`,
+chỉ mở 127.0.0.1); client chỉ gọi gateway:
+
+```mermaid
+flowchart LR
+    C["Client"] --> G["gateway :8000<br/>đọc routing trong Redis"]
+    G -->|"stable"| A1["API v2 :8101<br/>ghim version 2"]
+    G -.->|"canary x%"| A2["API v3 :8102<br/>ghim version 3"]
+    D["skillops deploy"] -->|"dựng, kiểm tra, tắt"| A1
+    D --> A2
+    D -->|"đổi routing"| R[("Redis")]
+    G --> R
+    A1 -->|"heartbeat"| R
+    A2 -->|"heartbeat"| R
+```
+
+```bash
+skillops gateway                          # điểm vào cố định (deploy.gateway_port, mặc định 8000)
+skillops deploy                           # chiến lược lấy từ deploy.strategy
+skillops deploy --strategy canary         # ghi đè chiến lược cho lần này
+skillops deploy --version 7               # một version cụ thể thay vì @prod
+skillops rollback                         # dựng lại version phục vụ trước đó
+skillops status                           # JSON trạng thái service (cũng có ở GET /gateway/status)
+skillops undeploy                         # tắt mọi API đã deploy
+```
+
+`deploy` lần lượt: lấy khóa `lock:rollout` (mỗi lúc một lần triển khai) → bật tiến trình API mới, log ra
+`<deploy.log_dir>/<deploy_id>.log` → chờ `/health` trả đúng **version và digest** như trong kho → smoke test
+`deploy.smoke_samples` câu đầu của goldset → chuyển traffic (`bluegreen`: 100% một lần; `canary`: theo
+`deploy.canary.steps`, lỗi vượt `max_error_rate` thì rút lại) → chờ request đang chạy trên bản cũ xong → tắt bản
+cũ. **Bản mới chưa đạt thì bản cũ không bị đụng tới**; mã thoát 1, routing giữ nguyên.
+
+Cấu hình trong mục `deploy:` của YAML:
+
+```yaml
+deploy:
+  redis_url: ${REDIS_URL:-redis://localhost:6379/0}
+  strategy: bluegreen          # bluegreen | canary
+  gateway_port: 8000
+  api_port_range: 8101-8199
+  canary: {steps: [10, 50, 100], step_interval_s: 30, max_error_rate: 0.05, min_requests: 5}
+  health_timeout_s: 120
+  smoke_samples: 3
+  drain_timeout_s: 30
+  log_dir: logs
+```
+
+Tiến trình API do `deploy` dựng được ghim version: `POST /admin/reload` trả `409`, mỗi 5 giây gửi heartbeat vào
+Redis. Hook `smoke_request(cfg, text)` của `SkillAPI` đổi body smoke test khi `request_model` khác mặc định.
+
+## 13. Dùng model thật
 
 Mặc định `agent.model: offline` dùng **model giả lập** (`skillops/offline_model.py`), không cần API key: nó làm
 đúng các bước của agent thật (đọc `SKILL.md`, gọi `execute` chạy script mà SKILL.md chỉ tới, trả kết quả), nên
@@ -494,7 +549,7 @@ ANTHROPIC_API_KEY=<key>
 Tên model là tên model LangChain dạng `<provider>:<model>`, được chuyển nguyên cho deepagents
 (`ModelFactory().create(name)`). Param `model` của mỗi run cho biết lần chấm đó dùng model nào.
 
-## 13. Kiến trúc code và chuẩn code
+## 14. Kiến trúc code và chuẩn code
 
 | File | Nội dung |
 |---|---|
@@ -534,7 +589,7 @@ pylint chỉ tắt toàn cục 3 cảnh báo, ghi trong `pyproject.toml`: `too-f
 `import-outside-toplevel` (import trễ có chủ đích: mlflow, deepagents, uvicorn nặng) và `redefined-outer-name`
 (cách dùng fixture của pytest).
 
-## 14. Chuẩn log
+## 15. Chuẩn log
 
 Cài đặt trong `skillops/utils/log.py`.
 
@@ -580,7 +635,7 @@ thống gom log. Xem từng bước của agent: `LOG_LEVEL=DEBUG skillops eval 
 | `service.reload`, `service.invoke`, `service.invoke.input` | INFO / DEBUG | API nạp bản mang alias, một lần gọi skill |
 | `http.request`, `http.request.failed`, `api.startup`, `api.shutdown` | INFO / WARNING / ERROR | Request HTTP, API bật / tắt |
 
-## 15. Gặp lỗi
+## 16. Gặp lỗi
 
 | Hiện tượng | Cách xử lý |
 |---|---|

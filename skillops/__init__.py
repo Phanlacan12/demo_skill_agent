@@ -17,9 +17,11 @@ from skillops.config import (
     AgentConfig,
     ApiConfig,
     ConfigLoader,
+    DeployConfig,
     EvalConfig,
     LogConfig,
     MlflowConfig,
+    RolloutStrategy,
     SkillConfig,
     SkillOpsConfig,
 )
@@ -27,6 +29,8 @@ from skillops.config import (
 if TYPE_CHECKING:
     from skillops.agent import AgentResult, SkillAgent
     from skillops.api import SkillAPI, SkillAPIFactory
+    from skillops.deploy.deployer import Deployer
+    from skillops.deploy.gateway import Gateway, GatewayApp
     from skillops.evaluation import Evaluator
     from skillops.pipeline import SkillOps
     from skillops.service import SkillService
@@ -41,6 +45,9 @@ _LAZY = {
     "SkillAPI": "skillops.api",
     "SkillAPIFactory": "skillops.api",
     "Evaluator": "skillops.evaluation",
+    "Deployer": "skillops.deploy.deployer",
+    "Gateway": "skillops.deploy.gateway",
+    "GatewayApp": "skillops.deploy.gateway",
 }
 
 __all__ = [
@@ -49,10 +56,15 @@ __all__ = [
     "AgentResult",
     "ApiConfig",
     "ConfigLoader",
+    "DeployConfig",
+    "Deployer",
     "EvalConfig",
     "Evaluator",
+    "Gateway",
+    "GatewayApp",
     "LogConfig",
     "MlflowConfig",
+    "RolloutStrategy",
     "SkillAPI",
     "SkillAPIFactory",
     "SkillAgent",

@@ -4,11 +4,13 @@ Phần base (luôn có, không ghi đè được):
 - lifespan: nạp bản skill đang mang alias khi khởi động (SkillService, kiểm digest);
 - middleware: request_id (header X-Request-ID) gắn vào mọi dòng log, log
   `http.request`;
-- route: GET /health, POST /admin/reload, POST {invoke_path} (mặc định /v1/invoke).
+- route: GET /health, POST /admin/reload, POST {invoke_path} (mặc định /v1/invoke);
+- tiến trình do `skillops deploy` dựng (ghim version): gửi heartbeat vào Redis,
+  /admin/reload trả 409 (đổi bản bằng deploy, không reload tại chỗ).
 
 Tùy biến bằng cách kế thừa SkillAPI và chỉ dùng các hook: `title`, `invoke_path`,
 `request_model`, `response_model`, `to_input()`, `to_response()`, `extra_routes()`,
-`on_startup()`, `on_shutdown()`.
+`on_startup()`, `on_shutdown()`, `smoke_request()` (body smoke test khi deploy).
 
     class ClassifyAPI(SkillAPI):
         invoke_path = "/v1/classify"
@@ -26,13 +28,14 @@ của skillops (deploy bằng uvicorn thì config lấy từ SKILLOPS_CONFIG):
 # Không dùng `from __future__ import annotations`: FastAPI cần annotation thật
 # để đọc body.
 
+import asyncio
 import inspect
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any, ClassVar, cast, final
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
@@ -41,6 +44,8 @@ from skillops.service import SkillService
 from skillops.utils import ConfigSingleton, LogManager, ObjectImporter, Singleton
 
 log = LogManager().get_logger(__name__)
+
+HEARTBEAT_EVERY_S = 5
 
 
 class InvokeResponse(BaseModel):
@@ -69,6 +74,7 @@ class SkillAPI(metaclass=ConfigSingleton):
         "_request_log",
         "_health",
         "_reload",
+        "_heartbeat",
         "_base_routes",
         "_build_request_model",
     )
@@ -106,6 +112,14 @@ class SkillAPI(metaclass=ConfigSingleton):
     def on_shutdown(self) -> None:
         """Chạy khi API dừng."""
 
+    @classmethod
+    def smoke_request(cls, cfg: SkillOpsConfig, text: str) -> dict[str, Any]:
+        """Body gửi tới invoke_path khi `skillops deploy` smoke test bản mới.
+
+        Mặc định {eval.input_field: text}; ghi đè khi request_model khác.
+        """
+        return {cfg.eval.input_field: text}
+
     # ---------- phần base ----------
     def _build_request_model(self) -> type[BaseModel]:
         """request_model của lớp; bỏ trống thì model một trường eval.input_field."""
@@ -125,12 +139,59 @@ class SkillAPI(metaclass=ConfigSingleton):
     async def _lifespan(self, _: FastAPI):
         """Nạp skill khi khởi động, gọi hook on_startup / on_shutdown."""
         api = type(self).__name__
-        log.info("api.startup", "API khởi động", api=api, **self.cfg.as_log_fields())
+        runtime = self.service.runtime
+        log.info(
+            "api.startup",
+            "API khởi động",
+            api=api,
+            pinned_version=runtime.pin_version,
+            deployment_id=runtime.deployment_id,
+            **self.cfg.as_log_fields(),
+        )
         self.service.reload()
+        task = None
+        if runtime.deployment_id:
+            task = asyncio.create_task(self._heartbeat(runtime.deployment_id))
         self.on_startup()
         yield
         self.on_shutdown()
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
         log.info("api.shutdown", "API dừng")
+
+    async def _heartbeat(self, deploy_id: str) -> None:
+        """Báo "còn sống" vào Redis mỗi HEARTBEAT_EVERY_S giây (key tự hết hạn).
+
+        Redis lỗi chỉ ghi WARNING (lần đầu của chuỗi lỗi), API vẫn phục vụ.
+        """
+        import redis
+
+        from skillops.deploy.state import StateStore
+
+        failing = False
+        while True:
+            try:
+                store = StateStore(self.cfg)
+                await asyncio.to_thread(store.traffic.heartbeat, deploy_id)
+            except (redis.RedisError, OSError) as e:
+                if not failing:
+                    log.warning(
+                        "api.heartbeat.failed",
+                        "Không gửi được heartbeat vào Redis",
+                        error=str(e),
+                    )
+                failing = True
+            else:
+                if failing:
+                    log.info(
+                        "api.heartbeat.recovered",
+                        "Gửi heartbeat lại được",
+                        deploy_id=deploy_id,
+                    )
+                failing = False
+            await asyncio.sleep(HEARTBEAT_EVERY_S)
 
     async def _request_log(self, request: Request, call_next):
         """Gắn request_id (header X-Request-ID nếu có) vào mọi dòng log của request."""
@@ -165,7 +226,16 @@ class SkillAPI(metaclass=ConfigSingleton):
         return self.service.info()
 
     def _reload(self) -> dict:
-        """POST /admin/reload: nạp lại bản đang mang alias."""
+        """POST /admin/reload: nạp lại bản đang mang alias.
+
+        Tiến trình ghim version (do deploy dựng) -> 409.
+        """
+        if (pinned := self.service.pinned_version) is not None:
+            raise HTTPException(
+                409,
+                f"Tiến trình ghim version {pinned}: đổi bản bằng `skillops deploy`, "
+                "không reload tại chỗ",
+            )
         self.service.reload()
         return self.service.info()
 

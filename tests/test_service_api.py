@@ -4,6 +4,7 @@ Registry giả trả về thư mục skill v3 trên máy, không gọi MLflow.
 """
 
 import textwrap
+import time
 
 import pytest
 from classify_api import ClassifyAPI
@@ -16,6 +17,7 @@ from pydantic import BaseModel
 from skillops.api import SkillAPI, SkillAPIFactory
 from skillops.cli import SkillOpsCLI
 from skillops.config import ConfigLoader
+from skillops.deploy.runtime import DeployRuntime
 from skillops.evaluation import Gate
 from skillops.pipeline import SkillOps
 from skillops.service import SkillService
@@ -96,7 +98,55 @@ def test_reload_and_info(service, registry):
         "version": 3,
         "skill_version": "3",
         "digest": "abc123def4567890",
+        "pinned": False,
+        "deployment_id": None,
     }
+
+
+@pytest.fixture
+def pinned_service(cfg, registry):
+    """Tiến trình do `skillops deploy` dựng: ghim v2, alias @prod vẫn trỏ v3."""
+    registry.versions[2] = VersionFactory.make(
+        2, {"skill_version": "2"}, status="deprecated"
+    )
+    runtime = DeployRuntime(pin_version=2, deployment_id="v2-abc")
+    return SkillService(cfg, registry=registry, runtime=runtime)
+
+
+def test_runtime_from_env():
+    """DeployRuntime đọc / ghi đúng biến môi trường."""
+    env = DeployRuntime(pin_version=4, deployment_id="v4-x").as_env()
+    assert env == {"SKILLOPS_PIN_VERSION": "4", "SKILLOPS_DEPLOYMENT_ID": "v4-x"}
+    assert DeployRuntime.from_env(env) == DeployRuntime(4, "v4-x")
+    assert DeployRuntime.from_env({}) == DeployRuntime()
+    assert not DeployRuntime().pinned and not DeployRuntime().as_env()
+
+
+def test_pinned_version_ignores_alias(pinned_service, registry):
+    """Tiến trình ghim version pull đúng version đó, không theo alias."""
+    loaded = pinned_service.reload()
+    assert loaded.version == 2 and registry.calls == [("pull", 2)]
+    info = pinned_service.info()
+    assert info["skill"] == "skills:/phan-loai-van-ban/2"
+    assert info["pinned"] is True and info["deployment_id"] == "v2-abc"
+
+
+def test_pinned_api_refuses_reload_and_sends_heartbeat(cfg, pinned_service, store):
+    """API ghim version: /admin/reload trả 409, heartbeat vào Redis khi khởi động."""
+    with TestClient(ClassifyAPI(cfg, pinned_service).build()) as c:
+        assert c.post("/admin/reload").status_code == 409
+        health = c.get("/health").json()
+        assert health["version"] == 2 and health["deployment_id"] == "v2-abc"
+        for _ in range(50):  # task nền gửi heartbeat ngay khi khởi động
+            if store.traffic.last_heartbeat("v2-abc"):
+                break
+            time.sleep(0.02)
+        assert store.traffic.last_heartbeat("v2-abc")
+
+
+def test_smoke_request_uses_input_field(cfg):
+    """Body smoke test mặc định: {eval.input_field: text}."""
+    assert ClassifyAPI.smoke_request(cfg, "x") == {"text": "x"}
 
 
 def test_current_loads_lazily_once(service, registry):

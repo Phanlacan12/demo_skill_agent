@@ -7,7 +7,7 @@ STAMP          := $(VENV)/.installed
 MAIN_FOLDER    := .
 TEST_FOLDER    := tests
 # skills/ là nội dung đăng ký lên MLflow (có digest): không format, không lint
-IGNORE_FOLDERS := .venv skills mlruns data __pycache__
+IGNORE_FOLDERS := .venv skills mlruns data logs __pycache__
 comma          := ,
 empty          :=
 space          := $(empty) $(empty)
@@ -15,7 +15,7 @@ IGNORE_BLACK   := /($(subst $(space),|,$(IGNORE_FOLDERS)))/
 IGNORE_FLAKE8  := $(subst $(space),$(comma),$(IGNORE_FOLDERS))
 IGNORE_ISORT   := $(foreach d,$(IGNORE_FOLDERS),--skip $(d))
 IGNORE_PYTEST  := $(foreach d,$(IGNORE_FOLDERS),--ignore=$(d))
-IGNORE_PYLINT  := skillops api.py pipeline.py $(TEST_FOLDER) --ignore=$(subst $(space),$(comma),$(IGNORE_FOLDERS))
+IGNORE_PYLINT  := skillops api.py pipeline.py gateway.py $(TEST_FOLDER) --ignore=$(subst $(space),$(comma),$(IGNORE_FOLDERS))
 
 .DEFAULT_GOAL := help
 .PHONY: help venv check-python style test clean

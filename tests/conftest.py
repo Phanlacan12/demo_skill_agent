@@ -40,3 +40,16 @@ def eval_rows():
 
     lines = (ROOT / "data" / "eval.jsonl").read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines if line.strip()]
+
+
+@pytest.fixture
+def store():
+    """StateStore trên Redis giả trong bộ nhớ (fakeredis); gateway/deployer gọi StateStore() đều nhận bản này."""
+    import fakeredis
+
+    from skillops.state import StateStore
+
+    StateStore.reset()
+    s = StateStore(client=fakeredis.FakeRedis(decode_responses=True))
+    yield s
+    StateStore.reset()

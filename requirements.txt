@@ -7,3 +7,6 @@ fastapi
 uvicorn
 pandas
 pyyaml
+# trạng thái service + gateway (triển khai blue-green / canary)
+redis>=5
+httpx

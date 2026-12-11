@@ -1,10 +1,17 @@
-"""API phục vụ skill đang mang alias @prod trên MLflow Skill Registry."""
+"""API phục vụ skill đang mang alias @prod trên MLflow Skill Registry.
 
+Hai chế độ chạy:
+- một tiến trình (`pipeline.py serve`): đi theo alias @prod, đổi bản bằng POST /admin/reload;
+- sau gateway (`pipeline.py deploy` dựng): ghim một version (SKILL_VERSION), gửi heartbeat vào Redis
+  (DEPLOYMENT_ID); đổi bản bằng cách dựng tiến trình mới, không reload tại chỗ.
+"""
+
+import asyncio
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 from skillops.config import Settings
@@ -15,11 +22,38 @@ setup_logging(Settings().log_level, Settings().log_format)
 log = get_logger("api")
 
 
+HEARTBEAT_EVERY_S = 5
+
+
+async def heartbeat(deploy_id: str) -> None:
+    """Báo "còn sống" vào Redis (key tự hết hạn). Redis lỗi chỉ ghi WARNING, API vẫn phục vụ bình thường."""
+    from skillops.state import StateStore
+
+    failing = False
+    while True:
+        try:
+            await asyncio.to_thread(StateStore().heartbeat, deploy_id)
+            if failing:
+                log.info("api.heartbeat.recovered", "Gửi heartbeat lại được", deploy_id=deploy_id)
+            failing = False
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            if not failing:  # chỉ ghi lần đầu của một chuỗi lỗi
+                log.warning("api.heartbeat.failed", "Không gửi được heartbeat vào Redis", error=str(e))
+            failing = True
+        await asyncio.sleep(HEARTBEAT_EVERY_S)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     log.info("api.startup", "API khởi động", **Settings().as_log_fields())
     SkillService().reload()
+    deploy_id = Settings().deployment_id
+    task = asyncio.create_task(heartbeat(deploy_id)) if deploy_id else None
     yield
+    if task:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
     log.info("api.shutdown", "API dừng")
 
 
@@ -69,5 +103,9 @@ def classify(req: Req):
 
 @app.post("/admin/reload")
 def reload():
+    if (pinned := SkillService().pinned_version) is not None:
+        raise HTTPException(
+            409, f"Tiến trình ghim version {pinned}: đổi bản bằng `python pipeline.py deploy`, không reload tại chỗ"
+        )
     SkillService().reload()
     return SkillService().info()

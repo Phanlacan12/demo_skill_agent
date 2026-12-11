@@ -37,5 +37,23 @@ def test_tests_run_with_offline_model():
 
 def test_log_fields_have_no_secrets():
     fields = Settings().as_log_fields()
-    assert set(fields) == {"tracking_uri", "experiment", "skill", "model"}
+    assert set(fields) == {"tracking_uri", "experiment", "skill", "model", "pinned_version", "deployment_id"}
     assert "AWS" not in repr(Settings())
+
+
+@pytest.mark.parametrize(
+    "raw, steps",
+    [("10,50,100", [10, 50, 100]), (" 5, 25 ", [5, 25, 100]), ("100", [100])],
+)
+def test_parse_canary_steps(raw, steps):
+    from skillops.config import parse_canary_steps
+
+    assert parse_canary_steps(raw) == steps
+
+
+@pytest.mark.parametrize("raw", ["", "50,10", "0,50", "10,150", "10,10,100"])
+def test_parse_canary_steps_invalid(raw):
+    from skillops.config import parse_canary_steps
+
+    with pytest.raises(ValueError, match="CANARY_STEPS"):
+        parse_canary_steps(raw)

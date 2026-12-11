@@ -1,4 +1,4 @@
-"""Phục vụ bản skill đang mang alias @prod (dùng trong API)."""
+"""Phục vụ bản skill đang mang alias @prod, hoặc đúng một version nếu tiến trình được ghim (SKILL_VERSION)."""
 
 import threading
 from dataclasses import dataclass
@@ -30,12 +30,19 @@ class SkillService(metaclass=Singleton):
         self._current: LoadedSkill | None = None
         self._reload_lock = threading.Lock()
 
+    @property
+    def pinned_version(self) -> int | None:
+        """Tiến trình do `pipeline.py deploy` dựng được ghim một version: không đi theo alias, không reload."""
+        return self.registry.settings.pinned_version
+
     def reload(self) -> LoadedSkill:
-        with self._reload_lock, log_duration(log, "service.reload", "Đã nạp bản @prod", skill=self.registry.uri()) as f:
+        pinned = self.pinned_version
+        uri = self.registry.uri(pinned)
+        with self._reload_lock, log_duration(log, "service.reload", "Đã nạp skill", skill=uri) as f:
             # phân giải alias -> version trước rồi pull đúng version đó, để thông tin trả về khớp nội dung đã nạp
-            sv = self.registry.get_by_alias()
+            sv = self.registry.get(pinned) if pinned is not None else self.registry.get_by_alias()
             if sv is None:
-                raise RuntimeError(f"Chưa có version nào mang {self.registry.uri()}; chạy promote trước")
+                raise RuntimeError(f"Chưa có version nào mang {uri}; chạy promote trước")
             previous = self._current.version if self._current else None
             agent = SkillAgent(self.registry.pull(sv.version))
             self._current = LoadedSkill(sv.version, sv.tags.get("skill_version"), sv.digest, agent)
@@ -64,9 +71,11 @@ class SkillService(metaclass=Singleton):
     def info(self) -> dict:
         loaded = self.current
         return {
-            "skill": self.registry.uri(),
+            "skill": self.registry.uri(self.pinned_version),
             "tracking_uri": self.registry.settings.tracking_uri,
             "version": loaded.version,
             "skill_version": loaded.skill_version,
             "digest": loaded.digest,
+            "pinned": self.pinned_version is not None,
+            "deployment_id": self.registry.settings.deployment_id,
         }

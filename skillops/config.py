@@ -16,8 +16,21 @@ OFFLINE_MODEL = "offline"
 # Dùng khi .env không đặt SKILL_MODEL
 DEFAULT_SKILL_MODEL = OFFLINE_MODEL
 
+# ===== Chiến lược chuyển traffic khi triển khai bản mới (ROLLOUT_STRATEGY) =====
+BLUEGREEN = "bluegreen"  # bản mới khỏe -> chuyển 100% traffic một lần
+CANARY = "canary"  # chuyển dần theo CANARY_STEPS (%), theo dõi tỉ lệ lỗi sau mỗi bước
+ROLLOUT_STRATEGIES = (BLUEGREEN, CANARY)
 
-class Settings(metaclass=Singleton):
+
+def parse_canary_steps(raw: str) -> list[int]:
+    """Chuỗi `10,50,100` -> [10, 50, 100]: tăng dần, trong (0, 100], bước cuối luôn là 100."""
+    steps = [int(s) for s in raw.replace(" ", "").split(",") if s]
+    if not steps or any(not 0 < s <= 100 for s in steps) or steps != sorted(set(steps)):
+        raise ValueError(f"CANARY_STEPS={raw!r} phải là các số tăng dần trong (0, 100], vd 10,50,100")
+    return steps if steps[-1] == 100 else [*steps, 100]
+
+
+class Settings(metaclass=Singleton):  # pylint: disable=too-many-instance-attributes  # túi cấu hình
     """Singleton: nạp .env đúng một lần, mọi nơi dùng chung `Settings()`."""
 
     def __init__(self, env_file: Path = ROOT / ".env"):
@@ -35,6 +48,26 @@ class Settings(metaclass=Singleton):
         self.log_level = os.getenv("LOG_LEVEL", "INFO")
         self.log_format = os.getenv("LOG_FORMAT", "text")
 
+        # ===== Trạng thái service (Redis) và triển khai qua gateway =====
+        self.redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        # Tiến trình API do `pipeline.py deploy` dựng được ghim đúng một version (không đi theo alias)
+        pinned = os.getenv("SKILL_VERSION", "").strip()
+        self.pinned_version = int(pinned) if pinned else None
+        self.deployment_id = os.getenv("DEPLOYMENT_ID") or None
+        self.gateway_port = int(os.getenv("GATEWAY_PORT", "8000"))
+        lo, _, hi = os.getenv("API_PORT_RANGE", "8101-8199").partition("-")
+        self.api_port_range = (int(lo), int(hi or lo))
+        self.rollout_strategy = os.getenv("ROLLOUT_STRATEGY", "bluegreen").strip().lower()
+        if self.rollout_strategy not in ROLLOUT_STRATEGIES:
+            raise ValueError(f"ROLLOUT_STRATEGY={self.rollout_strategy!r}, chỉ nhận: {', '.join(ROLLOUT_STRATEGIES)}")
+        self.canary_steps = parse_canary_steps(os.getenv("CANARY_STEPS", "10,50,100"))
+        self.canary_step_interval_s = float(os.getenv("CANARY_STEP_INTERVAL_S", "30"))
+        self.canary_max_error_rate = float(os.getenv("CANARY_MAX_ERROR_RATE", "0.05"))
+        self.canary_min_requests = int(os.getenv("CANARY_MIN_REQUESTS", "5"))
+        self.deploy_health_timeout_s = float(os.getenv("DEPLOY_HEALTH_TIMEOUT_S", "120"))
+        self.drain_timeout_s = float(os.getenv("DRAIN_TIMEOUT_S", "30"))
+        self.smoke_samples = int(os.getenv("SMOKE_SAMPLES", "3"))
+
     def skill_uri(self, ref: str | int | None = None) -> str:
         """skills:/<name>/<version> nếu ref là số, ngược lại skills:/<name>@<alias> (mặc định alias serve)."""
         ref = str(self.skill_alias if ref is None else ref)
@@ -47,6 +80,8 @@ class Settings(metaclass=Singleton):
             "experiment": self.experiment,
             "skill": self.skill_uri(),
             "model": self.skill_model,
+            "pinned_version": self.pinned_version,
+            "deployment_id": self.deployment_id,
         }
 
     def __repr__(self) -> str:

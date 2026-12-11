@@ -42,7 +42,26 @@ def test_reload_and_info(service, registry):
         "version": 3,
         "skill_version": "3",
         "digest": "abc123def4567890",
+        "pinned": False,
+        "deployment_id": None,
     }
+
+
+@pytest.fixture
+def pinned(store, registry, monkeypatch):  # pylint: disable=unused-argument  # store: Redis giả cho heartbeat
+    """Tiến trình do `pipeline.py deploy` dựng: SKILL_VERSION=2, alias @prod vẫn trỏ v3."""
+    registry.versions[2] = make_version(2, {"skill_version": "2"}, status="deprecated")
+    monkeypatch.setattr(registry.settings, "pinned_version", 2)
+    monkeypatch.setattr(registry.settings, "deployment_id", "v2-abc")
+
+
+@pytest.mark.usefixtures("pinned")
+def test_pinned_version_ignores_alias(service, registry):
+    loaded = service.reload()
+    assert loaded.version == 2 and registry.calls == [("pull", 2)]
+    info = service.info()
+    assert info["skill"] == "skills:/phan-loai-van-ban/2"
+    assert info["pinned"] is True and info["deployment_id"] == "v2-abc"
 
 
 def test_current_loads_lazily_once(service, registry):
@@ -91,3 +110,20 @@ def test_request_id_header(client):
 def test_admin_reload(client, registry):
     assert client.post("/admin/reload").status_code == 200
     assert registry.calls.count(("pull", 3)) == 2  # lifespan + reload
+
+
+@pytest.mark.usefixtures("pinned")
+def test_admin_reload_refused_when_pinned(client):
+    assert client.post("/admin/reload").status_code == 409
+    assert client.get("/health").json()["version"] == 2
+
+
+@pytest.mark.usefixtures("pinned", "client")
+def test_heartbeat_written_to_redis(store):
+    import time
+
+    for _ in range(50):  # task nền gửi heartbeat ngay khi khởi động
+        if store.last_heartbeat("v2-abc"):
+            break
+        time.sleep(0.02)
+    assert store.last_heartbeat("v2-abc")

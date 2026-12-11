@@ -5,13 +5,21 @@
     python pipeline.py eval     --version <n>                         # pull skills:/<name>/<n> rồi chấm
     python pipeline.py promote  --version <n>                         # exit 1 nếu không lên prod
     python pipeline.py all      --skill skills/v3/phan-loai-van-ban   # register + eval + promote
-    python pipeline.py serve
+    python pipeline.py serve                                          # 1 tiến trình, đi theo @prod
+
+    # Triển khai qua gateway, trạng thái trong Redis (README mục B5):
+    python pipeline.py gateway                                        # điểm vào cố định cho client (:8000)
+    python pipeline.py deploy   [--version <n>] [--strategy bluegreen|canary]  # exit 1 nếu bản mới không đạt
+    python pipeline.py status                                         # in JSON trạng thái service
+    python pipeline.py rollback                                       # dựng lại version phục vụ trước đó
+    python pipeline.py undeploy                                       # tắt mọi API đã deploy
 
 Log ra stderr theo chuẩn trong skillops/utils/log.py; stdout chỉ in kết quả của lệnh
 (số version với register, run_id với eval) để script/CI lấy được: V=$(python pipeline.py register ...)
 """
 
 import argparse
+import json
 import statistics
 import sys
 import tempfile
@@ -19,7 +27,7 @@ import time
 from pathlib import Path
 
 # pylint: disable=wrong-import-order,ungrouped-imports
-from skillops.config import Settings  # nạp .env trước khi import mlflow  # isort: skip
+from skillops.config import ROLLOUT_STRATEGIES, Settings  # nạp .env trước khi import mlflow  # isort: skip
 
 import mlflow
 import pandas as pd
@@ -233,6 +241,28 @@ class SkillPipeline(metaclass=Singleton):
         return self.promote(version)
 
 
+def run_deploy_command(a: argparse.Namespace) -> int:
+    """Các lệnh triển khai qua gateway. Kết quả in JSON ra stdout; mã thoát 0 = thành công, 1 = không đạt / bị khóa."""
+    from skillops.deployer import Deployer, RolloutError
+    from skillops.state import RolloutLocked
+
+    d = Deployer()
+    try:
+        if a.cmd == "status":
+            out: dict = d.status()
+            code = 0
+        elif a.cmd == "undeploy":
+            out, code = {"stopped": d.undeploy_all()}, 0
+        else:
+            res = d.deploy(a.version, a.strategy) if a.cmd == "deploy" else d.rollback(a.strategy)
+            out, code = res.as_dict(), 0 if res.ok else 1
+    except (RolloutError, RolloutLocked) as e:
+        log.error(f"{a.cmd}.refused", str(e))
+        out, code = {"ok": False, "message": str(e)}, 1
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return code
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -242,7 +272,16 @@ def main():
     ev.add_argument("--skill", help="thư mục skill trên máy (luồng dev, chưa đăng ký)")
     ev.add_argument("--version", type=int, help="version trong Skill Registry")
     sub.add_parser("promote").add_argument("--version", type=int, required=True)
-    sub.add_parser("serve").add_argument("--port", type=int, default=8000)
+    sv = sub.add_parser("serve")
+    sv.add_argument("--port", type=int, default=8000)
+    sv.add_argument("--host", default="0.0.0.0")
+    dp = sub.add_parser("deploy")
+    dp.add_argument("--version", type=int, help="mặc định: version đang mang alias @prod")
+    dp.add_argument("--strategy", choices=ROLLOUT_STRATEGIES, help="mặc định: ROLLOUT_STRATEGY trong .env")
+    sub.add_parser("rollback").add_argument("--strategy", choices=ROLLOUT_STRATEGIES)
+    sub.add_parser("status")
+    sub.add_parser("undeploy")
+    sub.add_parser("gateway").add_argument("--port", type=int, default=None, help="mặc định: GATEWAY_PORT")
     a = ap.parse_args()
 
     p = SkillPipeline()
@@ -261,7 +300,14 @@ def main():
             import uvicorn
 
             # log_config=None: uvicorn dùng chung cấu hình log của hệ thống; access log do middleware của API ghi
-            uvicorn.run("api:app", host="0.0.0.0", port=a.port, log_config=None, access_log=False)
+            uvicorn.run("api:app", host=a.host, port=a.port, log_config=None, access_log=False)
+        elif a.cmd == "gateway":
+            import uvicorn
+
+            port = a.port or p.settings.gateway_port
+            uvicorn.run("gateway:app", host="0.0.0.0", port=port, log_config=None, access_log=False)
+        elif a.cmd in ("deploy", "rollback", "status", "undeploy"):
+            sys.exit(run_deploy_command(a))
     except Exception:  # pylint: disable=broad-exception-caught  # CLI: mọi lỗi -> log + exit 2
         log.exception("pipeline.failed", "Lệnh thất bại", command=a.cmd)
         sys.exit(2)

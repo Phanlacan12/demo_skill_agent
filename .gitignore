@@ -1,3 +1,6 @@
+# log tiến trình API do `pipeline.py deploy` sinh ra
+logs/
+
 # MLflow
 mlruns/
 mlartifacts/

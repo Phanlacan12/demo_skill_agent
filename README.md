@@ -439,27 +439,47 @@ trong khoảng `API_PORT_RANGE`, chỉ mở cho máy nội bộ):
 
 ```mermaid
 
-flowchart LR
+flowchart TB
 
-    C["Client"] --> G["gateway :8000<br/>đọc routing trong Redis"]
+    C["Client"] -->|"POST /v1/classify"| G["Gateway :8000"]
 
-    G -->|"stable"| A1["API v2 :8101<br/>SKILL_VERSION=2"]
+    subgraph APIS["Tiến trình API: mỗi version một tiến trình, chỉ mở cho máy nội bộ"]
 
-    G -.->|"canary x%"| A2["API v3 :8102<br/>SKILL_VERSION=3"]
+        direction LR
 
-    D["pipeline.py deploy"] -->|"dựng, kiểm tra, tắt"| A1
+        OLD["API v2 · bản đang chạy<br/>cổng 8101 · SKILL_VERSION=2"]
 
-    D --> A2
+        NEW["API v3 · bản mới<br/>cổng 8102 · SKILL_VERSION=3"]
 
-    D -->|"đổi routing"| R[("Redis")]
+    end
 
-    G --> R
+    G -->|"stable: phần traffic còn lại"| OLD
 
-    A1 -->|"heartbeat"| R
+    G -.->|"canary: x% traffic"| NEW
 
-    A2 -->|"heartbeat"| R
+    G -->|"mỗi request: đọc routing,<br/>đếm request đang chạy và lỗi"| R[("Redis<br/>trạng thái service")]
+
+    OLD -.->|"heartbeat 5s"| R
+
+    NEW -.->|"heartbeat 5s"| R
+
+    D["pipeline.py deploy"] -->|"① bật, health check, smoke test"| NEW
+
+    D -->|"② đổi routing"| R
+
+    D -->|"③ chờ request cũ xong, tắt"| OLD
 
 ```
+
+Đọc sơ đồ:
+
+- **Đường request**: Client → Gateway → API. Gateway hỏi Redis xem bản nào đang nhận traffic rồi chuyển tiếp.
+
+  Với `bluegreen` không có nhánh canary: toàn bộ traffic đi tới một bản.
+
+- **Đường triển khai**: lệnh `deploy` chạy theo thứ tự ① → ② → ③. Bản mới hỏng ở ① thì dừng luôn, không có ② và ③.
+
+- **Heartbeat** (nét đứt tới Redis): mỗi API tự báo còn sống. `status` dùng nó để phát hiện API đã chết.
 
 Bật gateway (để chạy nền, hoặc ở một Terminal riêng):
 

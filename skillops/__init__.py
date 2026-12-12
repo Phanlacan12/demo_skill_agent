@@ -17,14 +17,13 @@ from skillops.config import (
     AgentConfig,
     ApiConfig,
     ConfigLoader,
-    DeployConfig,
     EvalConfig,
     LogConfig,
     MlflowConfig,
-    RolloutStrategy,
     SkillConfig,
     SkillOpsConfig,
 )
+from skillops.deploy.project import ProjectConfig, ProjectLoader, RolloutStrategy
 
 if TYPE_CHECKING:
     from skillops.agent import AgentResult, SkillAgent
@@ -56,7 +55,6 @@ __all__ = [
     "AgentResult",
     "ApiConfig",
     "ConfigLoader",
-    "DeployConfig",
     "Deployer",
     "EvalConfig",
     "Evaluator",
@@ -64,6 +62,8 @@ __all__ = [
     "GatewayApp",
     "LogConfig",
     "MlflowConfig",
+    "ProjectConfig",
+    "ProjectLoader",
     "RolloutStrategy",
     "SkillAPI",
     "SkillAPIFactory",

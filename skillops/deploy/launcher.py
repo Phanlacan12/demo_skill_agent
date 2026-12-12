@@ -1,8 +1,9 @@
 """Đóng gói một version skill thành một API riêng: tiến trình `skillops serve`.
 
-Tiến trình được tách khỏi lệnh `deploy` (start_new_session) nên vẫn chạy sau khi lệnh
-kết thúc; pid và cổng được lưu vào Redis để lần triển khai sau tìm lại và tắt nó.
-Log của tiến trình ghi ra <deploy.log_dir>/<deploy_id>.log.
+Tiến trình chạy bằng chính skillops.yaml của skill, ghim version cần phục vụ. Nó được
+tách khỏi lệnh `deploy` (start_new_session) nên vẫn chạy sau khi lệnh kết thúc; pid
+và cổng được lưu vào Redis của project để lần triển khai sau tìm lại và tắt nó.
+Log của tiến trình ghi ra <log_dir của project>/<deploy_id>.log.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from skillops.config import SkillOpsConfig
+from skillops.deploy.project import ProjectConfig
 from skillops.deploy.runtime import DeployRuntime
 from skillops.utils import ConfigSingleton, LogManager
 
@@ -27,12 +29,12 @@ BACKEND_HOST = "127.0.0.1"
 
 
 class ProcessLauncher(metaclass=ConfigSingleton):
-    """Singleton: bật / tắt tiến trình API cho từng deployment trên máy này."""
+    """Singleton: bật / tắt tiến trình API của project trên máy này."""
 
-    def __init__(self, cfg: SkillOpsConfig) -> None:
-        """log_dir lấy từ deploy.log_dir (tương đối theo thư mục chứa config)."""
+    def __init__(self, cfg: ProjectConfig) -> None:
+        """log_dir của project (tương đối theo thư mục chứa file project)."""
         self.cfg = cfg
-        self.log_dir = cfg.resolve(cfg.deploy.log_dir)
+        self.log_dir = cfg.log_path
         # tiến trình do chính lệnh này bật (để thu dọn zombie)
         self._children: dict[int, subprocess.Popen] = {}
 
@@ -41,8 +43,8 @@ class ProcessLauncher(metaclass=ConfigSingleton):
         return self.log_dir / f"{deploy_id}.log"
 
     def free_port(self, used: set[int]) -> int:
-        """Cổng trống đầu tiên trong deploy.api_port_range, bỏ qua `used`."""
-        lo, hi = self.cfg.deploy.api_port_range
+        """Cổng trống đầu tiên trong api_port_range, bỏ qua `used`."""
+        lo, hi = self.cfg.api_port_range
         for port in range(lo, hi + 1):
             if port in used:
                 continue
@@ -52,13 +54,14 @@ class ProcessLauncher(metaclass=ConfigSingleton):
                 except OSError:
                     continue
             return port
-        raise RuntimeError(f"Hết cổng trống trong deploy.api_port_range={lo}-{hi}")
+        raise RuntimeError(f"Hết cổng trống trong api_port_range={lo}-{hi}")
 
-    def command(self, port: int) -> list[str]:
-        """Lệnh bật API: `python -m skillops --config <file> serve` (cùng config)."""
-        if self.cfg.config_file is None:
+    @staticmethod
+    def command(skill: SkillOpsConfig, port: int) -> list[str]:
+        """Lệnh bật API: `python -m skillops --config <skillops.yaml> serve`."""
+        if skill.config_file is None:
             raise RuntimeError(
-                "deploy cần config nạp từ file YAML (ConfigLoader().load): "
+                "deploy cần config của skill nạp từ file YAML (ConfigLoader().load): "
                 "tiến trình API mới đọc lại đúng file đó"
             )
         return [
@@ -66,7 +69,7 @@ class ProcessLauncher(metaclass=ConfigSingleton):
             "-m",
             "skillops",
             "--config",
-            str(self.cfg.config_file),
+            str(skill.config_file),
             "serve",
             "--host",
             BACKEND_HOST,
@@ -74,19 +77,35 @@ class ProcessLauncher(metaclass=ConfigSingleton):
             str(port),
         ]
 
-    def start(self, version: int, deploy_id: str, port: int) -> int:
-        """Bật tiến trình API ghim `version`; trả về pid."""
+    def start(
+        self,
+        skill: SkillOpsConfig,
+        version: int,
+        deploy_id: str,
+        port: int,
+        prefix: str,
+    ) -> int:
+        """Bật tiến trình API của skill ghim `version`; trả về pid.
+
+        prefix: tiền tố key Redis của skill trong project (heartbeat gửi vào đó).
+        """
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        runtime = DeployRuntime(pin_version=version, deployment_id=deploy_id)
+        runtime = DeployRuntime(
+            pin_version=version,
+            deployment_id=deploy_id,
+            state_url=self.cfg.redis_url,
+            state_prefix=prefix,
+        )
         env = {**os.environ, **runtime.as_env()}
         env.pop("FORCE_COLOR", None)  # log ra file: không có mã màu
         log_file = self.log_file(deploy_id)
         with open(log_file, "ab") as out:
-            proc = self._spawn(self.command(port), env, out)
+            proc = self._spawn(self.command(skill, port), env, out, skill.root)
         self._children[proc.pid] = proc
         log.info(
             "deploy.launch",
             "Đã bật tiến trình API mới",
+            skill=skill.skill.name,
             deploy_id=deploy_id,
             version=version,
             port=port,
@@ -95,13 +114,14 @@ class ProcessLauncher(metaclass=ConfigSingleton):
         )
         return proc.pid
 
+    @staticmethod
     def _spawn(
-        self, cmd: list[str], env: dict[str, str], out: BinaryIO
+        cmd: list[str], env: dict[str, str], out: BinaryIO, cwd: Path
     ) -> subprocess.Popen:
         """Bật tiến trình tách nhóm (sống lâu hơn lệnh deploy), log ra `out`."""
         return subprocess.Popen(
             cmd,
-            cwd=self.cfg.root,
+            cwd=cwd,
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=out,

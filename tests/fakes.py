@@ -56,6 +56,11 @@ class FakeRegistry:
             return None
         return self.versions.get(self.alias_version)
 
+    def resolve(self, cfg, version=None):
+        """Như ProjectRegistry.resolve: version nếu có, không thì version mang alias."""
+        self.calls.append(("resolve", cfg.skill.name, version))
+        return self.get(version) if version is not None else self.get_by_alias()
+
     def pull(self, version):
         """Trả về pull_dir, ghi lại lời gọi."""
         self.calls.append(("pull", version))
@@ -116,7 +121,7 @@ class FakeCluster:
             port += 1
         return port
 
-    def start(self, version, deploy_id, port):
+    def start(self, skill, version, deploy_id, port, prefix):
         """Bật tiến trình giả; "crash" thì thoát ngay."""
         self._next_pid += 1
         self.procs[self._next_pid] = {
@@ -125,8 +130,13 @@ class FakeCluster:
             "port": port,
             "running": self.behavior.get(version) != "crash",
         }
-        self.calls.append(("start", version, port))
+        self.calls.append(("start", skill.skill.name, version, port, prefix))
         return self._next_pid
+
+    @staticmethod
+    def log_file(deploy_id):
+        """File log của một deployment (như ProcessLauncher.log_file)."""
+        return f"logs/{deploy_id}.log"
 
     def is_running(self, pid):
         """Tiến trình giả còn chạy không."""

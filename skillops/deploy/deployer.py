@@ -9,11 +9,13 @@
     stop     tắt tiến trình API cũ
 
 Hỏng ở launch / health / smoke / canary: tắt bản mới, routing GIỮ NGUYÊN, bản cũ
-tiếp tục phục vụ. Mọi trạng thái nằm trong Redis (StateStore).
+tiếp tục phục vụ. Mọi trạng thái nằm trong Redis của project (StateStore). Deploy
+thành công thì skill được đăng ký vào project: gateway của project nhận
+/<tên skill>/...
 
     from skillops.deploy.deployer import Deployer
 
-    Deployer(cfg).deploy(strategy="canary")
+    Deployer(project_cfg).deploy(skill_cfg, strategy="canary")
 """
 
 from __future__ import annotations
@@ -22,10 +24,11 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from skillops.config import RolloutStrategy, SkillOpsConfig
-from skillops.deploy.checks import RolloutChecks, RolloutError
+from skillops.config import ConfigLoader, SkillOpsConfig
+from skillops.deploy.checks import RolloutChecks
 from skillops.deploy.deps import DeployDeps
-from skillops.deploy.state import DeployStatus
+from skillops.deploy.project import ProjectConfig, RolloutStrategy
+from skillops.deploy.state import DeployStatus, RolloutError
 from skillops.utils import ConfigSingleton, LogManager
 
 log = LogManager().get_logger(__name__)
@@ -33,7 +36,7 @@ log = LogManager().get_logger(__name__)
 # chờ sau khi đổi routing: request gateway vừa chọn bản cũ kịp tăng bộ đếm inflight
 SWITCH_GRACE_S = 1.0
 
-__all__ = ["DeployResult", "Deployer", "RolloutError"]
+__all__ = ["DeployResult", "Deployer", "RolloutError", "SkillRollout"]
 
 
 @dataclass(frozen=True)
@@ -44,10 +47,14 @@ class DeployResult:
     version: int | None
     deploy_id: str | None
     message: str
+    skill: str | None = None
+    project: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Dạng dict để in JSON."""
         return {
+            "project": self.project,
+            "skill": self.skill,
             "ok": self.ok,
             "version": self.version,
             "deploy_id": self.deploy_id,
@@ -56,46 +63,151 @@ class DeployResult:
 
 
 class Deployer(metaclass=ConfigSingleton):
-    """Singleton: deploy / rollback / undeploy / status của một skill.
+    """Singleton: deploy skill vào một project; rollback / undeploy / status.
 
     deps bỏ trống: Redis, MLflow, tiến trình thật (DeployDeps.default).
     """
 
-    def __init__(self, cfg: SkillOpsConfig, deps: DeployDeps | None = None) -> None:
-        """Dựng phụ thuộc và bộ kiểm tra."""
+    def __init__(self, cfg: ProjectConfig, deps: DeployDeps | None = None) -> None:
+        """Dựng phụ thuộc dùng chung cho mọi skill của project."""
         self.cfg = cfg
         self.deps = deps or DeployDeps.default(cfg)
-        self.checks = RolloutChecks(cfg, self.deps)
+
+    def skill(self, skill: SkillOpsConfig) -> SkillRollout:
+        """Bộ triển khai của một skill trong project."""
+        return SkillRollout(self.cfg, self.deps, skill)
+
+    def deploy(
+        self,
+        skill: SkillOpsConfig,
+        version: int | None = None,
+        strategy: str | None = None,
+    ) -> DeployResult:
+        """Deploy skill vào project (mặc định version đang mang alias)."""
+        return self.skill(skill).deploy(version, strategy)
+
+    def rollback(
+        self, skill: SkillOpsConfig, strategy: str | None = None
+    ) -> DeployResult:
+        """Dựng lại version phục vụ trước đó của skill trong project."""
+        return self.skill(skill).rollback(strategy)
+
+    def names(self, skill: SkillOpsConfig | None) -> list[str]:
+        """Tên skill cần xử lý: skill được chỉ định, không thì mọi skill của project."""
+        return [skill.skill.name] if skill else list(self.deps.state.skills())
+
+    def undeploy(self, skill: SkillOpsConfig | None = None) -> dict[str, list[str]]:
+        """Tắt API và gỡ skill khỏi project (bỏ trống: mọi skill của project)."""
+        return {name: self._undeploy(name) for name in self.names(skill)}
+
+    def _undeploy(self, name: str) -> list[str]:
+        """Tắt mọi API của một skill, xóa routing, gỡ khỏi project."""
+        store = self.deps.state
+        state = store.skill(name)
+        with state.rollout_lock(60):
+            state.clear_routing()
+            stopped = []
+            for d in state.active_deploys():
+                pid = int(d["pid"]) if d.get("pid") else None
+                self.deps.launcher.stop(pid, int(d["port"]))
+                state.update_deploy(
+                    d["id"], status=DeployStatus.STOPPED, stopped_at=state.now_iso()
+                )
+                stopped.append(d["id"])
+            store.unregister(name)
+            state.add_event("deploy.undeploy", stopped=",".join(stopped))
+            log.info("deploy.undeploy", "Đã tắt mọi API", skill=name, stopped=stopped)
+            return stopped
+
+    def status(
+        self, skill: SkillOpsConfig | None = None, history: int = 5
+    ) -> dict[str, Any]:
+        """Trạng thái project: từng skill (StatusReport) và cảnh báo gộp."""
+        from skillops.deploy.status import StatusReport
+
+        registered = self.deps.state.skills()
+        skills = {}
+        for name in self.names(skill):
+            cfg = skill or self._registered_config(registered.get(name, {}))
+            state = self.deps.state.skill(name)
+            report = StatusReport(name, cfg, self.deps, state).build(history)
+            skills[name] = {"route": f"/{name}", **report}
+        return {
+            "project": self.cfg.project,
+            "gateway": self.cfg.gateway_url,
+            "skills": skills,
+            "warnings": [
+                f"{n}: {w}" for n, st in skills.items() for w in st["warnings"]
+            ],
+        }
+
+    @staticmethod
+    def _registered_config(info: dict[str, Any]) -> SkillOpsConfig | None:
+        """Config của skill theo đường dẫn đã đăng ký; không đọc được -> None."""
+        path = info.get("config")
+        if not path:
+            return None
+        try:
+            return ConfigLoader().load(path)
+        except (OSError, ValueError) as e:
+            log.warning(
+                "status.config.unreadable",
+                "Không đọc được config đã đăng ký của skill",
+                config=path,
+                error=str(e),
+            )
+            return None
+
+
+class SkillRollout:
+    """Deploy / rollback MỘT skill trong project.
+
+    Thuộc về Deployer (dùng chung phụ thuộc), mỗi lần gọi một instance.
+    """
+
+    def __init__(
+        self, cfg: ProjectConfig, deps: DeployDeps, skill: SkillOpsConfig
+    ) -> None:
+        """Trạng thái Redis và bộ kiểm tra của riêng skill này trong project."""
+        self.cfg = cfg
+        self.deps = deps
+        self.skill = skill
+        self.name = cfg.check_skill_name(skill.skill.name)
+        self.state = deps.state.skill(self.name)
+        self.checks = RolloutChecks(cfg, deps, skill, self.state)
 
     # ================= triển khai =================
     def deploy(
         self, version: int | None = None, strategy: str | None = None
     ) -> DeployResult:
         """Triển khai `version` (mặc định version đang mang alias)."""
-        strategy = self.strategy(strategy)
-        registry, state = self.deps.registry, self.deps.state
-        target = (
-            registry.get(version) if version is not None else registry.get_by_alias()
-        )
+        strategy = self.cfg.strategy(strategy)
+        state = self.state
+        target = self.deps.registry.resolve(self.skill, version)
         if target is None:
             raise RolloutError(
-                f"Chưa có version nào mang {registry.uri()}; chạy promote trước"
+                f"Chưa có version nào mang {self.skill.skill.uri()}; chạy promote trước"
             )
         target_version = int(target.version)
         with (
             state.rollout_lock(self._lock_ttl()),
-            LogManager.bind_context(rollout_version=target_version),
+            LogManager.bind_context(
+                project=self.cfg.project,
+                skill=self.name,
+                rollout_version=target_version,
+            ),
         ):
             routing = state.get_routing()
             old = state.get_deploy(routing.stable.deploy_id) if routing.stable else None
-            old_ok = bool(old and self.checks.probe(old)["ok"])
+            old_ok = bool(old and RolloutChecks.probe(self.deps.http, old)["ok"])
             if old and old_ok and int(old["version"]) == target_version:
                 log.info(
                     "deploy.skip",
                     "Bản này đang phục vụ rồi, không làm gì",
                     deploy_id=old["id"],
                 )
-                return DeployResult(True, target_version, old["id"], "đang phục vụ sẵn")
+                self.deps.state.register(self.skill)
+                return self._result(True, target_version, old["id"], "đang phục vụ sẵn")
             if strategy == RolloutStrategy.CANARY and not old_ok:
                 # chưa có bản cũ, hoặc bản cũ đã chết: chia traffic chỉ sinh lỗi
                 log.warning(
@@ -110,7 +222,7 @@ class Deployer(metaclass=ConfigSingleton):
 
         Bản cũ đã tắt nên phải dựng lại. Không đổi alias trong kho.
         """
-        prev = self.deps.state.get_routing().previous_version
+        prev = self.state.get_routing().previous_version
         if prev is None:
             raise RolloutError(
                 "Chưa có version nào phục vụ trước bản hiện tại để quay lại"
@@ -118,45 +230,20 @@ class Deployer(metaclass=ConfigSingleton):
         log.info("deploy.rollback", "Quay lại version phục vụ trước đó", version=prev)
         return self.deploy(version=prev, strategy=strategy)
 
-    def undeploy_all(self) -> list[str]:
-        """Tắt mọi API đang chạy và xóa routing (dọn dẹp)."""
-        state = self.deps.state
-        with state.rollout_lock(60):
-            state.clear_routing()
-            stopped = []
-            for d in state.active_deploys():
-                pid = int(d["pid"]) if d.get("pid") else None
-                self.deps.launcher.stop(pid, int(d["port"]))
-                state.update_deploy(
-                    d["id"], status=DeployStatus.STOPPED, stopped_at=state.now_iso()
-                )
-                stopped.append(d["id"])
-            state.add_event("deploy.undeploy", stopped=",".join(stopped))
-            log.info("deploy.undeploy", "Đã tắt mọi API", stopped=stopped)
-            return stopped
-
-    def status(self, history: int = 5) -> dict[str, Any]:
-        """Ảnh chụp trạng thái service (xem StatusReport)."""
-        from skillops.deploy.status import StatusReport
-
-        return StatusReport(self.cfg, self.deps, self.checks).build(history)
-
     # ================= các bước =================
-    def strategy(self, strategy: str | None) -> RolloutStrategy:
-        """--strategy hoặc deploy.strategy trong config."""
-        value = (strategy or self.cfg.deploy.strategy).lower()
-        if value not in tuple(RolloutStrategy):
-            raise ValueError(
-                f"strategy={value!r}, chỉ nhận: "
-                f"{', '.join(s.value for s in RolloutStrategy)}"
-            )
-        return RolloutStrategy(value)
+    def _result(
+        self, ok: bool, version: int | None, deploy_id: str | None, message: str
+    ) -> DeployResult:
+        """DeployResult của skill này trong project."""
+        return DeployResult(
+            ok, version, deploy_id, message, self.name, self.cfg.project
+        )
 
     def _lock_ttl(self) -> int:
         """Khóa đủ lâu cho cả lần triển khai dài nhất (canary đủ bước)."""
-        dep = self.cfg.deploy
-        canary_s = len(dep.canary.steps) * dep.canary.step_interval_s
-        return int(dep.health_timeout_s + canary_s + dep.drain_timeout_s + 120)
+        ro = self.cfg.rollout
+        canary_s = len(ro.canary.steps) * ro.canary.step_interval_s
+        return int(ro.health_timeout_s + canary_s + ro.drain_timeout_s + 120)
 
     def _rollout(
         self,
@@ -168,7 +255,7 @@ class Deployer(metaclass=ConfigSingleton):
         """Bật bản mới, kiểm tra, chuyển traffic, tắt bản cũ."""
         deploy_id = f"v{version}-{uuid.uuid4().hex[:6]}"
         old_version = int(old["version"]) if old else None
-        state = self.deps.state
+        state = self.state
         t0 = self.deps.clock()
         with LogManager.bind_context(deploy_id=deploy_id):
             log.info(
@@ -201,11 +288,12 @@ class Deployer(metaclass=ConfigSingleton):
                 self._verify(new, version, digest, strategy)
             except RolloutError as e:
                 self._abort(new, e)
-                return DeployResult(False, version, deploy_id, str(e))
+                return self._result(False, version, deploy_id, str(e))
             except Exception as e:
                 self._abort(new, e)
                 raise
             self._switch(new, version)
+            self.deps.state.register(self.skill)
             if old:
                 self._phase("drain")
                 self._retire(old)
@@ -225,13 +313,12 @@ class Deployer(metaclass=ConfigSingleton):
                 strategy=strategy.value,
                 duration_ms=round((self.deps.clock() - t0) * 1000, 1),
             )
-            return DeployResult(True, version, deploy_id, "đã triển khai")
+            return self._result(True, version, deploy_id, "đã triển khai")
 
     def _new_deploy(self, deploy_id: str, version: int, digest: str) -> dict[str, str]:
         """Chọn cổng trống, ghi bản ghi deployment (status starting)."""
-        state = self.deps.state
-        used = {int(d["port"]) for d in state.active_deploys()}
-        port = self.deps.launcher.free_port(used)
+        state = self.state
+        port = self.deps.launcher.free_port(self.deps.state.used_ports())
         url = f"http://127.0.0.1:{port}"
         state.put_deploy(
             deploy_id,
@@ -252,8 +339,11 @@ class Deployer(metaclass=ConfigSingleton):
         strategy: RolloutStrategy,
     ) -> None:
         """Bật tiến trình, health, smoke, (canary). Lỗi -> RolloutError."""
-        state = self.deps.state
-        new["pid"] = str(self.deps.launcher.start(version, new["id"], int(new["port"])))
+        state = self.state
+        pid = self.deps.launcher.start(
+            self.skill, version, new["id"], int(new["port"]), state.prefix
+        )
+        new["pid"] = str(pid)
         state.update_deploy(new["id"], pid=new["pid"])
         self._phase("health")
         self.checks.wait_healthy(new, version, digest)
@@ -265,9 +355,9 @@ class Deployer(metaclass=ConfigSingleton):
 
     def _canary(self, new: dict[str, str], version: int) -> None:
         """Tăng dần % traffic sang bản mới, theo dõi sau mỗi bước."""
-        state = self.deps.state
+        state = self.state
         state.update_deploy(new["id"], status=DeployStatus.CANARY)
-        for weight in self.cfg.deploy.canary.steps:
+        for weight in self.cfg.rollout.canary.steps:
             if weight >= 100:
                 break  # bước 100%: _switch đặt bản mới làm stable
             self._phase("canary", weight=weight)
@@ -282,7 +372,7 @@ class Deployer(metaclass=ConfigSingleton):
 
     def _switch(self, new: dict[str, str], version: int) -> None:
         """Bản mới thành stable, nhận 100% traffic."""
-        state = self.deps.state
+        state = self.state
         self._phase("switch")
         state.set_stable(new["id"], new["url"], version)
         state.update_deploy(
@@ -297,12 +387,12 @@ class Deployer(metaclass=ConfigSingleton):
 
     def _phase(self, phase: str, **fields: int) -> None:
         """Ghi giai đoạn hiện tại của rollout."""
-        self.deps.state.set_rollout(phase=phase, **fields)
+        self.state.set_rollout(phase=phase, **fields)
 
     # ---------- thu dọn ----------
     def _abort(self, new: dict[str, str], err: BaseException) -> None:
         """Bản mới hỏng: rút khỏi canary, tắt, đánh dấu failed; stable giữ nguyên."""
-        state = self.deps.state
+        state = self.state
         routing = state.get_routing()
         if routing.canary and routing.canary.deploy_id == new["id"]:
             state.set_canary(None, None, None, 0)
@@ -336,10 +426,10 @@ class Deployer(metaclass=ConfigSingleton):
 
     def _retire(self, old: dict[str, str]) -> None:
         """Bản cũ đã ra khỏi routing: chờ request đang chạy xong rồi tắt."""
-        state, traffic = self.deps.state, self.deps.state.traffic
+        state, traffic = self.state, self.state.traffic
         state.update_deploy(old["id"], status=DeployStatus.DRAINING)
         self.deps.sleep(SWITCH_GRACE_S)
-        deadline = self.deps.clock() + self.cfg.deploy.drain_timeout_s
+        deadline = self.deps.clock() + self.cfg.rollout.drain_timeout_s
         while (
             left := traffic.inflight(old["id"])
         ) > 0 and self.deps.clock() < deadline:

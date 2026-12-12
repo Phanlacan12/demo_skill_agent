@@ -33,11 +33,6 @@ def test_example_config_loads(cfg):
     assert cfg.eval.compare_metric == "accuracy"
     assert cfg.api.cls == "classify_api:ClassifyAPI" and cfg.api.port == 8000
     assert cfg.config_file == CONFIG
-    assert cfg.deploy.redis_url == "redis://127.0.0.1:9/0"
-    assert cfg.deploy.strategy == RolloutStrategy.BLUEGREEN
-    assert cfg.deploy.api_port_range == (8101, 8199)
-    assert cfg.deploy.canary.steps == (10, 50, 100)
-    assert cfg.deploy.canary.step_interval_s == 30.0
 
 
 def test_loader_is_singleton():

@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from conftest import EXAMPLE
+from conftest import DEV
 
 from skillops.agent import AgentResult
 from skillops.evaluation import (
@@ -155,7 +155,7 @@ def test_custom_scorer_instance_and_class():
 def test_custom_from_example():
     """Scorer CoLyDo của ví dụ, nạp như trong skillops.yaml."""
     spec = {"type": "custom", "target": "phan_loai_scorers:CoLyDo"}
-    s = ScorerFactory().build(spec, EXAMPLE)
+    s = ScorerFactory().build(spec, DEV)
     assert s.name == "co_ly_do"
     assert value(s.score(GOOD, CASE)) == 1.0
     fallback = res({"don_vi": "x", "ly_do": "không khớp, dùng mặc định"})

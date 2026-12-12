@@ -32,7 +32,6 @@ from typing import Any
 
 import redis
 
-from skillops.config import SkillOpsConfig
 from skillops.deploy.project import ProjectConfig
 from skillops.utils import ConfigSingleton, LogManager, Singleton
 
@@ -219,12 +218,12 @@ class StateStore(metaclass=ConfigSingleton):
             self._skills[name] = SkillState(self.r, self.key(name) + ":")
         return self._skills[name]
 
-    def register(self, skill: SkillOpsConfig) -> None:
+    def register(self, name: str) -> None:
         """Ghi skill vào project (gateway bắt đầu nhận /<tên skill>/...)."""
-        name = self.cfg.check_skill_name(skill.skill.name)
+        serve = self.cfg.serve_config(name)
         info = {
-            "config": str(skill.config_file) if skill.config_file else None,
-            "uri": skill.skill.uri(),
+            "uri": serve.skill.uri(),
+            "api": serve.api.cls or "skillops.api:SkillAPI",
             "registered_at": SkillState.now_iso(),
         }
         self.r.hset(self.key("skills"), name, json.dumps(info, ensure_ascii=False))
@@ -234,7 +233,7 @@ class StateStore(metaclass=ConfigSingleton):
         self.r.hdel(self.key("skills"), name)
 
     def skills(self) -> dict[str, dict[str, Any]]:
-        """Các skill đã deploy vào project: tên -> {config, uri, registered_at}."""
+        """Các skill đã deploy vào project: tên -> {uri, api, registered_at}."""
         raw = self.r.hgetall(self.key("skills"))
         return {name: json.loads(info) for name, info in sorted(raw.items())}
 

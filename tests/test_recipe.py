@@ -1,10 +1,14 @@
-"""RunRecipe: công thức chấm và mô tả API ghi lên run MLflow (mlflow giả lập)."""
+"""RunRecipe: công thức eval ghi lên run MLflow (mlflow giả lập).
+
+Eval của người phát triển skill không biết gì về API: phần đóng gói API thuộc file
+project của người deploy (mô tả API: SkillAPIFactory.describe).
+"""
 
 from pathlib import Path
 
 import mlflow
 import pytest
-from conftest import EXAMPLE
+from conftest import DEV
 from fakes import FakeRegistry, VersionFactory
 
 from skillops.api import SkillAPIFactory
@@ -46,11 +50,11 @@ def calls(monkeypatch):
 
 
 @pytest.fixture
-def service(cfg, skill_dir):
-    """SkillService dùng registry giả, để dựng API không cần MLflow."""
+def service(serve_cfg, skill_dir):
+    """SkillService của project dùng registry giả, để dựng API không cần MLflow."""
     v3 = VersionFactory.make(3, status="active")
     registry = FakeRegistry([v3], alias_version=3, pull_dir=skill_dir)
-    return SkillService(cfg, registry=registry)
+    return SkillService(serve_cfg, registry=registry)
 
 
 def test_eval_recipe(cfg):
@@ -77,7 +81,7 @@ def test_eval_recipe(cfg):
 def test_scorer_sources_only_user_code(cfg):
     """Chỉ lưu nguồn scorer tự viết, không lưu code của skillops."""
     ev = Evaluator(cfg)
-    assert RunRecipe().scorer_sources(ev.scorers) == [EXAMPLE / "phan_loai_scorers.py"]
+    assert RunRecipe().scorer_sources(ev.scorers) == [DEV / "phan_loai_scorers.py"]
 
 
 def test_callable_scorer_source():
@@ -104,9 +108,9 @@ def test_jsonable(raw, expected):
     assert RunRecipe.jsonable(raw) == expected
 
 
-def test_describe_api(cfg, service):
-    """Mô tả API của ví dụ: lớp, route, OpenAPI có schema request / response."""
-    spec = SkillAPIFactory().describe(cfg)
+def test_describe_api(serve_cfg, service):
+    """Mô tả API mà project đóng gói: lớp, route, OpenAPI request / response."""
+    spec = SkillAPIFactory().describe(serve_cfg)
     assert spec["class"] == "classify_api:ClassifyAPI"
     assert spec["base"] == "skillops.api:SkillAPI"
     assert Path(spec["source"]).name == "classify_api.py"
@@ -121,33 +125,22 @@ def test_describe_api(cfg, service):
     assert service.registry.calls == []  # chỉ dựng app, không pull skill
 
 
-def test_api_spec_skipped_on_bad_class(cfg):
-    """api.class sai: không mô tả được API nhưng không làm hỏng lần chấm."""
-    bad = cfg.with_overrides(api={"cls": "json:dumps"})
-    assert RunRecipe().api_spec(bad) is None
-
-
-def test_log_writes_recipe_dataset_and_api(cfg, service, calls):
-    """log ghi eval/recipe.json, nguồn scorer, goldset, api/ và params."""
-    assert service is SkillService(cfg)
+def test_log_writes_recipe_and_dataset_only(cfg, calls):
+    """log ghi eval/recipe.json, nguồn scorer, goldset, params; không có api/."""
     ev = Evaluator(cfg)
     RunRecipe().log(cfg, ev.scorers, ev.gate)
-    assert {"eval/recipe.json", "api/spec.json", "api/openapi.json"} <= set(calls.dicts)
-    assert "openapi" not in calls.dicts["api/spec.json"]
+    assert set(calls.dicts) == {"eval/recipe.json"}
     assert ("eval/scorers", "phan_loai_scorers.py") in calls.artifacts
     assert ("eval/dataset", "eval.jsonl") in calls.artifacts
-    assert ("api/src", "classify_api.py") in calls.artifacts
+    assert not [a for a in calls.artifacts if a[0].startswith("api")]
     assert calls.inputs == [("eval.jsonl", "eval")]
-    assert calls.params["api_class"] == "classify_api:ClassifyAPI"
-    assert calls.params["api_invoke_path"] == "/v1/classify"
     assert calls.params["eval_input_field"] == "text"
+    assert not [k for k in calls.params if k.startswith("api")]
 
 
-def test_log_dataset_can_be_disabled(cfg, service, calls):
+def test_log_dataset_can_be_disabled(cfg, calls):
     """eval.log_dataset=false: không lưu goldset."""
     no_data = cfg.with_overrides(eval={"log_dataset": False})
-    SkillService.reset()
-    SkillService(no_data, registry=service.registry)
     ev = Evaluator(no_data)
     RunRecipe().log(no_data, ev.scorers, ev.gate)
     assert not [a for a in calls.artifacts if a[0] == "eval/dataset"]

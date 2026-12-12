@@ -1,25 +1,28 @@
-"""CLI của skillops.
+"""CLI của skillops: hai vai trò, mỗi vai một loại config.
 
-Phát triển skill (người viết skill), dùng --config (skillops.yaml của skill):
+Người phát triển skill, --config (skillops.yaml: kho, agent, eval):
 
-    skillops eval     --skill skills/v3/phan-loai-van-ban   # chấm thư mục local
+    skillops eval     --skill skills/v3/phan-loai-van-ban   # eval thư mục local
     skillops register --skill skills/v3/phan-loai-van-ban   # in version (draft)
-    skillops eval     --version <n>                         # pull rồi chấm
-    skillops serve    [--host 0.0.0.0] [--port 8000]        # thử API, theo alias
-
-Ship lên prod (người deploy / CI); --project là file của project:
-
-    skillops promote  --version <n>          # exit 1 nếu không lên alias
+    skillops eval     --version <n>                         # eval chính thức
+    skillops promote  --version <n>          # đạt gate -> alias; exit 1 nếu không
     skillops all      --skill <dir>          # register + eval + promote
-    skillops --config S --project P deploy [--version <n>] [--strategy ...]
-    skillops --config S --project P rollback
-    skillops --project P gateway             # gateway riêng của project
-    skillops --project P status | undeploy   # cả project; thêm --config: một skill
+    skillops serve    [--port 8000]          # thử nhanh qua API gốc, theo alias
 
+Người deploy, --project (file project: MLflow, Redis, gateway, đóng gói API):
+
+    skillops --project P gateway                         # gateway của project
+    skillops --project P deploy --skill <tên> [--version <n>] [--strategy ...]
+    skillops --project P rollback --skill <tên>
+    skillops --project P status | undeploy [--skill <tên>]   # bỏ trống: cả project
+    skillops --project P serve --skill <tên>   # một tiến trình, API của project
+
+Bàn giao giữa hai vai trò chỉ là tên skill + version trong MLflow.
 --config mặc định: biến SKILLOPS_CONFIG, không có thì ./skillops.yaml.
 --project mặc định: biến SKILLOPS_PROJECT, không có thì ./project.yaml.
-Cả hai đặt trước tên lệnh. `python -m skillops` tương đương. Đường dẫn --skill
-tương đối tính theo thư mục hiện tại.
+Cả hai đặt trước tên lệnh. `python -m skillops` tương đương. Với lệnh của người
+phát triển, --skill là thư mục skill (tương đối theo thư mục hiện tại); với lệnh
+của người deploy, --skill là tên skill trong Skill Registry.
 Log ra stderr; stdout chỉ in kết quả của lệnh (số version với register, run_id với
 eval, JSON với deploy / rollback / status / undeploy) để script/CI lấy được:
 V=$(skillops register --skill ...).
@@ -36,7 +39,12 @@ from typing import Any, ClassVar
 import yaml
 from mlflow.exceptions import MlflowException
 
-from skillops.config import DEFAULT_CONFIG_FILE, ConfigLoader, SkillOpsConfig
+from skillops.config import (
+    DEFAULT_CONFIG_FILE,
+    ConfigLoader,
+    ServeConfig,
+    SkillOpsConfig,
+)
 from skillops.deploy.project import (
     DEFAULT_PROJECT_FILE,
     ProjectConfig,
@@ -63,7 +71,7 @@ class SkillOpsCLI(metaclass=Singleton):
         ValueError,
         yaml.YAMLError,
     )
-    # lệnh của luồng ship: cần config của project
+    # lệnh của người deploy: chỉ cần config của project
     PROJECT_COMMANDS: ClassVar[tuple[str, ...]] = (
         "gateway",
         "deploy",
@@ -71,8 +79,6 @@ class SkillOpsCLI(metaclass=Singleton):
         "status",
         "undeploy",
     )
-    # lệnh của luồng ship mà config của skill là tùy chọn (bỏ trống: cả project)
-    PROJECT_WIDE: ClassVar[tuple[str, ...]] = ("gateway", "status", "undeploy")
 
     def __init__(self) -> None:
         """Dựng parser một lần."""
@@ -84,7 +90,7 @@ class SkillOpsCLI(metaclass=Singleton):
         SkillOpsCLI().run(argv)
 
     def run(self, argv: list[str] | None = None) -> None:
-        """Nạp config của skill và / hoặc project, cấu hình log, chạy lệnh.
+        """Nạp config của skill hoặc của project, cấu hình log, chạy lệnh.
 
         Lỗi -> log + exit 2.
         """
@@ -100,15 +106,13 @@ class SkillOpsCLI(metaclass=Singleton):
                 project=args.project,
             )
             sys.exit(2)
-        fields: dict[str, Any] = {"command": args.cmd}
-        for part in (cfg, project):
-            if part is not None:
-                LogManager().setup(part.log.level, part.log.format)
-                fields |= part.as_log_fields()
-        log.info("pipeline.start", "", **fields)
+        part: ProjectConfig | SkillOpsConfig | None = project or cfg
+        if part is not None:
+            LogManager().setup(part.log.level, part.log.format)
+            log.info("pipeline.start", "", command=args.cmd, **part.as_log_fields())
         try:
             if project is not None:
-                code = self.project_command(project, cfg, args)
+                code = self.project_command(project, args)
             elif cfg is not None:
                 code = self.dispatch(cfg, args)
             else:
@@ -122,22 +126,23 @@ class SkillOpsCLI(metaclass=Singleton):
     def load_configs(
         self, args: argparse.Namespace
     ) -> tuple[ProjectConfig | None, SkillOpsConfig | None]:
-        """(config của project, config của skill) mà lệnh cần.
+        """(config của project, config của skill): lệnh chỉ cần một trong hai.
 
-        Luồng phát triển: chỉ skill. Luồng ship: project, kèm skill (bắt buộc với
-        deploy / rollback; status / undeploy: chỉ khi có --config).
+        Lệnh của người deploy (và `serve --skill <tên>`): project. Còn lại: skill.
         """
-        if args.cmd not in self.PROJECT_COMMANDS:
-            return None, ConfigLoader().load(args.config)
-        project = ProjectLoader().load(args.project)
-        if args.cmd == "gateway" or (args.cmd in self.PROJECT_WIDE and not args.config):
-            return project, None
-        return project, ConfigLoader().load(args.config)
+        if args.cmd in self.PROJECT_COMMANDS or self.serves_project(args):
+            return ProjectLoader().load(args.project), None
+        return None, ConfigLoader().load(args.config)
+
+    @staticmethod
+    def serves_project(args: argparse.Namespace) -> bool:
+        """`serve --skill <tên>`: phục vụ skill theo cách đóng gói của project."""
+        return args.cmd == "serve" and bool(args.skill)
 
     def dispatch(self, cfg: SkillOpsConfig, args: argparse.Namespace) -> int:
         """Chạy một lệnh chỉ cần config của skill; trả về mã thoát."""
         if args.cmd == "serve":
-            self.serve(cfg, args.host, args.port)
+            self.serve(cfg.serving(), args.host, args.port)
             return 0
         from skillops.pipeline import SkillOps
 
@@ -160,7 +165,7 @@ class SkillOpsCLI(metaclass=Singleton):
         return Path(arg).resolve()
 
     @staticmethod
-    def serve(cfg: SkillOpsConfig, host: str | None, port: int | None) -> None:
+    def serve(cfg: ServeConfig, host: str | None, port: int | None) -> None:
         """Dựng app qua SkillAPIFactory (lớp kế thừa SkillAPI) rồi chạy uvicorn."""
         import uvicorn
 
@@ -176,18 +181,16 @@ class SkillOpsCLI(metaclass=Singleton):
             access_log=False,
         )
 
-    def project_command(
-        self,
-        project: ProjectConfig,
-        cfg: SkillOpsConfig | None,
-        args: argparse.Namespace,
-    ) -> int:
-        """gateway / deploy / rollback / status / undeploy của một project.
+    def project_command(self, project: ProjectConfig, args: argparse.Namespace) -> int:
+        """gateway / serve / deploy / rollback / status / undeploy của một project.
 
         In JSON; mã thoát 0 ok, 1 không đạt / đang khóa.
         """
         if args.cmd == "gateway":
             self.gateway(project, args.host, args.port)
+            return 0
+        if args.cmd == "serve":
+            self.serve(project.serve_config(args.skill), args.host, args.port)
             return 0
         from skillops.deploy.deployer import Deployer, RolloutError
         from skillops.deploy.state import RolloutLocked
@@ -197,16 +200,17 @@ class SkillOpsCLI(metaclass=Singleton):
         code = 0
         try:
             if args.cmd == "status":
-                out = deployer.status(cfg)
+                out = deployer.status(args.skill)
             elif args.cmd == "undeploy":
-                out = {"project": project.project, "stopped": deployer.undeploy(cfg)}
-            elif cfg is None:
-                raise ValueError(f"{args.cmd} cần config của skill (--config)")
+                out = {
+                    "project": project.project,
+                    "stopped": deployer.undeploy(args.skill),
+                }
             elif args.cmd == "deploy":
-                res = deployer.deploy(cfg, args.version, args.strategy)
+                res = deployer.deploy(args.skill, args.version, args.strategy)
                 out, code = res.as_dict(), 0 if res.ok else 1
             else:
-                res = deployer.rollback(cfg, args.strategy)
+                res = deployer.rollback(args.skill, args.strategy)
                 out, code = res.as_dict(), 0 if res.ok else 1
         except (RolloutError, RolloutLocked) as e:
             log.error(f"{args.cmd}.refused", str(e))
@@ -239,13 +243,13 @@ class SkillOpsCLI(metaclass=Singleton):
         ap.add_argument(
             "--config",
             default=os.getenv("SKILLOPS_CONFIG"),
-            help="config của skill (mặc định: $SKILLOPS_CONFIG hoặc "
-            f"./{DEFAULT_CONFIG_FILE})",
+            help="config của skill, người phát triển (mặc định: $SKILLOPS_CONFIG "
+            f"hoặc ./{DEFAULT_CONFIG_FILE})",
         )
         ap.add_argument(
             "--project",
             default=os.getenv("SKILLOPS_PROJECT"),
-            help="config của project, luồng ship (mặc định: $SKILLOPS_PROJECT "
+            help="config của project, người deploy (mặc định: $SKILLOPS_PROJECT "
             f"hoặc ./{DEFAULT_PROJECT_FILE})",
         )
         sub = ap.add_subparsers(dest="cmd", required=True)
@@ -253,17 +257,18 @@ class SkillOpsCLI(metaclass=Singleton):
         register.add_argument("--skill", required=True)
         run_all = sub.add_parser("all", help="register + eval + promote")
         run_all.add_argument("--skill", required=True)
-        evaluate = sub.add_parser(
-            "eval", help="chấm skill trên goldset, ghi run MLflow"
-        )
+        evaluate = sub.add_parser("eval", help="eval skill trên goldset (run MLflow)")
         group = evaluate.add_mutually_exclusive_group(required=True)
         group.add_argument("--skill", help="thư mục skill trên máy (luồng dev)")
         group.add_argument("--version", type=int, help="version trong Skill Registry")
         promote = sub.add_parser("promote", help="đưa version lên alias nếu đạt gate")
         promote.add_argument("--version", type=int, required=True)
         serve = sub.add_parser(
-            "serve", help="chạy API một tiến trình (lớp trong api.class)"
+            "serve",
+            help="chạy API một tiến trình: --config (thử, API gốc) hoặc --project "
+            "+ --skill (API của project)",
         )
+        serve.add_argument("--skill", help="tên skill trong project (người deploy)")
         serve.add_argument("--host", default=None)
         serve.add_argument("--port", type=int, default=None)
         SkillOpsCLI._add_deploy_parsers(sub)
@@ -288,7 +293,11 @@ class SkillOpsCLI(metaclass=Singleton):
         deploy.add_argument(
             "--strategy", choices=strategies, help="mặc định rollout.strategy"
         )
+        deploy.add_argument("--skill", required=True, help="tên skill")
         rollback = sub.add_parser("rollback", help="dựng lại version phục vụ trước đó")
+        rollback.add_argument("--skill", required=True, help="tên skill")
         rollback.add_argument("--strategy", choices=strategies)
-        sub.add_parser("status", help="trạng thái project / skill (JSON)")
-        sub.add_parser("undeploy", help="tắt API và gỡ skill khỏi project")
+        status = sub.add_parser("status", help="trạng thái project / skill (JSON)")
+        status.add_argument("--skill", help="tên skill (bỏ trống: cả project)")
+        undeploy = sub.add_parser("undeploy", help="tắt API và gỡ skill khỏi project")
+        undeploy.add_argument("--skill", help="tên skill (bỏ trống: cả project)")

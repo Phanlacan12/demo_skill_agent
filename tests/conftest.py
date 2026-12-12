@@ -1,6 +1,7 @@
 """Cấu hình chung cho test: không cần MLflow server, không cần API key.
 
-Config của ví dụ (examples/phan-loai-van-ban/skillops.yaml) nội suy
+Ví dụ chia theo vai trò: phat-trien-skill/skillops.yaml (người phát triển skill) và
+trien-khai/van-thu.yaml (người deploy). Config nội suy
 ${MLFLOW_TRACKING_URI}, ${SKILL_MODEL}... từ biến môi trường đặt ở đây. Test nạp
 config với env_file=False để .env của máy không chen vào. skillops chỉ đọc các biến
 này lúc nạp config / cấu hình log, không đọc lúc import, nên đặt sau import được.
@@ -18,11 +19,12 @@ from skillops.utils import ConfigSingleton
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "examples" / "phan-loai-van-ban"
-CONFIG = EXAMPLE / "skillops.yaml"
-PROJECTS = ROOT / "examples" / "projects"
+DEV = EXAMPLE / "phat-trien-skill"  # người phát triển skill
+CONFIG = DEV / "skillops.yaml"
+PROJECTS = EXAMPLE / "trien-khai"  # người deploy
 PROJECT = PROJECTS / "van-thu.yaml"
 SKILL = "phan-loai-van-ban"
-SKILLS = {v: EXAMPLE / "skills" / v / "phan-loai-van-ban" for v in ("v1", "v2", "v3")}
+SKILLS = {v: DEV / "skills" / v / "phan-loai-van-ban" for v in ("v1", "v2", "v3")}
 
 os.environ.update(
     {
@@ -58,6 +60,12 @@ def cfg():
 
 
 @pytest.fixture
+def serve_cfg(project):
+    """ServeConfig của skill ví dụ trong project van-thu (API ClassifyAPI)."""
+    return project.serve_config(SKILL)
+
+
+@pytest.fixture
 def skill_dir():
     """Thư mục skill v3 (bản đạt gate)."""
     return SKILLS["v3"]
@@ -66,7 +74,7 @@ def skill_dir():
 @pytest.fixture
 def eval_rows():
     """Các dòng của goldset ví dụ."""
-    lines = (EXAMPLE / "data" / "eval.jsonl").read_text(encoding="utf-8").splitlines()
+    lines = (DEV / "data" / "eval.jsonl").read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines if line.strip()]
 
 

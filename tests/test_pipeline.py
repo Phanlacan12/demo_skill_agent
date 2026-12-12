@@ -5,10 +5,13 @@ from conftest import SKILLS
 from fakes import FakeEvaluator, FakeRegistry, VersionFactory
 
 from skillops.agent import SkillAgent
+from skillops.config import AGENT_TAG, AgentConfig
 from skillops.evaluation import EvalOutcome, Evaluator, Gate
 from skillops.pipeline import SkillOps
 
-PASS = {"accuracy": "0.95", "valid_json_rate": "1.0"}
+# eval --version ghi eval_run_id và agent đã eval lên version
+EVALUATED = {"eval_run_id": "r", AGENT_TAG: AgentConfig().to_tag()}
+PASS = {"accuracy": "0.95", "valid_json_rate": "1.0", **EVALUATED}
 make_version = VersionFactory.make
 
 
@@ -78,10 +81,18 @@ def test_promote_requires_eval(cfg):
 
 def test_promote_rejects_below_gate(cfg):
     """Dưới gate: stage=rejected, không lên alias."""
-    tags = {"accuracy": "0.5", "valid_json_rate": "1.0"}
+    tags = {"accuracy": "0.5", "valid_json_rate": "1.0", **EVALUATED}
     reg = FakeRegistry([make_version(1, tags)])
     assert make_ops(cfg, reg).promote(1) is False
     assert reg.get(1).tags["stage"] == "rejected"
+
+
+def test_promote_requires_agent_tag(cfg):
+    """Có metric nhưng thiếu tag agent (không qua eval --version): không promote."""
+    tags = {"accuracy": "0.95", "valid_json_rate": "1.0", "eval_run_id": "r"}
+    reg = FakeRegistry([make_version(1, tags)])
+    assert make_ops(cfg, reg).promote(1) is False
+    assert reg.alias_version is None
     assert reg.alias_version is None
 
 
@@ -128,7 +139,7 @@ def test_promote_without_compare_metric_replaces_better_prod(cfg):
 def test_promote_with_empty_gate_needs_eval_run(cfg):
     """Gate rỗng: chỉ cần đã chấm (có eval_run_id)."""
     no_gate = cfg.with_overrides(eval={"gate": {}, "compare_metric": None})
-    reg = FakeRegistry([make_version(1), make_version(2, {"eval_run_id": "r"})])
+    reg = FakeRegistry([make_version(1), make_version(2, EVALUATED)])
     ops = make_ops(no_gate, reg)
     assert ops.promote(1) is False
     assert ops.promote(2) is True
@@ -151,12 +162,11 @@ def test_register_tags_candidate(cfg):
         "skill_version": "3",
         "source_dir": "skills/v3/phan-loai-van-ban",
         "stage": "candidate",
-        "api_class": "classify_api:ClassifyAPI",
     }
 
 
 def test_eval_version_writes_metrics_to_tags(cfg, skill_dir):
-    """eval_version ghi metric (làm tròn) và eval_run_id lên version."""
+    """eval_version ghi metric (làm tròn), eval_run_id và agent đã eval."""
     reg = FakeRegistry([make_version(1)], pull_dir=skill_dir)
     ops = make_ops(cfg, reg, {"accuracy": 0.923456, "valid_json_rate": 1.0})
     assert ops.eval_version(1) == "run-1"
@@ -164,7 +174,9 @@ def test_eval_version_writes_metrics_to_tags(cfg, skill_dir):
         "accuracy": "0.9235",
         "valid_json_rate": "1.0",
         "eval_run_id": "run-1",
+        AGENT_TAG: cfg.agent.to_tag(),
     }
+    assert AgentConfig.from_tag(reg.get(1).tags[AGENT_TAG]) == cfg.agent
     _, target = ops.evaluator.calls[0]
     assert target.target == "registry"
     assert target.params["skill_uri"] == "skills:/phan-loai-van-ban/1"

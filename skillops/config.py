@@ -13,12 +13,21 @@ Python:
 Đường dẫn tương đối (goldset, skill dir) tính theo `root`: thư mục chứa file YAML,
 hoặc thư mục hiện tại khi tạo config bằng Python.
 
-Đây là config của luồng phát triển skill. Luồng ship lên prod dùng thêm config của
-project (skillops/deploy/project.py): skill được deploy vào project nào.
+Hai vai trò, hai loại config:
+
+- `SkillOpsConfig` (skillops.yaml): người phát triển skill, gồm kho, agent, eval.
+- `ProjectConfig` (skillops/deploy/project.py): người deploy, gồm project, gateway,
+  cách đóng gói API của từng skill.
+
+`ServeConfig` là thứ API / service dùng khi phục vụ skill. Dev dựng nó từ
+`SkillOpsConfig.serving()` để thử; deploy dựng nó từ `ProjectConfig.serve_config()`.
+Bàn giao giữa hai bên chỉ là tên skill + version trong MLflow: agent đã eval được ghi
+vào tag `agent` của version (AgentConfig.to_tag).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Mapping, Sequence
@@ -45,6 +54,8 @@ DEFAULT_SYSTEM_PROMPT = (
     "Bạn là trợ lý AI. Luôn dùng skill phù hợp và trả lời đúng định dạng skill yêu cầu."
 )
 DEFAULT_CONFIG_FILE = "skillops.yaml"
+# tag của version ghi agent đã dùng khi eval chính thức (eval --version)
+AGENT_TAG = "agent"
 
 
 # ---------- các phần của config ----------
@@ -103,6 +114,21 @@ class AgentConfig:
     script_timeout_s: int = 30
     output: str = "json"
 
+    def to_tag(self) -> str:
+        """JSON ghi vào tag `agent` của version (agent đã eval)."""
+        return json.dumps(
+            {f.name: getattr(self, f.name) for f in fields(self)}, ensure_ascii=False
+        )
+
+    @classmethod
+    def from_tag(cls, raw: str) -> AgentConfig:
+        """Đọc lại tag `agent`; khóa lạ bị bỏ qua (tag do bản skillops khác ghi)."""
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError(f"Tag {AGENT_TAG} không phải JSON object: {raw[:100]}")
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
 
 @dataclass(frozen=True)
 class EvalConfig:
@@ -131,13 +157,15 @@ class EvalConfig:
 
 @dataclass(frozen=True)
 class ApiConfig:
-    """Cách serve API.
+    """Cách đóng gói skill thành API (người deploy khai báo trong file project).
 
     `cls`: "module:Class" kế thừa `skillops.api.SkillAPI` (khóa `class` trong YAML).
     Bỏ trống: SkillAPI gốc.
+    `input_field`: trường của request mang văn bản đưa cho agent.
     """
 
     cls: str | None = None
+    input_field: str = "text"
     host: str = "0.0.0.0"
     port: int = 8000
 
@@ -153,7 +181,7 @@ class LogConfig:
 class RootedPaths:
     """Đường dẫn tương đối tính theo `root` (thư mục chứa file YAML).
 
-    Dùng chung cho config của skill (SkillOpsConfig) và của project (ProjectConfig).
+    Dùng chung cho SkillOpsConfig, ServeConfig và ProjectConfig.
     """
 
     root: Path
@@ -175,18 +203,17 @@ class RootedPaths:
 
 @dataclass(frozen=True)
 class SkillOpsConfig(RootedPaths):
-    """Config của một skill (luồng phát triển): kho, agent, cách chấm, API, log.
+    """Config của một skill (người phát triển skill): kho, agent, eval, log.
 
+    Không có phần API: đóng gói API là việc của người deploy (file project).
     root: thư mục gốc để tính đường dẫn tương đối (thư mục chứa YAML).
-    config_file: file YAML đã nạp (None khi tạo bằng Python); `skillops deploy`
-    cần nó để bật tiến trình API dùng đúng config này.
+    config_file: file YAML đã nạp (None khi tạo bằng Python).
     """
 
     skill: SkillConfig
     eval: EvalConfig
     mlflow: MlflowConfig = field(default_factory=MlflowConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
-    api: ApiConfig = field(default_factory=ApiConfig)
     log: LogConfig = field(default_factory=LogConfig)
     root: Path = field(default_factory=Path.cwd)
     config_file: Path | None = None
@@ -203,6 +230,20 @@ class SkillOpsConfig(RootedPaths):
             for name, values in sections.items()
         }
         return replace(self, **changed)
+
+    def serving(self, api: ApiConfig | None = None) -> ServeConfig:
+        """ServeConfig để dev thử API (`skillops --config S serve`).
+
+        Dùng agent trong config này; api bỏ trống: SkillAPI gốc (/v1/invoke).
+        """
+        return ServeConfig(
+            skill=self.skill,
+            mlflow=self.mlflow,
+            api=api or ApiConfig(),
+            agent=self.agent,
+            log=self.log,
+            root=self.root,
+        )
 
     def as_log_fields(self) -> dict:
         """Các trường an toàn để ghi log (không có mật khẩu)."""
@@ -222,6 +263,35 @@ class SkillOpsConfig(RootedPaths):
         )
 
 
+@dataclass(frozen=True)
+class ServeConfig(RootedPaths):
+    """Config để phục vụ một skill qua API (SkillRegistry, SkillService, SkillAPI).
+
+    agent: None (khi deploy) -> lấy agent đã eval trong tag `agent` của version
+           được nạp; có giá trị (dev thử) -> dùng đúng agent đó.
+    model_override: người deploy thay model đã eval (vd key / provider của prod).
+    root: thư mục để import `api.cls` (thư mục chứa file project khi deploy).
+    """
+
+    skill: SkillConfig
+    mlflow: MlflowConfig = field(default_factory=MlflowConfig)
+    api: ApiConfig = field(default_factory=ApiConfig)
+    agent: AgentConfig | None = None
+    model_override: str | None = None
+    log: LogConfig = field(default_factory=LogConfig)
+    root: Path = field(default_factory=Path.cwd)
+
+    def as_log_fields(self) -> dict:
+        """Các trường an toàn để ghi log (không có mật khẩu)."""
+        model = self.agent.model if self.agent else "theo tag agent của version"
+        return {
+            "tracking_uri": self.mlflow.tracking_uri,
+            "skill": self.skill.uri(),
+            "api_class": self.api.cls or "skillops.api:SkillAPI",
+            "model": self.model_override or model,
+        }
+
+
 # ---------- nạp từ YAML ----------
 class ConfigLoader(metaclass=Singleton):
     """Singleton: nạp .env (mỗi file một lần), dựng SkillOpsConfig từ YAML / dict.
@@ -230,7 +300,7 @@ class ConfigLoader(metaclass=Singleton):
     """
 
     VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}")
-    SECTIONS = ("mlflow", "skill", "agent", "eval", "api", "log")
+    SECTIONS = ("mlflow", "skill", "agent", "eval", "log")
 
     def __init__(self) -> None:
         """Chưa nạp file .env nào."""
@@ -350,6 +420,11 @@ class ConfigLoader(metaclass=Singleton):
         self, data: Mapping[str, Any], root: str | Path | None = None
     ) -> SkillOpsConfig:
         """Dựng SkillOpsConfig từ dict đã nội suy, kiểm lỗi sớm."""
+        if "api" in data:
+            raise ValueError(
+                "Mục `api` không thuộc config của skill: đóng gói API là việc của "
+                "người deploy, khai báo ở `skills.<tên>.api` trong file project"
+            )
         if unknown := sorted(set(data) - set(self.SECTIONS)):
             raise ValueError(
                 f"Config có mục không hỗ trợ: {unknown} "
@@ -366,8 +441,7 @@ class ConfigLoader(metaclass=Singleton):
             mlflow=MlflowConfig(
                 **self.section(MlflowConfig, data.get("mlflow"), "mlflow")
             ),
-            agent=self._agent(data.get("agent")),
-            api=self._api(data.get("api")),
+            agent=self.build_agent(data.get("agent")),
             log=LogConfig(**self.section(LogConfig, data.get("log"), "log")),
             root=Path(root or Path.cwd()).resolve(),
         )
@@ -386,21 +460,19 @@ class ConfigLoader(metaclass=Singleton):
         ev["gate"] = dict(ev.get("gate") or {})
         return EvalConfig(**ev)
 
-    def _agent(self, data: Any) -> AgentConfig:
-        """Dựng AgentConfig từ mục `agent`; output chỉ nhận json / text."""
-        agent = self.section(AgentConfig, data, "agent")
-        if "script_timeout_s" in agent:
-            agent["script_timeout_s"] = int(agent["script_timeout_s"])
-        if agent.get("output", "json") not in ("json", "text"):
-            raise ValueError("agent.output chỉ nhận json hoặc text")
-        return AgentConfig(**agent)
-
-    def _api(self, data: Any) -> ApiConfig:
-        """Dựng ApiConfig từ mục `api` (khóa `class` thành trường `cls`)."""
-        api = self.section(ApiConfig, data, "api", rename={"class": "cls"})
-        if "port" in api:
-            api["port"] = int(api["port"])
+    def build_api(self, data: Any, name: str = "api") -> ApiConfig:
+        """Dựng ApiConfig từ một mục YAML (khóa `class` thành trường `cls`)."""
+        api = self.section(ApiConfig, data, name, rename={"class": "cls"})
+        self.cast_fields(api, port=int)
         return ApiConfig(**api)
+
+    def build_agent(self, data: Any, name: str = "agent") -> AgentConfig:
+        """Dựng AgentConfig từ một mục YAML; output chỉ nhận json / text."""
+        agent = self.section(AgentConfig, data, name)
+        self.cast_fields(agent, script_timeout_s=int)
+        if agent.get("output", "json") not in ("json", "text"):
+            raise ValueError(f"{name}.output chỉ nhận json hoặc text")
+        return AgentConfig(**agent)
 
     @staticmethod
     def cast_fields(data: dict[str, Any], **types: type) -> None:

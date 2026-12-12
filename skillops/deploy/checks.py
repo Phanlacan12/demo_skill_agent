@@ -2,7 +2,8 @@
 
 wait_healthy  chờ /health trả đúng version + digest như trong Skill Registry
               (bản đã chấm = bản chạy) và đúng deployment_id
-smoke         gọi thử route gọi skill với vài câu đầu của goldset
+smoke         gọi thử route gọi skill: skills.<tên>.smoke_texts của project, không
+              có thì vài câu đầu của goldset lưu trong run eval của version
 watch_canary  trong mỗi bước canary: tiến trình còn sống, tỉ lệ lỗi dưới ngưỡng
 probe         hỏi /health một bản đang chạy (dùng cho status)
 """
@@ -13,7 +14,6 @@ from typing import Any
 
 import httpx
 
-from skillops.config import SkillOpsConfig
 from skillops.deploy.deps import DeployDeps
 from skillops.deploy.project import ProjectConfig
 from skillops.deploy.state import RolloutError, SkillState
@@ -37,13 +37,14 @@ class RolloutChecks:
         self,
         cfg: ProjectConfig,
         deps: DeployDeps,
-        skill: SkillOpsConfig,
+        name: str,
         state: SkillState,
     ) -> None:
-        """cfg.rollout: ngưỡng; skill: lớp API, goldset; state: Redis của skill."""
+        """cfg.rollout: ngưỡng; name: skill (cách đóng gói trong cfg.skills)."""
         self.cfg = cfg
         self.deps = deps
-        self.skill = skill
+        self.name = name
+        self.serve = cfg.serve_config(name)
         self.state = state
 
     # ---------- health ----------
@@ -100,32 +101,31 @@ class RolloutChecks:
         return self.cfg.relpath(self.deps.launcher.log_file(new["id"]))
 
     # ---------- smoke test ----------
-    def smoke_texts(self) -> list[str]:
-        """rollout.smoke_samples câu đầu của goldset (không đọc được: một câu mẫu)."""
-        from skillops.evaluation.dataset import GoldsetLoader
+    def smoke_texts(self, sv: Any) -> list[str]:
+        """Câu gọi thử, tối đa rollout.smoke_samples.
 
-        skill = self.skill
-        try:
-            cases = GoldsetLoader().load(
-                skill.dataset_path, skill.eval.input_field, expected_field=None
-            )
-        except (OSError, ValueError):
-            log.warning(
-                "deploy.smoke.no_goldset",
-                "Không đọc được goldset, smoke test bằng một câu mẫu",
-                dataset=str(skill.eval.dataset),
-            )
-            return [SMOKE_FALLBACK_TEXT]
-        return [c.inputs for c in cases[: self.cfg.rollout.smoke_samples]]
+        Thứ tự: skills.<tên>.smoke_texts của project, goldset trong run eval của
+        version `sv`, cuối cùng một câu mẫu.
+        """
+        limit = self.cfg.rollout.smoke_samples
+        if texts := list(self.cfg.packaging(self.name).smoke_texts):
+            return texts[:limit]
+        if texts := self.deps.registry.eval_inputs(sv, limit):
+            return texts
+        log.warning(
+            "deploy.smoke.fallback",
+            "Không có câu smoke test (project hay run eval), dùng một câu mẫu",
+        )
+        return [SMOKE_FALLBACK_TEXT]
 
-    def smoke(self, new: dict[str, str], version: int) -> None:
+    def smoke(self, new: dict[str, str], version: int, sv: Any) -> None:
         """Gọi thẳng route gọi skill của bản mới (không qua gateway)."""
         from skillops.api import SkillAPIFactory
 
-        api_cls = SkillAPIFactory().load_class(self.skill)
-        texts = self.smoke_texts()
+        api_cls = SkillAPIFactory().load_class(self.serve)
+        texts = self.smoke_texts(sv)
         for i, text in enumerate(texts, 1):
-            body = api_cls.smoke_request(self.skill, text)
+            body = api_cls.smoke_request(self.serve, text)
             try:
                 r = self.deps.http.post(f"{new['url']}{api_cls.invoke_path}", json=body)
             except httpx.TransportError as e:

@@ -1,9 +1,11 @@
-"""API của ví dụ: kế thừa SkillAPI của skillops, chỉ đổi route gọi skill và response.
+"""Đóng gói API của người deploy cho project van-thu: kế thừa SkillAPI của skillops.
 
-Phần base (lifespan nạp @prod, request_id, /health, /admin/reload) do skillops lo.
-Chạy bằng lệnh của skillops:
+Chỉ đổi route gọi skill và response; phần base (lifespan nạp đúng version,
+request_id, /health, /admin/reload, heartbeat) do skillops lo. Khai báo trong
+van-thu.yaml (`skills.phan-loai-van-ban.api.class`), chạy bằng lệnh của skillops:
 
-    skillops --config skillops.yaml serve
+    skillops --project van-thu.yaml deploy --skill phan-loai-van-ban
+    skillops --project van-thu.yaml serve --skill phan-loai-van-ban   # thử 1 tiến trình
 """
 
 from typing import Any

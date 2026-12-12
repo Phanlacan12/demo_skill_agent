@@ -20,10 +20,16 @@ from skillops.config import (
     EvalConfig,
     LogConfig,
     MlflowConfig,
+    ServeConfig,
     SkillConfig,
     SkillOpsConfig,
 )
-from skillops.deploy.project import ProjectConfig, ProjectLoader, RolloutStrategy
+from skillops.deploy.project import (
+    ProjectConfig,
+    ProjectLoader,
+    RolloutStrategy,
+    SkillPackaging,
+)
 
 if TYPE_CHECKING:
     from skillops.agent import AgentResult, SkillAgent
@@ -65,12 +71,14 @@ __all__ = [
     "ProjectConfig",
     "ProjectLoader",
     "RolloutStrategy",
+    "ServeConfig",
     "SkillAPI",
     "SkillAPIFactory",
     "SkillAgent",
     "SkillConfig",
     "SkillOps",
     "SkillOpsConfig",
+    "SkillPackaging",
     "SkillService",
 ]
 

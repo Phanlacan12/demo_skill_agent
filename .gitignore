@@ -1,4 +1,4 @@
-# log tiến trình API do `skillops deploy` sinh ra (deploy.log_dir)
+# log tiến trình API do `skillops deploy` sinh ra (log.dir của file project)
 logs/
 
 # MLflow

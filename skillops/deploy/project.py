@@ -1,19 +1,30 @@
-"""Config của một project (luồng ship lên prod): mỗi project một gateway riêng.
+"""Config của một project (người deploy): mỗi project một gateway riêng.
 
-Người deploy giữ mỗi project một file YAML, không liệt kê skill: skill nào được
-deploy vào project nào là do lệnh deploy chỉ định.
+Người deploy giữ mỗi project một file YAML. File này đủ để deploy, không cần gì
+của người viết skill: skill được lấy từ MLflow theo tên + version (agent đã eval
+nằm trong tag của version).
 
     project: van-thu                    # tên project (namespace trong Redis)
+    mlflow: {tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}}
     redis_url: ${REDIS_URL:-redis://localhost:6379/0}
     gateway: {host: 0.0.0.0, port: 8000}
     api_port_range: 8101-8199           # cổng cho các tiến trình API của project
-    log_dir: logs                       # log từng tiến trình API
     rollout:
       strategy: bluegreen               # bluegreen | canary
       canary: {steps: [10, 50, 100], step_interval_s: 30}
+    skills:                             # cách đóng gói từng skill (tùy chọn)
+      phan-loai-van-ban:
+        alias: prod
+        api: {class: "classify_api:ClassifyAPI", input_field: text}
+        model: anthropic:claude-sonnet-4-5   # thay model đã eval (tùy chọn)
+        smoke_texts: ["..."]                 # câu smoke test (tùy chọn)
+    log: {level: INFO, format: text, dir: logs}   # dir: log từng tiến trình API
 
-    skillops --config skillops.yaml --project projects/van-thu.yaml deploy
-    skillops --project projects/van-thu.yaml gateway
+    skillops --project van-thu.yaml deploy --skill phan-loai-van-ban
+    skillops --project van-thu.yaml gateway
+
+Skill không khai báo trong `skills` vẫn deploy được: API gốc (/v1/invoke), alias
+prod, agent đã eval.
 """
 
 from __future__ import annotations
@@ -26,7 +37,15 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from skillops.config import ConfigLoader, LogConfig, RootedPaths
+from skillops.config import (
+    ApiConfig,
+    ConfigLoader,
+    LogConfig,
+    MlflowConfig,
+    RootedPaths,
+    ServeConfig,
+    SkillConfig,
+)
 from skillops.utils import Singleton
 
 DEFAULT_PROJECT_FILE = "project.yaml"
@@ -94,26 +113,75 @@ class GatewayConfig:
 
 
 @dataclass(frozen=True)
-class ProjectConfig(RootedPaths):
-    """Config của một project: Redis, gateway, cổng API, cách rollout, log.
+class ProjectLogConfig(LogConfig):
+    """Log của project (mục `log`): như LogConfig, thêm `dir` cho log từng API."""
 
-    root: thư mục chứa file YAML (log_dir tương đối tính theo đây).
+    dir: str = "logs"
+
+
+@dataclass(frozen=True)
+class SkillPackaging:
+    """Cách người deploy đóng gói một skill trong project (mục `skills.<tên>`).
+
+    alias:       alias trong Skill Registry được deploy khi không chỉ --version.
+    api:         lớp API (`class`, tìm theo thư mục chứa file project), input_field.
+    model:       thay model đã eval (vd key / provider của prod); trống: giữ nguyên.
+    smoke_texts: câu gọi thử bản mới; trống: lấy từ goldset trong run eval.
+    """
+
+    alias: str = "prod"
+    api: ApiConfig = field(default_factory=ApiConfig)
+    model: str | None = None
+    smoke_texts: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ProjectConfig(RootedPaths):
+    """Config của một project: MLflow, Redis, gateway, cổng API, rollout, skill, log.
+
+    root: thư mục chứa file YAML (log.dir và api.class tính theo đây).
     """
 
     project: str
+    mlflow: MlflowConfig = field(default_factory=MlflowConfig)
     redis_url: str = "redis://localhost:6379/0"
     gateway: GatewayConfig = field(default_factory=GatewayConfig)
     api_port_range: tuple[int, int] = (8101, 8199)
-    log_dir: str = "logs"
     rollout: RolloutConfig = field(default_factory=RolloutConfig)
-    log: LogConfig = field(default_factory=LogConfig)
+    skills: Mapping[str, SkillPackaging] = field(default_factory=dict)
+    log: ProjectLogConfig = field(default_factory=ProjectLogConfig)
     root: Path = field(default_factory=Path.cwd)
     config_file: Path | None = None
 
     @property
     def log_path(self) -> Path:
         """Thư mục log của các tiến trình API."""
-        return self.resolve(self.log_dir)
+        return self.resolve(self.log.dir)
+
+    def packaging(self, name: str) -> SkillPackaging:
+        """Cách đóng gói skill `name`; không khai báo: API gốc, alias prod."""
+        return self.skills.get(name) or SkillPackaging()
+
+    def skill_config(self, name: str) -> SkillConfig:
+        """Tên + alias của skill trong Skill Registry."""
+        return SkillConfig(self.check_skill_name(name), self.packaging(name).alias)
+
+    def serve_config(self, name: str) -> ServeConfig:
+        """ServeConfig để phục vụ skill `name` trong project.
+
+        agent=None: dùng agent đã eval (tag của version); model thay theo
+        `skills.<tên>.model`.
+        """
+        pkg = self.packaging(name)
+        return ServeConfig(
+            skill=self.skill_config(name),
+            mlflow=self.mlflow,
+            api=pkg.api,
+            agent=None,
+            model_override=pkg.model or None,
+            log=LogConfig(self.log.level, self.log.format),
+            root=self.root,
+        )
 
     @property
     def gateway_url(self) -> str:
@@ -129,7 +197,11 @@ class ProjectConfig(RootedPaths):
 
     def as_log_fields(self) -> dict[str, Any]:
         """Các trường an toàn để ghi log (không có mật khẩu)."""
-        return {"project": self.project, "gateway": self.gateway_url}
+        return {
+            "project": self.project,
+            "gateway": self.gateway_url,
+            "tracking_uri": self.mlflow.tracking_uri,
+        }
 
     @staticmethod
     def check_skill_name(name: str) -> str:
@@ -147,11 +219,12 @@ class ProjectLoader(metaclass=Singleton):
 
     SECTIONS = (
         "project",
+        "mlflow",
         "redis_url",
         "gateway",
         "api_port_range",
-        "log_dir",
         "rollout",
+        "skills",
         "log",
     )
 
@@ -185,20 +258,44 @@ class ProjectLoader(metaclass=Singleton):
             raise ValueError(
                 f"project={project!r}: cần tên project gồm chữ thường, số, - hoặc _"
             )
-        log_cfg = ConfigLoader().section(LogConfig, data.get("log"), "log")
+        loader = ConfigLoader()
+        log_cfg = loader.section(ProjectLogConfig, data.get("log"), "log")
         out: dict[str, Any] = {
             "project": project,
+            "mlflow": MlflowConfig(
+                **loader.section(MlflowConfig, data.get("mlflow"), "mlflow")
+            ),
             "gateway": self._gateway(data.get("gateway")),
             "rollout": self._rollout(data.get("rollout")),
-            "log": LogConfig(**log_cfg),
+            "skills": self._skills(data.get("skills")),
+            "log": ProjectLogConfig(**log_cfg),
             "root": Path(root or Path.cwd()).resolve(),
         }
-        for key in ("redis_url", "log_dir"):
-            if data.get(key):
-                out[key] = str(data[key])
+        if data.get("redis_url"):
+            out["redis_url"] = str(data["redis_url"])
         if "api_port_range" in data:
             out["api_port_range"] = self.port_range(data["api_port_range"])
         return ProjectConfig(**out)
+
+    @staticmethod
+    def _skills(data: Any) -> dict[str, SkillPackaging]:
+        """Mục `skills`: tên skill -> SkillPackaging."""
+        if data is None:
+            return {}
+        if not isinstance(data, Mapping):
+            raise ValueError("Mục `skills` phải là mapping: <tên skill>: {api: ...}")
+        loader = ConfigLoader()
+        out = {}
+        for name, raw in data.items():
+            where = f"skills.{name}"
+            pkg = loader.section(SkillPackaging, raw, where)
+            pkg["api"] = loader.build_api(pkg.get("api"), f"{where}.api")
+            texts = pkg.get("smoke_texts") or ()
+            if isinstance(texts, str) or not all(isinstance(t, str) for t in texts):
+                raise ValueError(f"{where}.smoke_texts phải là danh sách chuỗi")
+            pkg["smoke_texts"] = tuple(texts)
+            out[ProjectConfig.check_skill_name(str(name))] = SkillPackaging(**pkg)
+        return out
 
     @staticmethod
     def _gateway(data: Any) -> GatewayConfig:

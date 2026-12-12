@@ -1,9 +1,10 @@
 """Đóng gói một version skill thành một API riêng: tiến trình `skillops serve`.
 
-Tiến trình chạy bằng chính skillops.yaml của skill, ghim version cần phục vụ. Nó được
+Tiến trình chạy bằng file project (`skillops --project P serve --skill <tên>`), ghim
+version cần phục vụ: không cần gì của người viết skill. Nó được
 tách khỏi lệnh `deploy` (start_new_session) nên vẫn chạy sau khi lệnh kết thúc; pid
 và cổng được lưu vào Redis của project để lần triển khai sau tìm lại và tắt nó.
-Log của tiến trình ghi ra <log_dir của project>/<deploy_id>.log.
+Log của tiến trình ghi ra <log.dir của project>/<deploy_id>.log.
 """
 
 from __future__ import annotations
@@ -17,7 +18,6 @@ import time
 from pathlib import Path
 from typing import BinaryIO
 
-from skillops.config import SkillOpsConfig
 from skillops.deploy.project import ProjectConfig
 from skillops.deploy.runtime import DeployRuntime
 from skillops.utils import ConfigSingleton, LogManager
@@ -32,7 +32,7 @@ class ProcessLauncher(metaclass=ConfigSingleton):
     """Singleton: bật / tắt tiến trình API của project trên máy này."""
 
     def __init__(self, cfg: ProjectConfig) -> None:
-        """log_dir của project (tương đối theo thư mục chứa file project)."""
+        """log.dir của project (tương đối theo thư mục chứa file project)."""
         self.cfg = cfg
         self.log_dir = cfg.log_path
         # tiến trình do chính lệnh này bật (để thu dọn zombie)
@@ -56,21 +56,22 @@ class ProcessLauncher(metaclass=ConfigSingleton):
             return port
         raise RuntimeError(f"Hết cổng trống trong api_port_range={lo}-{hi}")
 
-    @staticmethod
-    def command(skill: SkillOpsConfig, port: int) -> list[str]:
-        """Lệnh bật API: `python -m skillops --config <skillops.yaml> serve`."""
-        if skill.config_file is None:
+    def command(self, name: str, port: int) -> list[str]:
+        """Lệnh bật API: `python -m skillops --project <file> serve --skill <tên>`."""
+        if self.cfg.config_file is None:
             raise RuntimeError(
-                "deploy cần config của skill nạp từ file YAML (ConfigLoader().load): "
-                "tiến trình API mới đọc lại đúng file đó"
+                "deploy cần config của project nạp từ file YAML (ProjectLoader().load):"
+                " tiến trình API mới đọc lại đúng file đó"
             )
         return [
             sys.executable,
             "-m",
             "skillops",
-            "--config",
-            str(skill.config_file),
+            "--project",
+            str(self.cfg.config_file),
             "serve",
+            "--skill",
+            name,
             "--host",
             BACKEND_HOST,
             "--port",
@@ -79,13 +80,13 @@ class ProcessLauncher(metaclass=ConfigSingleton):
 
     def start(
         self,
-        skill: SkillOpsConfig,
+        name: str,
         version: int,
         deploy_id: str,
         port: int,
         prefix: str,
     ) -> int:
-        """Bật tiến trình API của skill ghim `version`; trả về pid.
+        """Bật tiến trình API của skill `name` ghim `version`; trả về pid.
 
         prefix: tiền tố key Redis của skill trong project (heartbeat gửi vào đó).
         """
@@ -100,12 +101,12 @@ class ProcessLauncher(metaclass=ConfigSingleton):
         env.pop("FORCE_COLOR", None)  # log ra file: không có mã màu
         log_file = self.log_file(deploy_id)
         with open(log_file, "ab") as out:
-            proc = self._spawn(self.command(skill, port), env, out, skill.root)
+            proc = self._spawn(self.command(name, port), env, out, self.cfg.root)
         self._children[proc.pid] = proc
         log.info(
             "deploy.launch",
             "Đã bật tiến trình API mới",
-            skill=skill.skill.name,
+            skill=name,
             deploy_id=deploy_id,
             version=version,
             port=port,

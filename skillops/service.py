@@ -2,16 +2,20 @@
 
 Tiến trình do `skillops deploy` dựng được ghim một version (DeployRuntime): không
 đi theo alias, không reload tại chỗ; đổi bản bằng cách dựng tiến trình mới.
+
+Agent: ServeConfig.agent nếu có (dev thử), không thì agent đã eval của version
+(tag `agent`), để prod chạy đúng điều kiện đã qua gate. Người deploy chỉ được thay
+model (ServeConfig.model_override).
 """
 
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from skillops.agent import SkillAgent
-from skillops.config import SkillOpsConfig
+from skillops.config import AGENT_TAG, AgentConfig, ServeConfig
 from skillops.deploy.runtime import DeployRuntime
 from skillops.utils import ConfigSingleton, LogManager, StructLogger
 
@@ -26,6 +30,7 @@ class LoadedSkill:
     skill_version: str | None
     digest: str
     agent: SkillAgent
+    model: str
 
 
 class SkillService(metaclass=ConfigSingleton):
@@ -37,7 +42,7 @@ class SkillService(metaclass=ConfigSingleton):
 
     def __init__(
         self,
-        cfg: SkillOpsConfig,
+        cfg: ServeConfig,
         registry: Any = None,
         runtime: DeployRuntime | None = None,
     ):
@@ -78,17 +83,50 @@ class SkillService(metaclass=ConfigSingleton):
                     f"Chưa có version nào mang {skill}; chạy promote trước"
                 )
             previous = self._current.version if self._current else None
-            agent = SkillAgent(self.registry.pull(sv.version), self.cfg.agent)
+            agent_cfg = self.agent_config(sv)
+            agent = SkillAgent(self.registry.pull(sv.version), agent_cfg)
             loaded = LoadedSkill(
-                int(sv.version), sv.tags.get("skill_version"), sv.digest, agent
+                int(sv.version),
+                sv.tags.get("skill_version"),
+                sv.digest,
+                agent,
+                agent_cfg.model,
             )
             self._current = loaded
             f.update(
                 version=sv.version,
                 previous_version=previous,
                 digest=(sv.digest or "")[:12],
+                model=agent_cfg.model,
             )
             return loaded
+
+    def agent_config(self, sv: Any) -> AgentConfig:
+        """Agent để phục vụ version `sv`.
+
+        cfg.agent nếu có, không thì tag `agent` (agent đã eval); rồi áp
+        cfg.model_override. Version chưa eval chính thức -> RuntimeError.
+        """
+        agent = self.cfg.agent
+        if agent is None:
+            raw = sv.tags.get(AGENT_TAG)
+            if not raw:
+                raise RuntimeError(
+                    f"{self.registry.uri(int(sv.version))} chưa eval chính thức "
+                    f"(thiếu tag {AGENT_TAG}): chạy skillops eval --version "
+                    f"{sv.version}"
+                )
+            agent = AgentConfig.from_tag(raw)
+        override = self.cfg.model_override
+        if override and override != agent.model:
+            log.info(
+                "serve.agent.model_override",
+                "Người deploy thay model đã eval",
+                evaluated_model=agent.model,
+                model=override,
+            )
+            agent = replace(agent, model=override)
+        return agent
 
     @property
     def current(self) -> LoadedSkill:
@@ -132,6 +170,7 @@ class SkillService(metaclass=ConfigSingleton):
             "version": loaded.version,
             "skill_version": loaded.skill_version,
             "digest": loaded.digest,
+            "model": loaded.model,
             "pinned": self.runtime.pinned,
             "deployment_id": self.runtime.deployment_id,
         }

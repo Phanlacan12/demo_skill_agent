@@ -23,14 +23,19 @@ explicit_package_bases = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# tests: conftest / fakes; ví dụ: classify_api, phan_loai_scorers
-pythonpath = ["tests", "examples/phan-loai-van-ban"]
+# tests: conftest / fakes; ví dụ: phan_loai_scorers (người phát triển skill),
+# classify_api (người deploy)
+pythonpath = [
+    "tests",
+    "examples/phan-loai-van-ban/phat-trien-skill",
+    "examples/phan-loai-van-ban/trien-khai",
+]
 addopts = "-ra"
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.pylint.main]
 py-version = "3.11"
-init-hook = "import sys; sys.path[:0] = ['.', 'tests', 'examples/phan-loai-van-ban']"
+init-hook = "import sys; sys.path[:0] = ['.', 'tests', 'examples/phan-loai-van-ban/phat-trien-skill', 'examples/phan-loai-van-ban/trien-khai']"
 
 [tool.pylint.format]
 max-line-length = 88

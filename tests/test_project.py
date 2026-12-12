@@ -1,14 +1,16 @@
-"""ProjectLoader: config của project (luồng ship), mỗi project một gateway."""
+"""ProjectLoader: config của project (người deploy), mỗi project một gateway."""
 
 import pytest
-from conftest import PROJECT, PROJECTS
+from conftest import PROJECT, PROJECTS, SKILL
 
+from skillops.config import ApiConfig, SkillConfig
 from skillops.deploy.project import (
     CanaryConfig,
     GatewayConfig,
     ProjectConfig,
     ProjectLoader,
     RolloutStrategy,
+    SkillPackaging,
 )
 
 MINIMAL = {"project": "p1"}
@@ -26,10 +28,58 @@ def test_example_project_loads(project):
     assert project.rollout.canary.step_interval_s == 30.0
     assert project.root == PROJECTS and project.config_file == PROJECT
     assert project.log_path == PROJECTS / "logs"
+    assert project.mlflow.tracking_uri == "http://127.0.0.1:9"
     assert project.as_log_fields() == {
         "project": "van-thu",
         "gateway": "http://localhost:8000",
+        "tracking_uri": "http://127.0.0.1:9",
     }
+    pkg = project.packaging(SKILL)
+    assert pkg.alias == "prod" and pkg.model is None
+    assert pkg.api == ApiConfig(cls="classify_api:ClassifyAPI", input_field="text")
+    assert len(pkg.smoke_texts) == 2
+
+
+def test_serve_config_from_project(project):
+    """ServeConfig dựng từ project: API của project, agent theo version đã eval."""
+    serve = project.serve_config(SKILL)
+    assert serve.skill == SkillConfig(SKILL, "prod")
+    assert serve.api.cls == "classify_api:ClassifyAPI"
+    assert serve.agent is None and serve.model_override is None
+    assert serve.mlflow == project.mlflow and serve.root == PROJECTS
+
+
+def test_undeclared_skill_uses_base_api(project):
+    """Skill không khai báo trong `skills`: API gốc, alias prod."""
+    assert project.packaging("skill-khac") == SkillPackaging()
+    serve = project.serve_config("skill-khac")
+    assert serve.api == ApiConfig() and serve.skill.alias == "prod"
+
+
+def test_skill_packaging_from_dict():
+    """skills.<tên>: alias, api (class -> cls), model, smoke_texts."""
+    data = {
+        **MINIMAL,
+        "skills": {
+            "a-b": {
+                "alias": "staging",
+                "api": {"class": "m:C", "input_field": "noi_dung"},
+                "model": "anthropic:x",
+                "smoke_texts": ["xin chào"],
+            }
+        },
+        "log": {"dir": "nhat-ky"},
+    }
+    cfg = ProjectLoader().from_dict(data)
+    pkg = cfg.packaging("a-b")
+    assert pkg == SkillPackaging(
+        "staging",
+        ApiConfig(cls="m:C", input_field="noi_dung"),
+        "anthropic:x",
+        ("xin chào",),
+    )
+    assert cfg.serve_config("a-b").model_override == "anthropic:x"
+    assert cfg.log_path.name == "nhat-ky"
 
 
 def test_two_projects_share_redis():
@@ -111,7 +161,12 @@ def test_port_range(raw, ports):
     [
         ({}, "tên project"),
         ({"project": "Van Thu"}, "tên project"),
-        ({**MINIMAL, "skills": ["x"]}, "mục không hỗ trợ"),
+        ({**MINIMAL, "skills": ["x"]}, "mapping"),
+        ({**MINIMAL, "skills": {"Sai Ten": {}}}, "đường dẫn trên gateway"),
+        ({**MINIMAL, "skills": {"a": {"apii": {}}}}, "skills.a"),
+        ({**MINIMAL, "skills": {"a": {"api": {"cls2": 1}}}}, "skills.a.api"),
+        ({**MINIMAL, "skills": {"a": {"smoke_texts": "x"}}}, "smoke_texts"),
+        ({**MINIMAL, "log_dir": "logs"}, "mục không hỗ trợ"),
         ({**MINIMAL, "rollout": {"strategy": "rolling"}}, "rollout.strategy"),
         ({**MINIMAL, "api_port_range": "9000-8000"}, "api_port_range"),
         ({**MINIMAL, "rollout": {"canary": {"buoc": [10]}}}, "rollout.canary"),

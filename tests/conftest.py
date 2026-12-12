@@ -1,31 +1,50 @@
 """Cấu hình chung cho test: không cần MLflow server, không cần API key.
 
-Biến môi trường phải được đặt TRƯỚC khi import skillops, vì skillops.config nạp .env ngay khi import
-(load_dotenv không ghi đè biến đã có nên các giá trị dưới đây thắng .env).
+Config của ví dụ (examples/phan-loai-van-ban/skillops.yaml) nội suy
+${MLFLOW_TRACKING_URI}, ${SKILL_MODEL}... từ biến môi trường đặt ở đây. Test nạp
+config với env_file=False để .env của máy không chen vào. skillops chỉ đọc các biến
+này lúc nạp config / cấu hình log, không đọc lúc import, nên đặt sau import được.
 """
 
+import json
 import os
-import sys
 from pathlib import Path
 
+import pytest
+
+from skillops.config import ConfigLoader
+from skillops.evaluation import ScorerFactory
+from skillops.utils import ConfigSingleton
+
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))  # để import được api.py, pipeline.py ở thư mục gốc
+EXAMPLE = ROOT / "examples" / "phan-loai-van-ban"
+CONFIG = EXAMPLE / "skillops.yaml"
+SKILLS = {v: EXAMPLE / "skills" / v / "phan-loai-van-ban" for v in ("v1", "v2", "v3")}
 
 os.environ.update(
     {
         "SKILL_MODEL": "offline",
-        "MLFLOW_TRACKING_URI": "http://127.0.0.1:9",  # cổng không có gì: test nào lỡ gọi MLflow thật sẽ lỗi ngay
-        "MLFLOW_SKILL_NAME": "phan-loai-van-ban",
-        "MLFLOW_SKILL_ALIAS": "prod",
+        # cổng không có gì: test nào lỡ gọi MLflow thật sẽ lỗi ngay
+        "MLFLOW_TRACKING_URI": "http://127.0.0.1:9",
         "MLFLOW_DISABLE_AGENT_HINT": "1",
         "LOG_LEVEL": "DEBUG",
         "LOG_FORMAT": "text",
     }
 )
 
-import pytest  # noqa: E402  # pylint: disable=wrong-import-position
 
-SKILLS = {v: ROOT / "skills" / v / "phan-loai-van-ban" for v in ("v1", "v2", "v3")}
+@pytest.fixture(autouse=True)
+def fresh_singletons():
+    """Mỗi test bắt đầu với singleton theo config mới và bảng scorer gốc."""
+    yield
+    ConfigSingleton.reset_all()
+    ScorerFactory.reset()
+
+
+@pytest.fixture
+def cfg():
+    """Config của ví dụ phân loại văn bản."""
+    return ConfigLoader().load(CONFIG, env_file=False)
 
 
 @pytest.fixture
@@ -36,7 +55,6 @@ def skill_dir():
 
 @pytest.fixture
 def eval_rows():
-    import json
-
-    lines = (ROOT / "data" / "eval.jsonl").read_text(encoding="utf-8").splitlines()
+    """Các dòng của goldset ví dụ."""
+    lines = (EXAMPLE / "data" / "eval.jsonl").read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines if line.strip()]

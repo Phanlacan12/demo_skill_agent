@@ -1,0 +1,46 @@
+# Config của ví dụ phân loại văn bản đến. Dùng: skillops --config skillops.yaml <lệnh>
+# ${VAR:-mặc định} lấy từ biến môi trường hoặc .env (file .env cạnh file này, không có thì tìm từ thư mục hiện tại đi lên).
+# Đường dẫn tương đối tính theo thư mục chứa file này.
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+  experiment: skill-phan-loai-van-ban
+  # biến môi trường mlflow/boto cần (nếu không đặt sẵn trong .env), vd:
+  # env:
+  #   MLFLOW_S3_ENDPOINT_URL: ${MLFLOW_S3_ENDPOINT_URL:-http://localhost:9000}
+
+skill:
+  name: phan-loai-van-ban    # tên trong MLflow Skill Registry
+  alias: prod                # alias được serve
+
+agent:
+  model: ${SKILL_MODEL:-offline}   # offline (không cần API key) hoặc "<provider>:<model>" của LangChain
+  system_prompt: "Bạn là trợ lý văn thư. Luôn dùng skill phù hợp và trả lời đúng định dạng skill yêu cầu."
+  script_timeout_s: 30
+  output: json
+
+eval:
+  dataset: data/eval.jsonl   # goldset: .jsonl | .json | .csv | .parquet
+  input_field: text          # cột đưa cho agent
+  expected_field: label      # cột đáp án
+  scorers:
+    - valid_json                                          # metric valid_json_rate
+    - {type: exact_match, output_key: don_vi, name: accuracy}
+    - {type: json_schema, schema: assets/output-schema.json}   # schema đi kèm skill, metric schema_valid
+    - {type: custom, target: "phan_loai_scorers:CoLyDo"}
+    # LLM judge của MLflow (cần API key của model chấm):
+    # - {type: mlflow, scorer: Correctness, output_key: don_vi, args: {model: "openai:/gpt-4o-mini"}}
+  gate:                      # ngưỡng để promote: số = tối thiểu, hoặc {min: .., max: ..}
+    accuracy: 0.85
+    valid_json_rate: 1.0
+  compare_metric: accuracy   # bản mới thấp hơn bản đang mang alias thì giữ nguyên
+  log_dataset: true          # lưu goldset vào run (eval/dataset/ + mục Datasets)
+
+api:
+  class: "classify_api:ClassifyAPI"   # kế thừa skillops.api.SkillAPI
+  host: 0.0.0.0
+  port: 8000
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}

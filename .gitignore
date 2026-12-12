@@ -111,6 +111,7 @@ tsfb_env/
 
 # data
 data
+!examples/*/data/
 !tests/data/
 tests/data/features
 

@@ -1,12 +1,19 @@
 # Cấu hình công cụ dev (make style / make test). flake8 không đọc file này: xem .flake8
+#
+# Chuẩn code của repo (không tắt bằng comment trong code: không `# noqa`, `# pylint: disable`,
+# `# type: ignore`):
+# - mỗi dòng tối đa 88 ký tự (black, isort, flake8, pylint);
+# - mỗi file Python tối đa 800 dòng (pylint max-module-lines);
+# - mọi module, class, hàm, phương thức (kể cả private, __init__) đều có docstring (pylint);
+# - pylint phải đạt 10/10, mypy không lỗi.
 
 [tool.black]
-line-length = 120
+line-length = 88
 target-version = ["py311"]
 
 [tool.isort]
 profile = "black"
-line_length = 120
+line_length = 88
 known_first_party = ["skillops"]
 
 [tool.mypy]
@@ -16,21 +23,26 @@ explicit_package_bases = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# tests: conftest / fakes; ví dụ: classify_api, phan_loai_scorers
+pythonpath = ["tests", "examples/phan-loai-van-ban"]
 addopts = "-ra"
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.pylint.main]
 py-version = "3.11"
-init-hook = "import sys; sys.path[:0] = ['.', 'tests']"
+init-hook = "import sys; sys.path[:0] = ['.', 'tests', 'examples/phan-loai-van-ban']"
 
 [tool.pylint.format]
-max-line-length = 120
+max-line-length = 88
+max-module-lines = 800
+
+[tool.pylint.basic]
+# regex không khớp tên nào: không miễn docstring cho hàm private hay __init__
+no-docstring-rgx = "^(?!)"
+docstring-min-length = -1
 
 [tool.pylint."messages control"]
 disable = [
-    "missing-module-docstring",
-    "missing-class-docstring",
-    "missing-function-docstring",
     "too-few-public-methods",
     "import-outside-toplevel",  # import trễ có chủ đích: mlflow/deepagents/uvicorn nặng, chỉ nạp khi cần
     "redefined-outer-name",     # cách dùng fixture chuẩn của pytest

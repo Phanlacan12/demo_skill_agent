@@ -1,41 +1,162 @@
-# pylint: disable=protected-access  # test cần thay instance Singleton
+"""ConfigLoader: nạp YAML, nội suy biến môi trường, kiểm lỗi config."""
+
+import os
+
 import pytest
+from conftest import CONFIG, EXAMPLE
 
-from skillops.config import OFFLINE_MODEL, Settings
+from skillops.config import (
+    OFFLINE_MODEL,
+    ConfigLoader,
+    EvalConfig,
+    MlflowConfig,
+    SkillConfig,
+    SkillOpsConfig,
+)
+
+MINIMAL = {"skill": {"name": "x"}, "eval": {"dataset": "data/eval.jsonl"}}
 
 
-@pytest.fixture
-def fresh_settings():
-    """Settings mới đọc lại biến môi trường; trả lại instance cũ sau test để không ảnh hưởng test khác."""
-    old = Settings._instances.get(Settings)
-    Settings.reset()
-    yield Settings
-    Settings.reset()
-    if old is not None:
-        Settings._instances[Settings] = old
+def test_example_config_loads(cfg):
+    """Config của ví dụ: giá trị trong YAML và giá trị nội suy từ môi trường."""
+    assert cfg.skill == SkillConfig("phan-loai-van-ban", "prod")
+    # nội suy từ biến môi trường của conftest
+    assert cfg.mlflow.tracking_uri == "http://127.0.0.1:9"
+    assert cfg.mlflow.experiment == "skill-phan-loai-van-ban"
+    assert cfg.agent.model == OFFLINE_MODEL
+    assert "văn thư" in cfg.agent.system_prompt
+    assert cfg.root == EXAMPLE
+    assert cfg.dataset_path == EXAMPLE / "data" / "eval.jsonl"
+    assert cfg.eval.gate == {"accuracy": 0.85, "valid_json_rate": 1.0}
+    assert cfg.eval.compare_metric == "accuracy"
+    assert cfg.api.cls == "classify_api:ClassifyAPI" and cfg.api.port == 8000
+
+
+def test_loader_is_singleton():
+    """ConfigLoader dùng chung một instance."""
+    assert ConfigLoader() is ConfigLoader()
 
 
 def test_skill_uri_alias_and_version():
-    s = Settings()
-    assert s.skill_uri() == "skills:/phan-loai-van-ban@prod"
-    assert s.skill_uri("staging") == "skills:/phan-loai-van-ban@staging"
-    assert s.skill_uri(7) == "skills:/phan-loai-van-ban/7"
-    assert s.skill_uri("7") == "skills:/phan-loai-van-ban/7"
+    """uri(): alias mặc định, alias khác, số version."""
+    s = SkillConfig("phan-loai-van-ban")
+    assert s.uri() == "skills:/phan-loai-van-ban@prod"
+    assert s.uri("staging") == "skills:/phan-loai-van-ban@staging"
+    assert s.uri(7) == "skills:/phan-loai-van-ban/7"
+    assert s.uri("7") == "skills:/phan-loai-van-ban/7"
 
 
-def test_env_overrides(fresh_settings, monkeypatch):
-    monkeypatch.setenv("MLFLOW_SKILL_NAME", "skill-khac")
-    monkeypatch.setenv("MLFLOW_SKILL_ALIAS", "staging")
-    s = fresh_settings()
-    assert s.skill_name == "skill-khac"
-    assert s.skill_uri() == "skills:/skill-khac@staging"
+def test_interpolate(monkeypatch):
+    """${VAR}, ${VAR:-mặc định}, nội suy trong chuỗi; thiếu biến -> lỗi."""
+    monkeypatch.setenv("A_VAR", "1")
+    monkeypatch.delenv("KHONG_CO", raising=False)
+    data = {"x": ["${A_VAR}", "${KHONG_CO:-mặc định}", 3], "y": "a-${A_VAR}-b"}
+    assert ConfigLoader().interpolate(data) == {
+        "x": ["1", "mặc định", 3],
+        "y": "a-1-b",
+    }
+    with pytest.raises(ValueError, match="KHONG_CO"):
+        ConfigLoader().interpolate("${KHONG_CO}")
 
 
-def test_tests_run_with_offline_model():
-    assert Settings().skill_model == OFFLINE_MODEL
+def test_env_changes_config(monkeypatch):
+    """Biến môi trường đổi giá trị nội suy trong YAML."""
+    monkeypatch.setenv("SKILL_MODEL", "anthropic:claude-sonnet-4-5")
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://mlflow:5000")
+    cfg = ConfigLoader().load(CONFIG, env_file=False)
+    assert cfg.agent.model == "anthropic:claude-sonnet-4-5"
+    assert cfg.mlflow.tracking_uri == "http://mlflow:5000"
 
 
-def test_log_fields_have_no_secrets():
-    fields = Settings().as_log_fields()
-    assert set(fields) == {"tracking_uri", "experiment", "skill", "model"}
-    assert "AWS" not in repr(Settings())
+def test_overrides():
+    """overrides ghi đè lồng nhau; with_overrides tạo bản sao."""
+    overrides = {"skill": {"alias": "staging"}, "eval": {"gate": {"accuracy": 0.5}}}
+    cfg = ConfigLoader().load(CONFIG, overrides=overrides, env_file=False)
+    assert cfg.skill.uri() == "skills:/phan-loai-van-ban@staging"
+    assert cfg.eval.gate == {"accuracy": 0.5, "valid_json_rate": 1.0}
+    assert cfg.with_overrides(agent={"model": "x:y"}).agent.model == "x:y"
+
+
+def test_config_path_from_env(monkeypatch):
+    """Không truyền path: lấy SKILLOPS_CONFIG."""
+    monkeypatch.setenv("SKILLOPS_CONFIG", str(CONFIG))
+    assert ConfigLoader().load(env_file=False).skill.name == "phan-loai-van-ban"
+
+
+def test_env_file_is_loaded(tmp_path, monkeypatch):
+    """.env cạnh file YAML được nạp trước khi nội suy."""
+    # đặt rồi xóa để monkeypatch dọn biến mà .env đặt sau test
+    monkeypatch.setenv("TEN_SKILL_THU", "tam")
+    monkeypatch.delenv("TEN_SKILL_THU")
+    (tmp_path / ".env").write_text("TEN_SKILL_THU=tu-env\n", encoding="utf-8")
+    (tmp_path / "skillops.yaml").write_text(
+        "skill: {name: '${TEN_SKILL_THU}'}\neval: {dataset: data.jsonl}\n",
+        encoding="utf-8",
+    )
+    assert ConfigLoader().load(tmp_path / "skillops.yaml").skill.name == "tu-env"
+
+
+def test_minimal_config_defaults(tmp_path):
+    """Config tối thiểu: các giá trị mặc định."""
+    cfg = ConfigLoader().from_dict(MINIMAL, root=tmp_path)
+    assert cfg.agent.model == OFFLINE_MODEL and cfg.agent.output == "json"
+    assert cfg.api.cls is None and cfg.skill.alias == "prod"
+    assert cfg.dataset_path == tmp_path / "data" / "eval.jsonl"
+
+
+@pytest.mark.parametrize(
+    "data, match",
+    [
+        ({"eval": {"dataset": "d.jsonl"}}, "skill.name"),
+        ({"skill": {"name": "x"}}, "eval.dataset"),
+        ({**MINIMAL, "khac": {}}, "mục không hỗ trợ"),
+        ({**MINIMAL, "agent": {"modle": "x"}}, "khóa không hỗ trợ"),
+        ({**MINIMAL, "agent": {"output": "xml"}}, "agent.output"),
+        ({**MINIMAL, "agent": ["x"]}, "phải là mapping"),
+        (
+            {**MINIMAL, "eval": {"dataset": "d", "scorers": [{"type": "la"}]}},
+            "không hỗ trợ",
+        ),
+        ({**MINIMAL, "eval": {"dataset": "d", "gate": {"khong_co": 1}}}, "khong_co"),
+        (
+            {**MINIMAL, "eval": {"dataset": "d", "compare_metric": "khong_co"}},
+            "compare_metric",
+        ),
+    ],
+)
+def test_invalid_config(data, match):
+    """Lỗi config được báo sớm, có thông báo rõ."""
+    with pytest.raises(ValueError, match=match):
+        ConfigLoader().from_dict(data)
+
+
+def test_missing_config_file(tmp_path):
+    """File config không tồn tại -> FileNotFoundError."""
+    with pytest.raises(FileNotFoundError):
+        ConfigLoader().load(tmp_path / "khong-co.yaml", env_file=False)
+
+
+def test_resolve_and_relpath(tmp_path):
+    """Đường dẫn tương đối tính theo root."""
+    cfg = SkillOpsConfig(
+        skill=SkillConfig("x"), eval=EvalConfig(dataset="d.jsonl"), root=tmp_path
+    )
+    assert cfg.resolve("a/b") == tmp_path / "a" / "b"
+    assert cfg.resolve("/tuyet/doi") == cfg.resolve("/tuyet/doi")
+    assert cfg.relpath(tmp_path / "a" / "b") == "a/b"
+
+
+def test_mlflow_apply_sets_env(monkeypatch):
+    """apply() đặt biến môi trường của mlflow, bỏ giá trị rỗng."""
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://127.0.0.1:9")
+    monkeypatch.delenv("MLFLOW_S3_ENDPOINT_URL", raising=False)
+    env = {"MLFLOW_S3_ENDPOINT_URL": "http://s3:9000", "RONG": ""}
+    MlflowConfig("http://127.0.0.1:9", env=env).apply()
+    assert os.environ["MLFLOW_S3_ENDPOINT_URL"] == "http://s3:9000"
+    assert "RONG" not in os.environ
+
+
+def test_log_fields_have_no_secrets(cfg):
+    """as_log_fields / repr không có giá trị bí mật."""
+    assert set(cfg.as_log_fields()) == {"tracking_uri", "experiment", "skill", "model"}
+    assert "AWS" not in repr(cfg)

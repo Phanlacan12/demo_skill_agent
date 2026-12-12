@@ -1,0 +1,452 @@
+"""Scorer: chấm một câu trả lời của agent trên một mẫu goldset.
+
+Metric của run = trung bình điểm các mẫu. Các loại scorer dùng chung một vòng chấm:
+
+- built-in: exact_match, valid_json, json_schema, contains;
+- custom:   lớp kế thừa `Scorer` (hoặc instance), nạp từ "module:Lop";
+- callable: hàm Python `fn(output, expected, case) -> số | bool | None`;
+- mlflow:   scorer của `mlflow.genai.scorers` (Correctness, Guidelines, ... hoặc
+            hàm gắn `@scorer`), gọi trực tiếp với inputs / outputs /
+            expectations, không cần trace.
+
+Trong YAML:
+
+    scorers:
+      - valid_json
+      - {type: exact_match, output_key: don_vi, name: accuracy}
+      - {type: json_schema, schema: assets/output-schema.json}   # theo thư mục skill
+      - {type: custom, target: "my_scorers:DungDonVi"}
+      - {type: callable, target: "my_scorers:dung_don_vi", name: dung_don_vi}
+      - {type: mlflow, scorer: Correctness, args: {model: "openai:/gpt-4o-mini"}}
+
+Thêm type mới cho cả tiến trình: `ScorerFactory().register("ten_type", LopScorer)`.
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+import re
+import unicodedata
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from skillops.utils import ObjectImporter, Singleton
+
+if TYPE_CHECKING:
+    from skillops.agent import AgentResult
+    from skillops.evaluation.dataset import EvalCase
+
+
+@dataclass(frozen=True)
+class Score:
+    """Điểm một mẫu. value None: mẫu không chấm được, không tính vào trung bình."""
+
+    WORDS: ClassVar[dict[str, float]] = {
+        "yes": 1.0,
+        "true": 1.0,
+        "pass": 1.0,
+        "đúng": 1.0,
+        "no": 0.0,
+        "false": 0.0,
+        "fail": 0.0,
+        "sai": 0.0,
+    }
+
+    value: float | None
+    rationale: str | None = None
+
+    @classmethod
+    def of(cls, value: Any) -> Score:
+        """Chuẩn hóa kết quả scorer: số, bool, "yes"/"no", Score, Feedback hoặc list."""
+        if isinstance(value, Score):
+            return value
+        if isinstance(value, list):
+            return cls._of_list(value)
+        if hasattr(value, "value") and hasattr(value, "rationale"):
+            return cls._of_feedback(value)
+        return cls(cls._number(value))
+
+    @classmethod
+    def _of_list(cls, values: list) -> Score:
+        """Nhiều Feedback (mlflow): lấy trung bình, gộp các giải thích."""
+        scores = [cls.of(v) for v in values]
+        nums = [s.value for s in scores if s.value is not None]
+        rationale = "; ".join(s.rationale for s in scores if s.rationale) or None
+        return cls(sum(nums) / len(nums) if nums else None, rationale)
+
+    @classmethod
+    def _of_feedback(cls, feedback: Any) -> Score:
+        """mlflow Feedback: lỗi -> không chấm được, ngược lại lấy value, rationale."""
+        if getattr(feedback, "error", None):
+            return cls(None, f"lỗi: {feedback.error}")
+        return cls(cls.of(feedback.value).value, feedback.rationale)
+
+    @classmethod
+    def _number(cls, value: Any) -> float | None:
+        """None, bool, số, chuỗi ("yes", "0.5") -> số; giá trị khác -> ValueError."""
+        if value is None:
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        if isinstance(value, str):
+            word = value.strip().lower()
+            if word in cls.WORDS:
+                return cls.WORDS[word]
+            try:
+                return float(word)
+            except ValueError:
+                pass
+        raise ValueError(f"Scorer trả về giá trị không đổi được thành điểm: {value!r}")
+
+
+class Scorer(ABC):
+    """Lớp cơ sở cho scorer: đặt `name` (tên metric) và cài `score()`."""
+
+    name: str = "score"
+
+    def setup(self, skill_dir: Path) -> None:
+        """Gọi một lần trước khi chấm một thư mục skill (vd đọc file schema)."""
+
+    @abstractmethod
+    def score(self, result: AgentResult, case: EvalCase) -> Any:
+        """Số trong [0, 1], bool, Score, hoặc None nếu mẫu này không chấm được."""
+
+    @staticmethod
+    def pick(result: AgentResult, output_key: str | None) -> Any:
+        """output[output_key]; không có output_key thì cả câu trả lời (JSON / chữ)."""
+        if output_key is None:
+            return result.value
+        return result.output.get(output_key) if result.output else None
+
+    @staticmethod
+    def normalize(value: Any) -> Any:
+        """Chuỗi: NFC, gộp khoảng trắng, chữ thường. Giá trị khác giữ nguyên."""
+        if not isinstance(value, str):
+            return value
+        text = unicodedata.normalize("NFC", value)
+        return re.sub(r"\s+", " ", text).strip().lower()
+
+    def __repr__(self) -> str:
+        """Tên lớp kèm tên metric."""
+        return f"{type(self).__name__}(name={self.name!r})"
+
+
+class ExactMatch(Scorer):
+    """1 nếu output[output_key] (hoặc cả câu trả lời) bằng đáp án."""
+
+    def __init__(
+        self,
+        output_key: str | None = None,
+        name: str = "accuracy",
+        normalize: bool = False,
+    ):
+        """normalize=True: bỏ qua hoa thường, khoảng trắng thừa, dạng Unicode."""
+        self.output_key, self.name, self.use_normalize = output_key, name, normalize
+
+    def score(self, result, case):
+        """None khi goldset không có đáp án cho mẫu này."""
+        if case.expected is None:
+            return None
+        pred = self.pick(result, self.output_key)
+        if isinstance(pred, str) and self.output_key is None:
+            pred = pred.strip()
+        if self.use_normalize:
+            return self.normalize(pred) == self.normalize(case.expected)
+        return pred == case.expected
+
+
+class ValidJson(Scorer):
+    """1 nếu câu trả lời tách được thành JSON object."""
+
+    def __init__(self, name: str = "valid_json_rate"):
+        """name: tên metric."""
+        self.name = name
+
+    def score(self, result, case):
+        """Đọc cờ valid_json của AgentResult."""
+        return result.valid_json
+
+
+class Contains(Scorer):
+    """1 nếu đáp án nằm trong output[output_key] (hoặc cả câu trả lời)."""
+
+    def __init__(
+        self,
+        output_key: str | None = None,
+        name: str = "contains",
+        ignore_case: bool = True,
+    ):
+        """ignore_case=True: không phân biệt hoa thường."""
+        self.output_key, self.name, self.ignore_case = output_key, name, ignore_case
+
+    def score(self, result, case):
+        """None khi goldset không có đáp án cho mẫu này."""
+        if case.expected is None:
+            return None
+        pred = self.pick(result, self.output_key)
+        pred = pred if isinstance(pred, str) else json.dumps(pred, ensure_ascii=False)
+        expected = str(case.expected)
+        if self.ignore_case:
+            return expected.lower() in pred.lower()
+        return expected in pred
+
+
+class JsonSchema(Scorer):
+    """1 nếu output JSON đúng schema.
+
+    Kiểm: required, type và enum của các property cấp 1, additionalProperties=false.
+    schema: dict, hoặc đường dẫn file; đường dẫn tương đối tính theo thư mục skill
+    đang chấm (vd assets/output-schema.json đi kèm skill).
+    """
+
+    TYPES: ClassVar[dict[str, tuple[type, ...]]] = {
+        "string": (str,),
+        "number": (int, float),
+        "integer": (int,),
+        "boolean": (bool,),
+        "object": (dict,),
+        "array": (list,),
+        "null": (type(None),),
+    }
+
+    def __init__(
+        self, schema: str | Path | Mapping[str, Any], name: str = "schema_valid"
+    ):
+        """schema dạng dict dùng ngay; dạng đường dẫn được đọc ở setup()."""
+        self.schema_src, self.name = schema, name
+        self.schema = schema if isinstance(schema, Mapping) else None
+
+    def setup(self, skill_dir: Path) -> None:
+        """Đọc file schema (đường dẫn tương đối tính theo thư mục skill)."""
+        if isinstance(self.schema_src, Mapping):
+            return
+        path = Path(self.schema_src)
+        path = path if path.is_absolute() else Path(skill_dir) / path
+        if not path.is_file():
+            raise FileNotFoundError(f"Scorer {self.name}: không thấy schema {path}")
+        self.schema = json.loads(path.read_text(encoding="utf-8"))
+
+    @classmethod
+    def type_ok(cls, value: Any, types: Any) -> bool:
+        """value có thuộc một trong các kiểu JSON Schema `types` (bool không là số)."""
+        names = [types] if isinstance(types, str) else list(types)
+        for type_name in names:
+            py_types = cls.TYPES.get(type_name)
+            bool_as_number = type_name in ("number", "integer") and isinstance(
+                value, bool
+            )
+            if py_types and isinstance(value, py_types) and not bool_as_number:
+                return True
+        return False
+
+    def score(self, result, case):
+        """Score(0, lý do) ở lỗi đầu tiên tìm thấy, Score(1) nếu đúng schema."""
+        schema = self.schema
+        if schema is None:
+            raise RuntimeError(f"Scorer {self.name}: chưa nạp schema (chưa gọi setup)")
+        out = result.output
+        if out is None:
+            return Score(0.0, "không phải JSON object")
+        if missing := [k for k in schema.get("required", []) if k not in out]:
+            return Score(0.0, f"thiếu {missing}")
+        problems = (self.field_problem(schema, k, v) for k, v in out.items())
+        problem = next((p for p in problems if p), None)
+        return Score(0.0, problem) if problem else Score(1.0)
+
+    @classmethod
+    def field_problem(
+        cls, schema: Mapping[str, Any], key: str, value: Any
+    ) -> str | None:
+        """Lỗi của một trường theo schema, None nếu trường hợp lệ."""
+        spec = schema.get("properties", {}).get(key)
+        if spec is None:
+            closed = schema.get("additionalProperties") is False
+            return f"thừa trường {key!r}" if closed else None
+        if "type" in spec and not cls.type_ok(value, spec["type"]):
+            return f"{key!r} sai kiểu, cần {spec['type']}"
+        if "enum" in spec and value not in spec["enum"]:
+            return f"{key!r} không thuộc enum"
+        return None
+
+
+class CallableScorer(Scorer):
+    """Bọc hàm `fn(output, expected, case)`.
+
+    output là dict JSON nếu agent trả JSON, ngược lại là chuỗi trả lời.
+    """
+
+    def __init__(self, fn: Callable[..., Any], name: str | None = None):
+        """name bỏ trống: lấy tên hàm."""
+        self.fn = fn
+        self.name = str(name or getattr(fn, "__name__", "custom"))
+
+    def score(self, result, case):
+        """Gọi hàm với output, đáp án, mẫu."""
+        return self.fn(result.value, case.expected, case)
+
+
+class MlflowScorer(Scorer):
+    """Bọc một scorer của `mlflow.genai.scorers`. Được gọi với:
+
+    inputs={"request": <input>},
+    outputs=<output JSON | câu trả lời | output[output_key]>,
+    expectations={"expected_response": <đáp án>} (bỏ khi không có đáp án).
+    LLM judge (Correctness, Guidelines, ...) cần model/API key theo tài liệu MLflow.
+    """
+
+    def __init__(
+        self, scorer: Any, name: str | None = None, output_key: str | None = None
+    ):
+        """name bỏ trống: lấy tên của scorer MLflow."""
+        self.scorer = scorer
+        default_name = getattr(scorer, "name", None) or type(scorer).__name__
+        self.name = str(name or default_name)
+        self.output_key = output_key
+
+    def score(self, result, case):
+        """Gọi scorer MLflow trực tiếp, không cần trace."""
+        outputs = self.pick(result, self.output_key)
+        expected = case.expected
+        expectations = None if expected is None else {"expected_response": expected}
+        return self.scorer(
+            inputs={"request": case.inputs}, outputs=outputs, expectations=expectations
+        )
+
+
+class ScorerFactory(metaclass=Singleton):
+    """Singleton: dựng scorer từ spec trong config; giữ bảng type -> lớp scorer."""
+
+    DEFAULT_SPECS: ClassVar[tuple[str, ...]] = ("valid_json", "exact_match")
+    RESERVED: ClassVar[tuple[str, ...]] = ("custom", "callable", "mlflow")
+
+    def __init__(self) -> None:
+        """Bảng type ban đầu gồm các scorer built-in."""
+        self.types: dict[str, type[Scorer]] = {
+            "exact_match": ExactMatch,
+            "valid_json": ValidJson,
+            "contains": Contains,
+            "json_schema": JsonSchema,
+        }
+
+    def register(self, type_name: str, scorer_cls: type[Scorer]) -> None:
+        """Thêm type mới cho YAML: {type: <type_name>, ...tham số __init__}."""
+        if type_name in self.RESERVED:
+            raise ValueError(f"Tên type {type_name!r} đã dành riêng: {self.RESERVED}")
+        if not (isinstance(scorer_cls, type) and issubclass(scorer_cls, Scorer)):
+            raise TypeError(f"{scorer_cls!r} phải là lớp kế thừa Scorer")
+        self.types[type_name] = scorer_cls
+
+    def build(self, spec: Any, base_dir: str | Path | None = None) -> Scorer:
+        """Spec (chuỗi, dict, Scorer, hàm, scorer MLflow) -> Scorer."""
+        base = Path(base_dir) if base_dir else None
+        if isinstance(spec, Scorer):
+            return spec
+        if isinstance(spec, str):
+            spec = {"type": spec}
+        if isinstance(spec, Mapping):
+            return self._from_spec(dict(spec), base)
+        if self.is_mlflow_scorer(spec):
+            return MlflowScorer(spec)
+        if callable(spec):
+            return CallableScorer(spec)
+        raise ValueError(f"Không dựng được scorer từ {spec!r}")
+
+    def build_all(
+        self, specs: Sequence[Any] | None, base_dir: str | Path | None = None
+    ) -> list[Scorer]:
+        """Dựng các scorer; bỏ trống: valid_json + exact_match; tên trùng -> lỗi."""
+        scorers = [self.build(s, base_dir) for s in (specs or self.DEFAULT_SPECS)]
+        names = [s.name for s in scorers]
+        if dupes := sorted({n for n in names if names.count(n) > 1}):
+            raise ValueError(f"Tên scorer bị trùng: {dupes}; đặt `name` khác nhau")
+        if "latency_p50_ms" in names:
+            raise ValueError("latency_p50_ms là metric có sẵn, không đặt trùng tên")
+        return scorers
+
+    @staticmethod
+    def is_mlflow_scorer(obj: Any) -> bool:
+        """obj có phải scorer của mlflow.genai (instance mlflow Scorer) không."""
+        if not type(obj).__module__.startswith("mlflow"):
+            return False
+        from mlflow.genai.scorers import Scorer as MlflowBase
+
+        return isinstance(obj, MlflowBase)
+
+    # ---------- nội bộ ----------
+    def _from_spec(self, spec: dict[str, Any], base_dir: Path | None) -> Scorer:
+        """Dispatch theo `type` của spec."""
+        kind = spec.pop("type", None)
+        builders = {
+            "custom": self._custom,
+            "callable": self._callable,
+            "mlflow": self._mlflow,
+        }
+        if kind in builders:
+            return builders[kind](spec, base_dir)
+        if kind in self.types:
+            return self._registered(kind, spec)
+        supported = sorted([*self.types, *self.RESERVED])
+        raise ValueError(
+            f"Scorer type {kind!r} không hỗ trợ; dùng một trong {supported}"
+        )
+
+    def _registered(self, kind: str, spec: dict[str, Any]) -> Scorer:
+        """Scorer built-in / đã register: khóa của spec phải khớp tham số __init__."""
+        cls = self.types[kind]
+        allowed = set(inspect.signature(cls.__init__).parameters) - {"self"}
+        if unknown := sorted(set(spec) - allowed):
+            raise ValueError(
+                f"Scorer {kind}: khóa không hỗ trợ {unknown} "
+                f"(hỗ trợ: {sorted(allowed)})"
+            )
+        return cls(**spec)
+
+    @staticmethod
+    def _target(spec: dict[str, Any], base_dir: Path | None, kind: str) -> Any:
+        """Nạp đối tượng ở spec["target"] ("module:attr")."""
+        if not spec.get("target"):
+            raise ValueError(f"Scorer {kind} cần `target: module:attr`")
+        return ObjectImporter().load(spec["target"], base_dir)
+
+    def _custom(self, spec: dict[str, Any], base_dir: Path | None) -> Scorer:
+        """Lớp kế thừa Scorer (khởi tạo với spec["args"]) hoặc instance Scorer."""
+        obj = self._target(spec, base_dir, "custom")
+        if isinstance(obj, type) and issubclass(obj, Scorer):
+            scorer = obj(**(spec.get("args") or {}))
+        elif isinstance(obj, Scorer):
+            scorer = obj
+        else:
+            raise TypeError(f"Scorer custom: {spec['target']} phải kế thừa Scorer")
+        if spec.get("name"):
+            scorer.name = str(spec["name"])
+        return scorer
+
+    def _callable(self, spec: dict[str, Any], base_dir: Path | None) -> Scorer:
+        """Hàm Python fn(output, expected, case), hoặc hàm gắn @scorer của MLflow."""
+        fn = self._target(spec, base_dir, "callable")
+        if self.is_mlflow_scorer(fn):
+            return MlflowScorer(fn, spec.get("name"), spec.get("output_key"))
+        if not callable(fn):
+            raise ValueError(f"Scorer callable: {spec['target']} không gọi được")
+        return CallableScorer(fn, spec.get("name"))
+
+    def _mlflow(self, spec: dict[str, Any], base_dir: Path | None) -> Scorer:
+        """Scorer built-in của mlflow.genai.scorers theo tên, hoặc nạp từ target."""
+        if spec.get("target"):
+            obj = self._target(spec, base_dir, "mlflow")
+        elif spec.get("scorer"):
+            import mlflow.genai.scorers as mlflow_scorers
+
+            obj = getattr(mlflow_scorers, spec["scorer"], None)
+            if obj is None:
+                raise ValueError(
+                    f"mlflow.genai.scorers không có scorer {spec['scorer']!r}"
+                )
+        else:
+            raise ValueError("Scorer mlflow cần `scorer: <tên built-in>` hoặc `target`")
+        obj = obj(**(spec.get("args") or {})) if isinstance(obj, type) else obj
+        return MlflowScorer(obj, spec.get("name"), spec.get("output_key"))

@@ -1,955 +1,601 @@
-# Demo: quản lý phiên bản skill cho AI agent bằng MLflow
+# skillops: quản lý phiên bản skill của AI agent trên MLflow
 
-Tài liệu này viết cho người **chưa từng dùng MLflow**.
+`skillops` là thư viện Python để **chấm điểm, đăng ký, xét duyệt và phục vụ** skill của AI agent
+(deepagents) bằng MLflow Skill Registry. Người dùng tự cấu hình:
 
-- Mục 1 và 2: demo làm gì, các khái niệm MLflow cần biết.
-- Mục 3: một skill gồm những gì (chuẩn Agent Skills mà deepagents dùng) và agent dùng nó ra sao.
-- Mục 4: hai luồng làm việc, **phát triển skill** và **đưa lên prod thành API**.
-- Mục 5 đến 9: cài đặt và chạy thử lần đầu.
-- Mục 10 trở đi: xem kết quả, chi tiết phần chấm điểm, tra cứu lệnh, kiến trúc code, chuẩn log, xử lý lỗi.
+- **MLflow**: tracking server, experiment, biến môi trường cho kho file (S3/MinIO);
+- **skill và agent**: tên skill trong kho, alias được phục vụ, model, system prompt;
+- **cách chấm**: goldset (file dữ liệu có đáp án), scorer (có sẵn, tự viết, hoặc scorer của MLflow), ngưỡng gate;
+- **API**: lớp kế thừa `SkillAPI` của skillops, chỉ được tùy biến qua các hook.
+
+Mọi thứ khai báo trong một file YAML (`skillops.yaml`) hoặc bằng Python. Thư mục
+[examples/phan-loai-van-ban](examples/phan-loai-van-ban) là ví dụ đầy đủ: agent văn thư phân loại văn bản đến
+về đúng phòng ban.
+
+Mục lục: 1. Khái niệm · 2. Một skill gồm những gì · 3. Cài đặt · 4. Chạy ví dụ · 5. File config ·
+6. CLI · 7. Python API · 8. Chấm điểm · 9. Những gì được ghi lên MLflow · 10. API · 11. Promote ·
+12. Dùng model thật · 13. Kiến trúc code và chuẩn code · 14. Chuẩn log · 15. Gặp lỗi
 
 ---
 
-## 1. Demo này giải quyết bài toán gì?
+## 1. Khái niệm
 
-Ta có một AI agent làm việc của văn thư: nhận trích yếu một văn bản đến, rồi cho biết văn bản đó cần chuyển
-cho phòng ban nào. Ví dụ:
+**MLflow** là phần mềm mã nguồn mở để theo dõi và quản lý mô hình AI, chạy thành một server có giao diện web.
+skillops dùng hai phần:
 
-> "Báo cáo sự cố phần mềm eOffice không gửi được văn bản" → **Phòng Kỹ thuật - CNTT**
+| Phần | Dùng để |
+|---|---|
+| **Tracking** | lưu kết quả mỗi lần chấm điểm một bản skill (một *run*) |
+| **Skill Registry** | lưu từng bản skill thành *version*, đánh dấu bản đang chạy bằng *alias* |
 
-Agent biết cách phân loại nhờ một **skill**: một thư mục gồm file hướng dẫn `SKILL.md`, script Python, dữ liệu
-và tài liệu tham khảo (xem mục 3). Muốn agent làm tốt hơn, ta sửa các file trong skill.
-
-Sửa skill nhiều lần thì phát sinh mấy câu hỏi:
-
-- Bản sửa mới có thật sự tốt hơn bản cũ không? Tốt hơn bao nhiêu?
-- Bản nào đang chạy thật cho người dùng?
-- Bản mới lỗi thì làm sao quay lại bản cũ nhanh?
-- Ba tháng sau, làm sao biết bản đang chạy có nội dung gì và đã được chấm điểm ra sao?
-
-Demo này trả lời các câu hỏi trên bằng **MLflow**.
-
-## 2. MLflow là gì? Các khái niệm cần biết
-
-**MLflow** là một phần mềm mã nguồn mở dùng để theo dõi và quản lý các mô hình AI. Ta cài nó thành một
-**server**, có giao diện web. Code Python gửi dữ liệu lên server qua thư viện `mlflow`. Trong demo này ta dùng
-hai phần của MLflow:
-
-| Phần | Giống như | Dùng để |
+| Thuật ngữ | Nghĩa | Trong ví dụ |
 |---|---|---|
-| **Tracking** (theo dõi thí nghiệm) | sổ ghi chép kết quả thí nghiệm | lưu kết quả mỗi lần chấm điểm một bản skill |
-| **Skill Registry** (kho skill) | kho lưu trữ có đánh số phiên bản | lưu từng bản skill, đánh dấu bản nào đang chạy |
-
-### Thuật ngữ
-
-| Thuật ngữ | Nghĩa | Trong demo này |
-|---|---|---|
-| **Tracking server** | Server MLflow nhận và lưu dữ liệu, có giao diện web | http://localhost:5001 |
-| **Experiment** | Một "cuốn sổ" gom các lần thử cùng chủ đề | `skill-phan-loai-van-ban` |
-| **Run** | Một lần thử, một trang trong cuốn sổ | mỗi lần chấm điểm một bản skill là một run |
-| **Param** (tham số) | Thông tin đầu vào của lần thử | bản skill nào, model nào, bao nhiêu mẫu |
-| **Metric** (chỉ số) | Con số kết quả | độ chính xác, độ trễ |
-| **Artifact** | File đính kèm vào run | bảng kết quả chi tiết từng mẫu |
-| **Skill Registry** | Kho lưu các bản skill | skill tên `phan-loai-van-ban` |
-| **Skill version** | Một bản skill trong kho, được đánh số 1, 2, 3, ... tự động | `skills:/phan-loai-van-ban/2` là bản số 2 |
-| **Alias** (bí danh) | Một cái tên gắn vào một version, chuyển sang version khác được | `@prod` = bản đang chạy thật |
-| **Tag** (nhãn) | Ghi chú dạng `khóa = giá trị` gắn vào version | `accuracy = 1.0`, `stage = prod` |
-| **Status** (trạng thái) | Tình trạng của version | `draft` (nháp), `active` (đang dùng), `deprecated` (đã thay) |
-| **Digest** | "Dấu vân tay" của toàn bộ thư mục skill | hai version cùng digest thì nội dung giống hệt nhau |
-| **Register** | Đưa một thư mục skill vào kho thành version mới | lệnh `register` |
-| **Pull** | Tải nội dung một version từ kho về máy | agent và API đều pull skill từ kho |
-
-Cách viết `skills:/phan-loai-van-ban/2` (theo số version) hoặc `skills:/phan-loai-van-ban@prod` (theo alias) là
-"địa chỉ" của một skill trong kho.
-
-### Luồng của demo
+| **Experiment** | "Cuốn sổ" gom các run cùng chủ đề | `skill-phan-loai-van-ban` |
+| **Run** | Một lần chấm điểm: param, metric, artifact | mỗi lần `skillops eval` |
+| **Param / Metric / Artifact** | Thông tin đầu vào / con số kết quả / file đính kèm của run | `model`, `accuracy`, `eval/results.json` |
+| **Skill version** | Một bản skill trong kho, đánh số tự động | `skills:/phan-loai-van-ban/2` |
+| **Alias** | Tên gắn vào một version, chuyển được sang version khác | `@prod` = bản đang chạy thật |
+| **Tag / Status** | Nhãn `khóa = giá trị` / trạng thái của version | `accuracy = 1.0`; `draft`, `active`, `deprecated` |
+| **Digest** | "Dấu vân tay" của cả thư mục skill | hai version cùng digest thì nội dung giống hệt |
+| **Goldset** | Tập câu mẫu có đáp án đúng, dùng để chấm | `examples/phan-loai-van-ban/data/eval.jsonl` |
+| **Gate** | Ngưỡng điểm tối thiểu để được lên alias | `accuracy >= 0.85` |
 
 ```mermaid
 flowchart LR
-    src["Thư mục skill<br/>skills/vN"] -->|"① register"| draft["Version mới trong kho<br/>status: draft"]
-    draft -->|"② eval"| run["Run trong MLflow<br/>điểm + kết quả từng câu"]
-    run --> gate{"③ promote<br/>đủ điểm?"}
-    gate -->|"có"| prod["Gắn @prod, status: active<br/>bản @prod cũ → deprecated"]
+    src["Thư mục skill"] -->|"① register"| draft["Version mới<br/>status: draft"]
+    draft -->|"② eval"| run["Run MLflow<br/>điểm + công thức chấm + mô tả API"]
+    run --> gate{"③ promote<br/>đạt gate?"}
+    gate -->|"có"| prod["Gắn @prod, active<br/>bản cũ → deprecated"]
     gate -->|"không"| rej["Giữ draft<br/>stage: rejected"]
-    prod -->|"④ serve"| api["API tải bản @prod<br/>và trả lời người dùng"]
+    prod -->|"④ serve"| api["SkillAPI tải bản @prod<br/>và trả lời người dùng"]
 ```
 
-Điểm quan trọng: bản được chấm điểm và bản được đưa ra phục vụ là **cùng một version trong kho**. Nội dung
-được kiểm "dấu vân tay" mỗi lần tải về, nên không thể có chuyện chấm bản này mà chạy bản khác.
+Bản được chấm và bản được phục vụ là **cùng một version trong kho** (kiểm digest mỗi lần tải về).
 
-> Skill Registry là tính năng mới, có từ MLflow 3.18 và vẫn đang ở giai đoạn thử nghiệm (experimental).
-> Cách dùng có thể thay đổi ở các bản MLflow sau.
+> Skill Registry có từ MLflow 3.18 và còn ở giai đoạn thử nghiệm; skillops ghim `mlflow==3.18.1`. Đăng ký skill
+> cần tracking server HTTP bật `--serve-artifacts` (không dùng thẳng `sqlite:///` được).
 
-## 3. Một skill gồm những gì?
+## 2. Một skill gồm những gì
 
-Skill theo chuẩn **Agent Skills** (chuẩn mà skill của Claude dùng, và deepagents hỗ trợ): một thư mục có file
-`SKILL.md` ở gốc, kèm các thư mục phụ trợ.
+Skill theo chuẩn **Agent Skills** (deepagents hỗ trợ): thư mục có `SKILL.md` ở gốc và các thư mục phụ trợ.
 
 ```
-skills/v3/phan-loai-van-ban/
-├── SKILL.md                         # bắt buộc: phần đầu khai báo (frontmatter) + hướng dẫn cho agent
-├── scripts/                         # code agent chạy được bằng tool execute
-│   ├── phan_loai.py                 #   điểm vào: --text "..." → in một dòng JSON
-│   └── chuan_hoa.py                 #   hàm phụ: chuẩn hóa văn bản trước khi so từ khóa
-├── references/                      # tài liệu agent chỉ đọc khi cần
-│   └── huong-dan-dinh-tuyen.md      #   chức năng từng phòng, quy tắc khi khớp nhiều phòng
-└── assets/                          # dữ liệu, mẫu dùng trong lúc chạy
-    ├── bang-dinh-tuyen.json         #   bảng "phòng nào, từ khóa nào", phòng mặc định
-    └── output-schema.json           #   JSON Schema của kết quả
+examples/phan-loai-van-ban/skills/v3/phan-loai-van-ban/
+├── SKILL.md                     # bắt buộc: frontmatter (name, description, metadata.version) + hướng dẫn
+├── scripts/                     # bắt buộc: code agent chạy bằng tool execute
+│   ├── phan_loai.py             #   --text "..." → in một dòng JSON
+│   └── chuan_hoa.py
+├── references/huong-dan-dinh-tuyen.md   # tài liệu agent đọc khi cần
+└── assets/                      # dữ liệu dùng lúc chạy
+    ├── bang-dinh-tuyen.json
+    └── output-schema.json       # JSON Schema của kết quả (scorer json_schema dùng file này)
 ```
 
-### Phần đầu `SKILL.md` (frontmatter)
+Frontmatter: `name` (tên skill, chữ thường và gạch nối), `description` (skill làm gì, khi nào dùng),
+`metadata.version` (ghi vào param/tag `skill_version`). Tên trong `SKILL.md` khác `skill.name` của config thì
+skillops cảnh báo `skill.name.mismatch` và dùng `skill.name`.
 
-```yaml
----
-name: phan-loai-van-ban
-description: Phân loại văn bản đến ... về đúng đơn vị xử lý. Dùng khi ...
-license: Nội bộ
-compatibility: Cần tool execute để chạy script Python 3.10+ (chỉ dùng thư viện chuẩn).
-allowed-tools: read_file execute
-metadata:
-  version: "3"
-  changelog: "..."
----
-```
+**Agent dùng skill**: agent ban đầu chỉ thấy `name` + `description`, khi cần thì đọc `SKILL.md`, rồi gọi tool
+`execute` chạy script mà SKILL.md chỉ định.
 
-| Trường | Bắt buộc | Ý nghĩa |
-|---|---|---|
-| `name` | có | Tên skill: chữ thường, số, gạch nối. Cũng là tên skill trong kho MLflow |
-| `description` | có | Skill làm gì và **khi nào** dùng. Agent dựa vào đây để quyết định có mở skill không |
-| `license`, `compatibility` | không | Giấy phép, yêu cầu môi trường |
-| `allowed-tools` | không | Tool mà skill cần. deepagents chỉ hiển thị cho agent xem, không dùng để chặn |
-| `metadata` | không | Thông tin thêm. Demo dùng `version` (gắn vào tag `skill_version`) và `changelog` |
+**Script chạy an toàn đến đâu** (`SkillScriptBackend` trong `skillops/agent.py`): tool `execute` chỉ chạy được
+`python /skills/<skill>/scripts/<file>.py [tham số]`. Lệnh được tách bằng `shlex` và chạy thẳng, **không qua
+shell** (`;`, `|`, `$( )` chỉ là chữ). Mọi lệnh khác bị từ chối. Script chạy với môi trường gần như rỗng (không
+thấy biến của `.env`), có timeout (`agent.script_timeout_s`, mặc định 30 giây). Dù vậy script vẫn là code chạy trên
+máy chủ: **ai đăng ký được skill vào kho thì coi như có quyền deploy code**.
 
-Phần còn lại của `SKILL.md` là hướng dẫn bằng ngôn ngữ thường: khi nào dùng, quy trình (chạy script nào, với
-tham số gì), xử lý khi lỗi, định dạng đầu ra.
-
-### Agent dùng skill như thế nào
-
-deepagents làm theo kiểu "mở dần" (progressive disclosure): ban đầu agent chỉ thấy `name` và `description`,
-đến khi cần mới đọc tiếp.
-
-```mermaid
-sequenceDiagram
-    participant U as Người dùng / API
-    participant A as Agent (deepagents)
-    participant S as Thư mục skill
-    U->>A: "Báo cáo sự cố phần mềm eOffice"
-    Note over A: Lời nhắc hệ thống chỉ có name + description của skill
-    A->>S: read_file /skills/phan-loai-van-ban/SKILL.md
-    S-->>A: Quy trình: chạy scripts/phan_loai.py --text "..."
-    A->>S: execute: python /skills/phan-loai-van-ban/scripts/phan_loai.py --text "..."
-    S-->>A: {"don_vi": "Phòng Kỹ thuật - CNTT", "ly_do": "sự cố, phần mềm"}
-    A-->>U: Trả về đúng JSON đó
-```
-
-Script lỗi thì `SKILL.md` hướng dẫn agent đọc `references/` rồi tự phân loại theo `assets/bang-dinh-tuyen.json`.
-
-### Script được chạy an toàn đến đâu
-
-Tool `execute` của agent **chỉ chạy được** lệnh dạng `python /skills/<skill>/scripts/<file>.py [tham số]`
-(lớp `SkillScriptBackend` trong `skillops/agent.py`):
-
-- Lệnh được tách thành từng phần rồi chạy thẳng bằng Python, **không qua shell**, nên các ký tự nối lệnh như
-  `;`, `|`, `$( )` không có tác dụng. Mọi lệnh khác (`ls`, `curl`, đọc file ngoài skill...) đều bị từ chối.
-- Script chạy với môi trường gần như rỗng (không thấy các biến trong `.env`), có giới hạn thời gian 30 giây.
-
-Dù vậy, script vẫn là code chạy trên máy chủ API. **Ai đăng ký được skill vào kho thì coi như được quyền deploy
-code**, nên cần phân quyền ghi vào kho như phân quyền deploy. Ở môi trường thật nên chạy script trong container
-cô lập.
-
-### Ba bản skill mẫu
-
-Cả ba cùng cấu trúc trên, chỉ khác nội dung:
+Ba bản skill của ví dụ:
 
 | Bản | Thay đổi | Điểm trên goldset 13 câu |
 |---|---|---|
-| `skills/v1` | 3 phòng: Tài chính - Kế toán, Tổ chức - Nhân sự, Văn phòng | 0.54 (trượt) |
-| `skills/v2` | Thêm Phòng Kỹ thuật - CNTT, thêm từ khóa tạm ứng, chi phí, khen thưởng | 0.92 (đạt) |
-| `skills/v3` | `chuan_hoa.py` chuẩn hóa Unicode và gộp khoảng trắng thừa (văn bản dán từ PDF) | 1.0 (đạt) |
+| `skills/v1` | 3 phòng: Tài chính - Kế toán, Tổ chức - Nhân sự, Văn phòng | 0.54 (trượt gate) |
+| `skills/v2` | Thêm Phòng Kỹ thuật - CNTT và một số từ khóa | 0.92 (đạt) |
+| `skills/v3` | `chuan_hoa.py` chuẩn hóa Unicode và gộp khoảng trắng | 1.0 (đạt) |
 
-*Goldset* là tập câu mẫu đã có đáp án đúng, dùng để chấm điểm skill (file `data/eval.jsonl`, xem mục 11).
+## 3. Cài đặt
 
-## 4. Hai luồng làm việc
+Cần **Python 3.11**, **Docker** (để bật MLflow server của ví dụ) và **uv** (`make venv` dùng; cài:
+`curl -LsSf https://astral.sh/uv/install.sh | sh`).
 
-Có hai luồng, thường do hai vai khác nhau phụ trách:
+Thư viện đóng gói bằng `setup.py`:
 
-| | Luồng A: phát triển skill | Luồng B: đưa lên prod thành API |
+```bash
+pip install -e .              # lõi: config, agent, eval, registry, CLI `skillops`
+pip install -e ".[api]"       # thêm SkillAPI (fastapi, uvicorn)
+pip install -e ".[api,dev]"   # thêm công cụ dev: black, isort, flake8, mypy, pylint, pytest
+```
+
+Trong repo này chỉ cần:
+
+```bash
+make venv                     # xóa .venv cũ, tạo lại từ đầu (Python 3.11, qua uv), cài -e ".[api,dev]"
+source .venv/bin/activate
+```
+
+`make venv` lần nào cũng tạo lại `.venv` từ đầu. `make style` / `make test` thì không: chúng chỉ cài khi
+`.venv` chưa có, `setup.py` / `requirements*.txt` vừa đổi, hoặc `.venv` dùng Python khác 3.11 / được chép từ
+thư mục khác. Terminal mới của VS Code tự chạy `source .venv/bin/activate`, không chạy `make venv`.
+
+Phụ thuộc lõi ở `requirements.txt`, extra `api` ở `requirements-api.txt`, extra `dev` ở
+`requirements-dev.txt`. Build gói: `python setup.py sdist bdist_wheel` (wheel chỉ chứa `skillops/`).
+
+## 4. Chạy ví dụ
+
+```bash
+docker compose up -d          # MLflow 3.18.1 (http://localhost:5001) + Postgres + MinIO (http://localhost:9001)
+curl localhost:5001/health    # in OK là xong (lần đầu mất vài phút)
+cp .env.example .env          # thông tin kết nối và secret; thường không cần sửa
+bash examples/phan-loai-van-ban/run_demo.sh
+```
+
+`run_demo.sh` chạy lần lượt:
+
+1. `skillops all --skill skills/v1/...`: đăng ký, chấm, xét duyệt v1 → **trượt gate** (accuracy 0.54, mã thoát 1).
+2. `skillops all --skill skills/v2/...` → **lên @prod** (0.92).
+3. `skillops eval --skill skills/v3/...` (chấm thư mục trên máy) rồi `skillops all` → v3 (1.0) **thay v2**.
+4. `skillops serve` rồi gọi thử `POST /v1/classify`:
+
+```
+{"don_vi":"Phòng Kỹ thuật - CNTT","ly_do":"sự cố, phần mềm","skill_version":3}
+```
+
+Chạy lại script sẽ được version 4, 5...; từ lần hai, v2 bị giữ lại (`promote.kept_current`) vì `@prod` đang là
+bản tốt hơn. Đó là đúng thiết kế.
+
+Xem kết quả trên http://localhost:5001: mục **Experiments** → `skill-phan-loai-van-ban` (mỗi dòng một run, tick
+nhiều run rồi **Compare** để so), mục **Skill Registry** cho các version. File thật nằm trong bucket `mlflow` của
+MinIO.
+
+## 5. File config
+
+Mỗi dự án dùng skillops có một file YAML. Đường dẫn tương đối tính theo **thư mục chứa file YAML**. Giá trị
+`${VAR}` / `${VAR:-mặc định}` được nội suy từ biến môi trường. Trước khi nội suy, skillops nạp `.env` (không ghi
+đè biến đã có): `.env` cạnh file YAML, không có thì tìm từ thư mục hiện tại đi lên.
+
+```yaml
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+  experiment: skill-phan-loai-van-ban
+  env:                                   # tùy chọn: biến cho mlflow/boto, đặt vào môi trường khi chạy
+    MLFLOW_S3_ENDPOINT_URL: ${MLFLOW_S3_ENDPOINT_URL:-http://localhost:9000}
+
+skill:
+  name: phan-loai-van-ban                # tên trong Skill Registry (bắt buộc)
+  alias: prod                            # alias được promote / serve (mặc định prod)
+
+agent:
+  model: ${SKILL_MODEL:-offline}         # offline hoặc "<provider>:<model>" của LangChain
+  system_prompt: "Bạn là trợ lý văn thư. ..."
+  script_timeout_s: 30
+  output: json                           # json: tách JSON trong câu trả lời; text: giữ nguyên
+
+eval:
+  dataset: data/eval.jsonl               # goldset (bắt buộc): .jsonl | .json | .csv | .parquet
+  input_field: text                      # cột đưa cho agent
+  expected_field: label                  # cột đáp án (null: goldset không có đáp án)
+  scorers:                               # bỏ trống: valid_json + exact_match
+    - valid_json
+    - {type: exact_match, output_key: don_vi, name: accuracy}
+    - {type: json_schema, schema: assets/output-schema.json}
+    - {type: custom, target: "phan_loai_scorers:CoLyDo"}
+  gate:                                  # số = tối thiểu, hoặc {min: .., max: ..}
+    accuracy: 0.85
+    valid_json_rate: 1.0
+    # latency_p50_ms: {max: 2000}
+  compare_metric: accuracy               # bản mới thấp hơn bản đang mang alias thì giữ bản cũ
+  log_source: true                       # eval local: lưu thư mục skill đã chấm vào run (skill_src/)
+  log_dataset: true                      # lưu goldset vào run (eval/dataset/ + mục Datasets)
+
+api:
+  class: "classify_api:ClassifyAPI"      # bỏ trống: SkillAPI gốc
+  host: 0.0.0.0
+  port: 8000
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}
+```
+
+Config được kiểm ngay lúc nạp, lỗi báo rõ ràng: thiếu `skill.name` / `eval.dataset`, mục hoặc khóa lạ, scorer
+`type` lạ, tên scorer trùng, `gate` hoặc `compare_metric` tham chiếu metric không có scorer nào sinh ra.
+
+`.env` chỉ giữ thông tin kết nối và secret (`MLFLOW_TRACKING_URI`, `MLFLOW_S3_ENDPOINT_URL`,
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SKILL_MODEL`, API key của model, `LOG_LEVEL`, `LOG_FORMAT`), xem
+`.env.example`. Mọi thứ khác (experiment, tên skill, alias, goldset, scorer, gate) nằm trong YAML.
+
+## 6. CLI
+
+```bash
+skillops [--config skillops.yaml] <lệnh>     # hoặc: python -m skillops ...
+```
+
+`--config` đặt **trước** tên lệnh; bỏ trống thì lấy biến `SKILLOPS_CONFIG`, không có thì `./skillops.yaml`.
+
+| Lệnh | Làm gì | stdout |
 |---|---|---|
-| Ai làm | Người viết skill (BA, dev) | Người vận hành, hoặc CI tự động |
-| Làm gì | Sửa skill, chấm điểm, sửa tiếp đến khi đạt | Duyệt một version, gắn `@prod`, API phục vụ bản đó |
-| Kết quả | Một version trong kho, có điểm | API trả lời người dùng bằng version đó |
-| Ảnh hưởng người dùng | Không. Version mới chỉ ở trạng thái `draft` | Có, từ lúc API nạp bản mới |
+| `eval --skill <thư mục>` | Chấm thư mục skill trên máy (chưa đăng ký), ghi run | `run_id` |
+| `register --skill <thư mục>` | Đăng ký thành version mới (draft, `stage=candidate`) | số version |
+| `eval --version <n>` | Tải version `<n>` về, chấm, ghi điểm lên tag của version | `run_id` |
+| `promote --version <n>` | Xét duyệt `<n>` lên alias (mục 11) | |
+| `all --skill <thư mục>` | `register` + `eval --version` + `promote` | |
+| `serve [--host] [--port]` | Bật API (lớp trong `api.class`) | |
 
-**Nguyên tắc: mọi lần chạy thử skill đều được ghi lên MLflow.** Không có lệnh nào chạy thử skill mà không ghi
-lại. Muốn thử thì chấm điểm bằng `eval`.
-
-```mermaid
-flowchart TB
-    subgraph A["Luồng A: phát triển skill (bản draft, người dùng không bị ảnh hưởng)"]
-        A1["A1. Tạo thư mục skills/vN"] --> A2["A2. Sửa SKILL.md, scripts, assets<br/>bổ sung goldset"]
-        A2 --> A3["A3. eval --skill skills/vN<br/>chấm cả goldset, ghi run lên MLflow"]
-        A3 --> Q{"Đạt ngưỡng gate?"}
-        Q -->|"chưa"| A2
-        Q -->|"đạt"| A4["A4. register<br/>→ version n, status: draft"]
-        A4 --> A5["A5. eval --version n<br/>điểm chính thức, ghi lên version"]
-    end
-
-    subgraph B["Luồng B: đưa lên prod thành API"]
-        B1{"B1. promote --version n<br/>qua gate?"}
-        B1 -->|"đạt"| P["Gắn @prod, status: active<br/>bản @prod cũ → deprecated"]
-        B1 -->|"trượt"| R["Giữ draft<br/>stage: rejected"]
-        P --> B2["B2. API tải skills:/…@prod<br/>dựng agent, mở POST /v1/classify"]
-        B2 --> B3["B3. Có bản mới:<br/>POST /admin/reload"]
-        B2 -.->|"bản mới lỗi"| B4["B4. set-alias @prod về bản cũ<br/>+ POST /admin/reload"]
-    end
-
-    A5 -->|"chuyển version n"| B1
-    R -.->|"sửa tiếp"| A2
-```
-
-Phải cài đặt xong các mục 5 đến 8 thì các lệnh bên dưới mới chạy được.
-
-### Luồng A: phát triển skill
-
-**A1. Tạo thư mục cho bản mới** bằng cách sao chép bản gần nhất:
+Log ra **stderr**, stdout chỉ in kết quả để script/CI lấy được:
 
 ```bash
-cp -r skills/v3 skills/v4
+V=$(skillops register --skill skills/v4/phan-loai-van-ban)
+skillops eval --version "$V" > /dev/null
+skillops promote --version "$V" || echo "version $V không lên prod"
 ```
 
-**A2. Sửa skill và goldset.** Tùy thay đổi mà sửa file tương ứng trong `skills/v4/phan-loai-van-ban/`:
+Mã thoát: `0` thành công, `1` không lên alias, `2` lỗi (config sai, lỗi kết nối...; chi tiết trong log, không in
+traceback thô). Đường dẫn `--skill` tương đối tính theo thư mục hiện tại.
 
-| Muốn | Sửa |
-|---|---|
-| Thêm phòng, thêm hay bớt từ khóa, đổi phòng mặc định | `assets/bang-dinh-tuyen.json` |
-| Đổi cách xử lý (chuẩn hóa, cách chọn khi khớp nhiều phòng...) | `scripts/*.py` |
-| Đổi quy trình, cách xử lý lỗi, định dạng đầu ra | `SKILL.md`, `assets/output-schema.json` |
-| Thêm kiến thức để agent tra cứu khi cần | `references/*.md` |
+## 7. Python API
 
-Luôn làm thêm:
+```python
+from skillops import ConfigLoader, SkillOps
 
-- Trong `SKILL.md`, tăng `version:` (ví dụ `"4"`) và ghi lý do vào `changelog:`. Giữ nguyên `name:`.
-- Thêm phòng mới hoặc tình huống mới thì thêm câu tương ứng vào `data/eval.jsonl` (mục 11). Không có câu kiểm
-  tra thì điểm sẽ không phản ánh phần vừa sửa.
+cfg = ConfigLoader().load("examples/phan-loai-van-ban/skillops.yaml")
+ops = SkillOps(cfg)
 
-**A3. Chấm điểm bản đang sửa trên cả goldset.** Lệnh này **luôn ghi kết quả lên MLflow**:
-
-```bash
-python pipeline.py eval --skill skills/v4/phan-loai-van-ban
+run_id = ops.eval_local("skills/v3/phan-loai-van-ban")   # đường dẫn tương đối theo thư mục của YAML
+v = ops.register("skills/v3/phan-loai-van-ban")
+ops.eval_version(v)
+ops.promote(v)                                           # True nếu lên alias
+ops.run_all("skills/v3/phan-loai-van-ban")               # register + eval + promote
 ```
 
-Log in ra (mục 15 giải thích cách đọc), câu nào sai có một dòng `eval.sample.wrong`:
+Tạo config không cần YAML, hoặc đổi vài trường:
 
-```
-... INFO    pipeline eval.start run_id=4a60… skill_uri=local:skills/v4/phan-loai-van-ban eval_target=local ... | Bắt đầu chấm điểm
-... WARNING pipeline eval.sample.wrong run_id=4a60… index=3 text="Đề nghị tạm ứng …" label="Phòng Tài chính - Kế toán" pred="Văn phòng" ... | Agent trả lời sai
-... INFO    pipeline eval.done run_id=4a60… accuracy=1.0 valid_json_rate=1.0 correct=13 total=13 gate_passed=true | Chấm điểm xong
-```
+```python
+from skillops import EvalConfig, SkillConfig, SkillOpsConfig
 
-Mỗi lần chạy tạo một run trong experiment `skill-phan-loai-van-ban`. Run này:
-
-- có tag `eval_target = local` và param `skill_uri = local:skills/v4/phan-loai-van-ban`,
-- lưu kèm **toàn bộ thư mục skill đã chấm** (thư mục `skill_src` trong Artifacts), vì bản này chưa nằm trong kho,
-- lưu kèm log của lần chấm (`logs/eval.log` trong Artifacts),
-- có param `skill_digest` là dấu vân tay nội dung, tính giống hệt cách của kho.
-
-Dòng `eval.done` cho biết điểm đã **đạt ngưỡng gate** hay chưa (`gate_passed`). Ở đây chỉ báo trước, chưa đổi gì
-trong kho.
-
-- Chưa đạt: xem các dòng `eval.sample.wrong`, hoặc file `eval/results.json` trên giao diện web (mục 10), quay lại A2 sửa
-  tiếp rồi chạy lại A3. Mọi lần thử đều nằm trên MLflow để so sánh với nhau, và không tạo version thừa trong kho.
-- Đạt: sang A4.
-
-**A4. Đăng ký vào kho**
-
-```bash
-python pipeline.py register --skill skills/v4/phan-loai-van-ban
-# 8                                         ← stdout: số version, ví dụ 8
-# ... INFO skillops.registry registry.register skill_uri=skills:/phan-loai-van-ban/8 status=draft ... (log)
+cfg = SkillOpsConfig(skill=SkillConfig("x"), eval=EvalConfig(dataset="gold.csv"))
+strict = cfg.with_overrides(eval={"gate": {"accuracy": 0.95}})
+cfg = ConfigLoader().load("skillops.yaml", overrides={"agent": {"model": "anthropic:claude-sonnet-4-5"}})
 ```
 
-Lệnh chỉ in số version ra stdout (log đi ra stderr), nên script có thể lấy thẳng: `V=$(python pipeline.py register --skill ...)`.
+Chấm mà không cần MLflow (notebook, test):
 
-Cả thư mục (SKILL.md, scripts, references, assets) được đóng gói thành một version, trạng thái `draft`.
-**API không bị ảnh hưởng**, vì API chỉ dùng bản mang `@prod`. Nếu không sửa gì sau A3, digest của version này
-trùng với param `skill_digest` của run A3.
+```python
+from skillops import Evaluator, SkillAgent
 
-**A5. Chấm điểm chính thức version trong kho**
-
-```bash
-python pipeline.py eval --version 8
+ev = Evaluator(cfg)
+rows, metrics = ev.score_cases(SkillAgent("path/to/skill", cfg.agent), ev.load_cases())
+ev.gate.failures(metrics)      # [] nếu đạt gate
 ```
 
-Khác A3 ở chỗ: lệnh tải version 8 **từ kho** về rồi mới chấm, tạo một run có tag `eval_target = registry`, và ghi
-điểm lên chính version 8. Bước promote (B1) chỉ đọc điểm này, nên không thể đưa lên prod một bản chưa được chấm
-từ kho.
+**Singleton.** `SkillOps`, `Evaluator`, `SkillRegistry`, `SkillService`, `SkillAPI` giữ một config: lần đầu tạo
+với `cfg`, lần sau gọi không tham số (hoặc cùng config) trả về đúng instance đó; gọi với config **khác** thì báo
+`RuntimeError`, muốn đổi thì `SkillOps.reset()` (hoặc `ConfigSingleton.reset_all()`) rồi tạo lại.
+`ConfigLoader`, `ScorerFactory`, `GoldsetLoader`, `ModelFactory`, `SkillAPIFactory`, `LogManager`,
+`SkillOpsCLI` là singleton thường. Muốn thay registry/evaluator (ví dụ bản giả khi test):
+`SkillOps(cfg, registry=..., evaluator=...)`.
 
-Đạt (`accuracy` ≥ 0.85, `valid_json_rate` = 1, không thấp hơn bản `@prod` hiện tại): báo số version cho người
-làm luồng B.
-
-Gộp A4 và A5 thành một lệnh: `python pipeline.py all --skill skills/v4/phan-loai-van-ban`. Lệnh này chạy tiếp
-cả B1, tức tự lên `@prod` nếu đạt.
-
-### Luồng B: đưa lên prod thành API
-
-**B1. Xét duyệt version**
-
-```bash
-python pipeline.py promote --version 8
-```
-
-Lệnh đọc điểm đã chấm ở A5 và kiểm tra:
-
-| Kết quả | Dòng log | Mã thoát |
-|---|---|---|
-| Chưa được chấm | `ERROR promote.no_eval` | 1 |
-| Không đạt ngưỡng: giữ `draft`, gắn tag `stage=rejected` | `WARNING promote.rejected` | 1 |
-| Đạt nhưng điểm thấp hơn bản `@prod` hiện tại: giữ nguyên | `WARNING promote.kept_current` | 1 |
-| Đạt: version 8 thành `active`, gắn `@prod`, bản `@prod` cũ thành `deprecated` | `INFO promote.done` | 0 |
-
-Nhờ mã lỗi, có thể đặt lệnh này trong CI làm bước chặn tự động.
-
-**B2. API được đóng gói thế nào**
-
-API (`api.py`) **không chứa sẵn skill**. Khi khởi động, nó:
-
-1. Hỏi MLflow xem `@prod` đang trỏ tới version nào.
-2. Tải đúng version đó từ kho về, gồm cả scripts và assets (MLflow kiểm dấu vân tay nội dung).
-3. Dựng agent với skill vừa tải và mở các endpoint.
-
-| Endpoint | Dùng để |
-|---|---|
-| `POST /v1/classify` | Gửi `{"text": "..."}`, nhận `{"don_vi", "ly_do", "skill_version"}` |
-| `GET /health` | Xem API đang chạy version nào, digest nào |
-| `POST /admin/reload` | Nạp lại bản `@prod` mới nhất mà không cần tắt API |
-
-Vì vậy, máy chạy API chỉ cần code (`api.py`, `skillops/`), thư viện (`requirements.txt`) và file `.env` trỏ tới
-MLflow server. Không cần thư mục `skills/`. Đổi bản skill, kể cả đổi script, không cần build hay deploy lại API.
-
-Bật API:
-
-```bash
-python pipeline.py serve --port 8000
-# hoặc gọi thẳng uvicorn (hay dùng khi deploy):
-uvicorn api:app --host 0.0.0.0 --port 8000
-```
-
-Kiểm tra:
-
-```bash
-curl localhost:8000/health
-# {"skill":"skills:/phan-loai-van-ban@prod","version":8,"skill_version":"4","digest":"..."}
-curl -X POST localhost:8000/v1/classify -H 'Content-Type: application/json' \
-  -d '{"text":"Báo cáo sự cố phần mềm eOffice không gửi được văn bản"}'
-# {"don_vi":"Phòng Kỹ thuật - CNTT","ly_do":"sự cố, phần mềm","skill_version":8}
-```
-
-**B3. Cập nhật bản mới khi API đang chạy.** Sau khi promote một version mới:
-
-```bash
-curl -X POST localhost:8000/admin/reload
-```
-
-Promote **không tự báo** cho API. Phải gọi reload (hoặc khởi động lại API) thì API mới dùng bản mới. Trong lúc
-reload, các request đang chạy vẫn dùng bản cũ cho tới khi xong. Chạy nhiều bản API cùng lúc thì gọi reload cho
-từng bản.
-
-**B4. Quay lại bản cũ khi bản mới có vấn đề**
-
-```bash
-set -a; source .env; set +a
-mlflow skills set-alias skills:/phan-loai-van-ban --alias prod --version 7
-curl -X POST localhost:8000/admin/reload
-```
-
-Lệnh `set-alias` chuyển thẳng `@prod`, không qua bước kiểm điểm.
-
-> Lưu ý khi đưa ra môi trường thật: endpoint `/admin/reload` trong demo **không có xác thực**. Ai gọi được API
-> cũng gọi được endpoint này. Cần chặn nó lại (đặt sau mạng nội bộ hoặc thêm khóa bảo vệ) trước khi mở API
-> ra ngoài. Các lời gọi `/v1/classify` hiện không được ghi lên MLflow.
-
----
-
-## 5. Chuẩn bị máy
-
-| Cần có | Ghi chú |
-|---|---|
-| **Docker Desktop** | Dùng để chạy MLflow server mà không phải cài tay. Cài từ trang của Docker |
-| **Python 3.11** | Đã chạy thử với 3.11. Python 3.14 hiện chưa cài được đủ thư viện |
-| **uv** | Công cụ tạo môi trường Python và cài thư viện mà `make venv` dùng. Cài: `curl -LsSf https://astral.sh/uv/install.sh \| sh`. Nếu máy chưa có Python 3.11, uv tự tải về |
-| Các cổng 5001, 5432, 9000, 9001 chưa bị chương trình khác dùng | Trên macOS, cổng 5000 bị AirPlay chiếm nên MLflow dùng cổng 5001 |
-
-Mọi lệnh bên dưới gõ trong Terminal, tại thư mục `skill-pipeline-demo/`.
-
-## 6. Bật MLflow server
-
-```bash
-docker compose up -d
-```
-
-Lệnh này bật 3 chương trình chạy nền (khai báo trong file `docker-compose.yml`):
-
-| Chương trình | Vai trò | Địa chỉ |
-|---|---|---|
-| **MLflow** (bản 3.18.1) | Server chính và giao diện web | http://localhost:5001 |
-| **Postgres** | Cơ sở dữ liệu: lưu danh sách run, version, alias, tag | localhost:5432 (tài khoản `mlflow` / `mlflow`) |
-| **MinIO** | Kho file: lưu nội dung skill và file kết quả | http://localhost:9001 (tài khoản `minioadmin` / `minioadmin`) |
-
-**Lần đầu** mất khoảng vài phút, vì chương trình MLflow phải tự tải và cài đặt. Kiểm tra đã sẵn sàng chưa:
-
-```bash
-curl localhost:5001/health     # in ra OK là xong
-curl localhost:5001/version    # in ra 3.18.1
-```
-
-Nếu chưa thấy `OK`, xem server đang làm gì bằng `docker logs -f mlflow_server` (bấm Ctrl+C để thoát).
-
-Khi đã có `OK`, mở http://localhost:5001 trên trình duyệt sẽ thấy giao diện web của MLflow, lúc này còn trống.
-
-## 7. Cài thư viện Python
-
-```bash
-make venv                         # tạo .venv bằng Python 3.11 (qua uv) và cài thư viện
-source .venv/bin/activate         # bật môi trường đó (mỗi lần mở Terminal mới phải chạy lại lệnh này)
-```
-
-`make venv` cài cả `requirements.txt` (mlflow, deepagents, fastapi, ...) lẫn `requirements-dev.txt` (công cụ
-kiểm tra code, xem mục 14). Chạy lại bao nhiêu lần cũng được: lệnh chỉ cài lại khi file requirements thay đổi, và
-tự tạo lại `.venv` nếu nó đang dùng Python khác 3.11.
-
-Không dùng uv thì cài tay:
-
-```bash
-python3.11 -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
-```
-
-## 8. Tạo file cấu hình `.env`
-
-```bash
-cp .env.example .env
-```
-
-File `.env` cho code biết server MLflow ở đâu và các thông tin khác. Thường **không cần sửa gì**. Chỉ sửa khi
-đổi địa chỉ, cổng hay mật khẩu.
-
-| Biến | Giá trị mặc định | Ý nghĩa |
-|---|---|---|
-| `MLFLOW_TRACKING_URI` | `http://localhost:5001` | Địa chỉ server MLflow |
-| `MLFLOW_EXPERIMENT_NAME` | `skill-phan-loai-van-ban` | Tên "cuốn sổ" ghi kết quả chấm điểm |
-| `MLFLOW_SKILL_NAME` | `phan-loai-van-ban` | Tên skill trong kho |
-| `MLFLOW_SKILL_ALIAS` | `prod` | Alias của bản được đưa ra phục vụ |
-| `MLFLOW_S3_ENDPOINT_URL` | `http://localhost:9000` | Địa chỉ kho file MinIO |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `minioadmin` | Tài khoản MinIO (dùng chuẩn đặt tên của Amazon S3, nên tên biến có chữ AWS) |
-| `AWS_DEFAULT_REGION` | `us-east-1` | Thư viện bắt buộc phải có, MinIO không dùng tới |
-| `SKILL_MODEL` | `offline` | AI model mà agent dùng (xem mục 13). Bỏ trống thì lấy `DEFAULT_SKILL_MODEL` trong `skillops/config.py` |
-| `LOG_LEVEL` | `INFO` | Mức log: `DEBUG`, `INFO`, `WARNING`, `ERROR` (mục 15) |
-| `LOG_FORMAT` | `text` | `text` để đọc bằng mắt, `json` để đưa vào hệ thống gom log (mục 15) |
-| `MLFLOW_DISABLE_AGENT_HINT` | `1` | Tắt một dòng gợi ý MLflow in ra mỗi lần chạy |
-| `MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT` | `true` | Không cho MLflow in đường link ra stdout (stdout chỉ dành cho kết quả lệnh) |
-
-## 9. Chạy thử toàn bộ
-
-```bash
-bash run_demo.sh
-```
-
-Script này làm lần lượt:
-
-1. Skill **v1**: đăng ký, chấm điểm, xét duyệt. Kết quả: **trượt**, chỉ đúng 54%.
-2. Skill **v2**: đăng ký, chấm điểm, xét duyệt. Kết quả: **đạt** 92%, được gắn `@prod`.
-3. Skill **v3**: chấm thử thư mục trên máy (luồng A), rồi đăng ký, chấm chính thức, xét duyệt. Kết quả: đạt
-   100%, **thay v2** ở `@prod`.
-4. Bật API, hỏi thử một câu. API trả lời bằng cách chạy script của v3.
-
-Các dòng log quan trọng (lần chạy đầu trên server mới, đã bỏ cột thời gian và một số trường):
-
-```
-INFO    skillops.registry registry.register skill_uri=skills:/phan-loai-van-ban/1 status=draft ...  ← v1 thành version 1
-INFO    pipeline eval.done skill_uri=skills:/phan-loai-van-ban/1 accuracy=0.5385 correct=7 total=13 gate_passed=false
-WARNING pipeline promote.rejected skill_uri=skills:/phan-loai-van-ban/1 accuracy=0.5385 gate_failed=["accuracy"]
-INFO    skillops.registry registry.register skill_uri=skills:/phan-loai-van-ban/2 status=draft ...  ← v2 thành version 2
-INFO    pipeline eval.done skill_uri=skills:/phan-loai-van-ban/2 accuracy=0.9231 correct=12 total=13 gate_passed=true
-INFO    skillops.registry registry.alias.set alias=prod skill_uri=skills:/phan-loai-van-ban/2      ← version 2 lên prod
-INFO    pipeline eval.done skill_uri=local:skills/v3/phan-loai-van-ban accuracy=1.0 gate_passed=true  ← v3 chấm trên máy
-INFO    skillops.registry registry.register skill_uri=skills:/phan-loai-van-ban/3 status=draft ...
-INFO    pipeline eval.done skill_uri=skills:/phan-loai-van-ban/3 accuracy=1.0 correct=13 total=13 gate_passed=true
-INFO    pipeline promote.done skill_uri=skills:/phan-loai-van-ban/3 alias=prod previous_version=2   ← version 3 thay version 2
-INFO    skillops.service service.reload skill=skills:/phan-loai-van-ban@prod version=3 ...           ← API nạp bản @prod
-INFO    skillops.service service.classify request_id=2f3f92a72bc9 skill_version=3 text_len=53 don_vi="Phòng Kỹ thuật - CNTT"
-INFO    api http.request request_id=2f3f92a72bc9 method=POST path=/v1/classify status=200 duration_ms=33.9
-{"don_vi":"Phòng Kỹ thuật - CNTT","ly_do":"sự cố, phần mềm","skill_version":3}                     ← API trả lời
-```
-
-> "v1/v2/v3" là tên thư mục skill do ta đặt. "version 1, 2, 3..." là số MLflow tự đánh khi đăng ký. Chạy lại
-> script sẽ được version 4, 5, ... vì mỗi lần đăng ký là một version mới, kể cả khi nội dung không đổi. Từ
-> lần chạy thứ hai, v2 sẽ báo "kém hơn @prod hiện tại" vì `@prod` đang là bản v3 (100%). Đó là đúng thiết kế.
-
-## 10. Xem kết quả trên giao diện web
-
-Mở http://localhost:5001.
-
-**Kết quả chấm điểm**
-
-1. Vào mục **Experiments**, chọn `skill-phan-loai-van-ban`. Mỗi dòng là một run, tức một lần chấm điểm.
-2. Bấm vào một run để xem:
-   - **Parameters**: bản skill nào được chấm (`skill_uri`, `skill_registry_version`), model nào, bao nhiêu mẫu.
-   - **Metrics**: `accuracy`, `valid_json_rate`, `latency_p50_ms`.
-   - **Artifacts** → `eval/results.json`: từng câu hỏi, đáp án đúng, câu trả lời của agent, đúng hay sai.
-   - **Artifacts** → `logs/eval.log`: log của lần chấm đó.
-     Run chấm trên máy (A3) còn có thư mục `skill_src`, là nội dung skill tại lúc chấm.
-3. Muốn so sánh nhiều bản: tick chọn nhiều run rồi bấm **Compare**.
-
-**Kho skill**: mở mục **Skill Registry** trên giao diện, hoặc dùng lệnh ở mục 12.
-
-**File thật trong kho**: mở MinIO tại http://localhost:9001, vào bucket `mlflow`. Thư mục `skills/` chứa nội
-dung các bản skill (đủ scripts, references, assets), các thư mục còn lại chứa file kết quả của run.
-
-## 11. Phần chấm điểm (eval) chi tiết
+## 8. Chấm điểm
 
 ### Goldset
 
-**Goldset** là tập dữ liệu mẫu đã có đáp án đúng do người kiểm tra, dùng làm chuẩn để chấm skill. Trong demo,
-goldset là file `data/eval.jsonl` (13 câu), mỗi dòng một văn bản kèm phòng ban đúng (`label`):
+Mỗi dòng một mẫu; cột `eval.input_field` đưa cho agent, cột `eval.expected_field` là đáp án (cả dòng được giữ
+trong `case.row` để scorer tự viết dùng thêm cột khác):
 
 ```json
-{"text": "Đề nghị thanh toán kinh phí tổ chức hội thảo quý IV", "label": "Phòng Tài chính - Kế toán"}
+{"text": "Báo cáo sự cố phần mềm eOffice không gửi được văn bản", "label": "Phòng Kỹ thuật - CNTT"}
 ```
 
-`label` phải viết giống hệt tên phòng trong `assets/bang-dinh-tuyen.json` của skill.
+Đọc được `.jsonl`, `.json` (mảng object), `.csv`, `.parquet`. Thiếu cột input, thiếu cột đáp án (khi đã khai báo
+`expected_field`), file rỗng hoặc đuôi lạ đều báo lỗi. Mẫu không có đáp án vẫn được các scorer không cần đáp án
+chấm (`valid_json`, `json_schema`, scorer tự viết).
 
-### Hai kiểu chấm
+### Scorer
 
-| | `eval --skill <thư mục>` (bước A3) | `eval --version <n>` (bước A5) |
+Metric của run = trung bình điểm các mẫu (bỏ mẫu không chấm được), tên metric là `name` của scorer.
+`latency_p50_ms` luôn có.
+
+| Loại | Spec trong YAML | Metric mặc định |
 |---|---|---|
-| Chấm cái gì | Thư mục skill đang sửa trên máy | Version `<n>` tải từ kho về |
-| Ghi run lên MLflow | **Có**, tag `eval_target = local` | **Có**, tag `eval_target = registry` |
-| `skill_uri` của run | `local:skills/vN/phan-loai-van-ban` | `skills:/phan-loai-van-ban/<n>` |
-| Lưu kèm nội dung skill | Có, thư mục `skill_src` trong Artifacts | Không cần, nội dung đã nằm trong kho |
-| Ghi điểm lên version trong kho | Không | Có, để bước promote đọc |
-| Dùng để | Sửa đi sửa lại cho tới khi đạt | Lấy điểm chính thức trước khi promote |
+| `valid_json` | `valid_json` | `valid_json_rate` |
+| `exact_match` | `{type: exact_match, output_key: don_vi, normalize: false}` | `accuracy` |
+| `contains` | `{type: contains, output_key: ...}`: đáp án nằm trong câu trả lời | `contains` |
+| `json_schema` | `{type: json_schema, schema: assets/output-schema.json}`: đường dẫn tính theo thư mục skill, hoặc schema inline | `schema_valid` |
+| `custom` | `{type: custom, target: "module:Lop", args: {...}, name: ...}`: lớp kế thừa `Scorer` | `Lop.name` |
+| `callable` | `{type: callable, target: "module:ham"}`: `ham(output, expected, case)` | tên hàm |
+| `mlflow` | `{type: mlflow, scorer: Correctness, args: {...}, output_key: ...}` hoặc `target:` tới hàm `@scorer` | tên scorer |
 
-Cả hai kiểu đều làm cùng các bước:
+`output_key`: chấm `output[output_key]` thay cho cả câu trả lời. Mọi loại đều nhận `name` để đặt tên metric.
+`target` dạng `module:attr`; module nằm cạnh file YAML import được luôn.
 
-1. Cho agent dùng skill trả lời lần lượt từng câu trong goldset (agent đọc SKILL.md rồi chạy script).
-2. So câu trả lời với đáp án và đo thời gian trả lời từng câu.
-3. Ghi một run vào MLflow gồm params, metrics và file kết quả chi tiết.
-4. In điểm, kèm cho biết đã đạt ngưỡng gate hay chưa.
+Scorer tự viết (rút gọn từ `examples/phan-loai-van-ban/phan_loai_scorers.py`):
 
-### Các chỉ số
+```python
+from skillops.evaluation import Score, Scorer
 
-| Chỉ số | Ý nghĩa | Điều kiện để được lên `@prod` |
-|---|---|---|
-| `accuracy` | Tỷ lệ câu trả lời đúng phòng (0 đến 1) | Từ 0.85 trở lên, **và** không thấp hơn bản `@prod` hiện tại |
-| `valid_json_rate` | Tỷ lệ câu trả lời đúng định dạng JSON mà hệ thống đọc được | Phải bằng 1, tức 100% |
-| `latency_p50_ms` | Thời gian trả lời "điển hình" (trung vị), tính bằng mili giây | Chỉ để theo dõi |
+class CoLyDo(Scorer):
+    """1 nếu agent nêu được từ khóa đã khớp (không rơi vào đơn vị mặc định)."""
 
-Ngưỡng điểm nằm ở dòng `GATE = {...}` trong `pipeline.py`.
+    name = "co_ly_do"
 
-> Khi so với bản `@prod`, pipeline dùng điểm đã ghi trên version đó. Nếu goldset vừa thay đổi, nên chấm lại bản
-> `@prod` (`eval --version <n>`) trước khi promote bản mới, để hai bên được chấm trên cùng một goldset.
+    def score(self, result, case):
+        """result: AgentResult (text, output, valid_json, ...); case: EvalCase (inputs, expected, row)."""
+        if result.output is None:
+            return Score(0.0, "không phải JSON")
+        return Score(1.0) if result.output.get("ly_do") else Score(0.0, "thiếu lý do")
+```
 
-### Bản kết quả còn lưu lại những gì
+`score` trả số trong [0, 1], `bool`, `Score(value, rationale)`, `"yes"`/`"no"`, `Feedback` của MLflow, hoặc
+`None` (không chấm mẫu này). `setup(skill_dir)` được gọi một lần trước khi chấm một thư mục skill. Thêm type mới
+dùng được trong YAML: `ScorerFactory().register("ten_type", LopScorer)`. Trong Python, `EvalConfig.scorers` nhận
+luôn instance `Scorer`, hàm Python hoặc scorer của `mlflow.genai.scorers`.
 
-| Ở đâu | Có gì |
+Scorer của MLflow (LLM judge như `Correctness`, `Guidelines`) được gọi trực tiếp với
+`inputs={"request": <input>}`, `outputs=<câu trả lời>`, `expectations={"expected_response": <đáp án>}`, không
+cần trace; judge cần model và API key theo tài liệu MLflow.
+
+Một scorer lỗi ở một mẫu (lỗi Python thông thường) chỉ làm mẫu đó không có điểm, kèm cảnh báo
+`eval.scorer.failed` và lý do trong cột `<name>_rationale`; các scorer khác vẫn chấm.
+
+### Gate và compare_metric
+
+`gate`: metric nào cần đạt ngưỡng nào. Thiếu metric cũng tính là không đạt. Gate rỗng thì chỉ cần version đã
+được chấm. `compare_metric`: khi đã có bản mang alias, bản mới **thấp hơn** theo metric này thì bị giữ lại
+(bằng hoặc cao hơn thì thay). Bỏ trống thì đạt gate là thay.
+
+## 9. Những gì được ghi lên MLflow
+
+Mỗi lần chấm (`eval --skill`, `eval --version`, `all`) là **một run** trong experiment của config, tag
+`eval_target = local | registry`. Run ghi đủ để trả lời "đã chấm bản nào, trên dữ liệu nào, chấm thế nào, và
+API phục vụ nó ra sao", kể cả khi config hay code đổi sau đó.
+
+**Params**
+
+| Nhóm | Param |
 |---|---|
-| Tag của run | `eval_target`: `local` (chấm thư mục trên máy) hoặc `registry` (chấm version trong kho) |
-| Params của run | `skill_uri`, `skill_digest`, `skill_name`, `skill_version` (số trong `SKILL.md`), `model`, `eval_data`, `eval_size`. Chấm local có thêm `skill_dir`, chấm trong kho có thêm `skill_registry_version` |
-| Thư mục `skill_src` của run | Chỉ có khi chấm local: nội dung skill tại thời điểm chấm |
-| File `logs/eval.log` của run | Log của lần chấm, theo chuẩn log (mục 15) |
-| Metrics của run | `accuracy`, `valid_json_rate`, `latency_p50_ms` |
-| File `eval/results.json` của run | Từng câu: `text`, `label` (đáp án), `pred` (agent trả lời), `ly_do`, `valid_json`, `correct`, `latency_ms` |
-| Tag trên skill version | `accuracy`, `valid_json_rate`, `latency_p50_ms`, `eval_run_id` (mã của run chấm điểm) |
+| Skill | `skill_name`, `skill_version`, `skill_uri` (`local:<thư mục>` hoặc `skills:/<tên>/<n>`), `skill_dir` / `skill_registry_version`, `skill_digest` |
+| Goldset | `eval_data`, `eval_data_digest` (sha256), `eval_size`, `eval_input_field`, `eval_expected_field` |
+| Cách chấm | `model`, `agent_output`, `scorers`, `gate`, `compare_metric` |
+| API | `api_class`, `api_invoke_path` |
 
-Tra cứu qua lại:
+**Metrics**: mỗi scorer một metric (tên = `name`), cộng `latency_p50_ms`.
 
-- Từ một version trong kho, xem tag `eval_run_id` để tìm run chấm chính thức.
-- Từ một run, xem param `skill_uri` để biết nó chấm thư mục nào hoặc version nào.
-- Run chấm local và version trong kho có cùng `skill_digest` nghĩa là nội dung giống hệt nhau.
+**Artifacts**
 
-### So sánh các bản bằng Python
+| Đường dẫn | Nội dung |
+|---|---|
+| `eval/results.json` | Bảng từng mẫu: `inputs`, `expected`, `output`, `valid_json`, `latency_ms`, điểm từng scorer, `<scorer>_rationale` |
+| `eval/recipe.json` | **Công thức chấm**: goldset (đường dẫn, digest, cột), agent (model, system prompt, timeout, output), từng scorer (lớp, tham số, file nguồn), spec scorer gốc trong YAML, gate, compare_metric |
+| `eval/scorers/*.py` | Mã nguồn scorer tự viết (`custom`, `callable`); scorer có sẵn của skillops / MLflow không cần lưu |
+| `eval/dataset/<file>` | Bản sao goldset; run cũng có mục **Datasets** (`mlflow.log_input`, context `eval`). Tắt: `eval.log_dataset: false` |
+| `api/spec.json` | **Cách dựng API**: lớp API, lớp base, title, `invoke_path`, route base, danh sách route |
+| `api/openapi.json` | OpenAPI đầy đủ của app: schema request / response của từng route |
+| `api/src/*.py` | Mã nguồn lớp API tùy biến (`api.class`) |
+| `logs/eval.log` | Log của lần chấm (đã gắn `run_id`, `skill_uri`) |
+| `skill_src/` | Chỉ với eval local (`log_source: true`): nội dung thư mục skill lúc chấm |
+
+Mô tả API được dựng bằng cách lắp app (không chạy server, không tải skill). Thiếu extra `[api]` hoặc
+`api.class` lỗi thì run vẫn được ghi, chỉ thiếu phần `api/` (cảnh báo `eval.api_spec.skipped`).
+
+**Tag trên skill version**: `register` gắn `skill_version`, `source_dir`, `stage=candidate`, `api_class`;
+`eval --version` gắn mọi metric (làm tròn 4 chữ số) và `eval_run_id` (trỏ về run ở trên); `promote` gắn `stage`.
+
+So sánh các run bằng Python:
 
 ```python
 import mlflow
-import skillops.config  # đọc file .env
-
-runs = mlflow.search_runs(
-    experiment_names=["skill-phan-loai-van-ban"],
-    filter_string="tags.eval_target = 'registry'",   # 'local' để xem các lần thử ở bước A3
-    order_by=["metrics.accuracy DESC"],
-)
-print(runs[["params.skill_registry_version", "params.skill_version",
-            "metrics.accuracy", "metrics.valid_json_rate", "metrics.latency_p50_ms"]])
-
-# xem những câu agent trả lời sai ở run điểm thấp nhất
-results = mlflow.load_table("eval/results.json", run_ids=[runs.run_id.iloc[-1]])
-print(results[~results.correct])
+runs = mlflow.search_runs(experiment_names=["skill-phan-loai-van-ban"], order_by=["metrics.accuracy DESC"])
+print(runs[["params.skill_uri", "metrics.accuracy", "metrics.valid_json_rate"]])
+recipe = mlflow.artifacts.load_dict(f"runs:/{runs.run_id[0]}/eval/recipe.json")
 ```
 
-Muốn chấm lại một bản cũ (ví dụ sau khi thêm câu vào goldset hoặc đổi AI model), chạy
-`python pipeline.py eval --version <n>`. Lần chấm mới tạo thêm một run và cập nhật điểm trên version đó.
+## 10. API
 
-### Muốn sửa cách chấm thì sửa ở đâu
+API là phần base nằm trong skillops (`skillops.api.SkillAPI`, cần extra `[api]`). Người dùng chỉ **kế thừa và
+dùng hook**; phần base luôn có và không ghi đè được (ghi đè `build`, `_lifespan`, `_health`... báo `TypeError`
+ngay khi định nghĩa lớp):
 
-Toàn bộ phần chấm nằm trong `pipeline.py`, chủ yếu ở hàm `SkillPipeline._evaluate`. Bảng dưới liệt kê từng chỗ:
+- **lifespan**: khi khởi động nạp bản đang mang alias (`SkillService`, kiểm digest khi tải);
+- **middleware**: mỗi request một `request_id` (lấy header `X-Request-ID` nếu có, trả lại trong response), gắn
+  vào mọi dòng log, log `http.request`;
+- **route**: `GET /health` (bản đang phục vụ), `POST /admin/reload` (nạp lại bản mang alias, không cần khởi động
+  lại), `POST {invoke_path}` (gọi skill, mặc định `/v1/invoke`).
 
-| Muốn đổi | Sửa ở đâu |
-|---|---|
-| Thêm, bớt câu trong goldset | File `data/eval.jsonl`, mỗi dòng `{"text": ..., "label": ...}` |
-| Dùng file goldset khác | Tham số `data` của `SkillPipeline.__init__` (mặc định `"data/eval.jsonl"`) |
-| Ngưỡng để được lên prod | Dòng `GATE = {...}` |
-| Thế nào là một câu "đúng" | Dòng `"correct": pred["don_vi"] == r_.label` trong `_evaluate` |
-| Thêm chỉ số mới | Dict `metrics = {...}` trong `_evaluate` |
-| Thêm cột vào bảng kết quả `eval/results.json` | Dict `row = {...}` trong `_evaluate` |
-| So với bản `@prod` theo chỉ số khác `accuracy` | Đoạn `if cur and float(cur.tags.get("accuracy", 0)) > score["accuracy"]` trong `_promote` |
-| AI model dùng để chấm | `SKILL_MODEL` trong `.env` (mục 13) |
-| Cách đọc câu trả lời của agent thành JSON | `SkillAgent.invoke` trong `skillops/agent.py` |
+| Hook | Mặc định | Dùng để |
+|---|---|---|
+| `title` | `"SkillOps API"` | Tên app |
+| `invoke_path` | `"/v1/invoke"` | Đường dẫn route gọi skill (không được trùng route base) |
+| `request_model` | `None`: model một trường chuỗi tên `eval.input_field` | Body của request (phải có trường đó nếu tự khai báo) |
+| `response_model` | `InvokeResponse` (`output`, `raw`, `valid_json`, `skill_version`) | Body trả về; `None` để không kiểm |
+| `to_input(req)` | lấy trường `eval.input_field` | Body → văn bản đưa cho agent |
+| `to_response(result)` | trả nguyên kết quả `SkillService.invoke` | Kết quả → body trả về |
+| `extra_routes(router)` | không thêm | Thêm route riêng (trùng route base → `ValueError`) |
+| `on_startup()`, `on_shutdown()` | không làm gì | Việc riêng khi bật / tắt |
 
-**Ví dụ 1: so đúng/sai không phân biệt hoa thường và khoảng trắng thừa.** Trong `_evaluate`, đổi dòng `correct`:
+API của ví dụ (`examples/phan-loai-van-ban/classify_api.py`):
 
 ```python
-"correct": (pred["don_vi"] or "").strip().lower() == r_.label.strip().lower(),
+from pydantic import BaseModel
+from skillops.api import SkillAPI
+
+class ClassifyResponse(BaseModel):
+    don_vi: str | None
+    ly_do: str
+    skill_version: int
+
+class ClassifyAPI(SkillAPI):
+    title = "Skill API: phân loại văn bản"
+    invoke_path = "/v1/classify"
+    response_model = ClassifyResponse
+
+    def to_response(self, result):
+        out = result["output"] or {}
+        return ClassifyResponse(don_vi=out.get("don_vi"), ly_do=str(out.get("ly_do", result["raw"])),
+                                skill_version=result["skill_version"])
 ```
 
-**Ví dụ 2: thêm chỉ số `latency_p95_ms`.** Thêm một dòng vào `metrics`:
-
-```python
-metrics = {
-    "accuracy": res.correct.mean(),
-    "valid_json_rate": res.valid_json.mean(),
-    "latency_p50_ms": statistics.median(res.latency_ms),
-    "latency_p95_ms": float(res.latency_ms.quantile(0.95)),  # mới
-}
-```
-
-Chỉ số mới tự được ghi lên run, ghi thành tag trên version khi `eval --version`, và hiện trong log `eval.done`.
-Không cần sửa chỗ nào khác.
-
-**Ví dụ 3: dùng chỉ số làm điều kiện lên prod.** Thêm chỉ số vào `GATE`, ví dụ
-`GATE = {"accuracy": 0.9, "valid_json_rate": 1.0}`. Cần lưu ý:
-
-- Mỗi chỉ số trong `GATE` phải có trong `metrics`. `promote` đọc điểm từ tag của version, nên các version chấm từ
-  trước khi thêm chỉ số sẽ bị báo "chưa được chấm" cho tới khi chạy lại `eval --version <n>`.
-- `gate_failures` hiểu mọi chỉ số theo kiểu **càng cao càng tốt** (đạt khi điểm ≥ ngưỡng). Với chỉ số càng thấp
-  càng tốt, như thời gian trả lời, phải sửa thêm `gate_failures`, ví dụ:
-
-  ```python
-  LOWER_IS_BETTER = {"latency_p95_ms"}
-
-  def gate_failures(score: dict) -> list[str]:
-      return [k for k, th in GATE.items() if (score[k] > th if k in LOWER_IS_BETTER else score[k] < th)]
-  ```
-
-**Sau khi sửa:**
-
-1. Chạy `make test`. Test của phần chấm nằm ở `tests/test_pipeline.py` (`GATE`, `gate_failures`, các nhánh
-   `promote`) và `tests/test_skill_scripts.py` (v1 phải trượt gate, v2 và v3 phải đạt). Đổi ngưỡng hay goldset thì
-   sửa các test này cho khớp kỳ vọng mới.
-2. Chấm thử bằng `python pipeline.py eval --skill <thư mục>` để xem điểm trước khi đụng vào kho.
-3. Chấm lại bản `@prod` hiện tại (`eval --version <n>`), để bản cũ và bản mới được so trên cùng một cách chấm.
-
-## 12. Tra cứu nhanh các lệnh
-
-Các bước cụ thể của từng luồng ở mục 4. Mục này chỉ gom các lệnh để tra cứu.
-
-### Pipeline
+Khai báo `api: {class: "classify_api:ClassifyAPI"}` trong YAML. **Chỉ chạy qua lệnh của skillops**: lớp trong
+`api.class` phải kế thừa `SkillAPI` (không thì `skillops serve` thoát mã 2):
 
 ```bash
-python pipeline.py eval     --skill skills/v3/phan-loai-van-ban   # chấm thư mục trên máy, ghi run (A3)
-python pipeline.py register --skill skills/v3/phan-loai-van-ban   # đăng ký, in ra số version <n> (A4)
-python pipeline.py eval     --version <n>                         # chấm chính thức version <n> (A5)
-python pipeline.py promote  --version <n>                         # xét duyệt version <n> (B1)
-python pipeline.py all      --skill skills/v3/phan-loai-van-ban   # A4 + A5 + B1 một lần
-python pipeline.py serve    --port 8000                           # bật API (B2)
+skillops --config skillops.yaml serve --port 8000
+# deploy bằng uvicorn: vẫn đi qua factory của skillops, config lấy từ SKILLOPS_CONFIG
+SKILLOPS_CONFIG=skillops.yaml uvicorn skillops.api:SkillAPIFactory.factory --factory --host 0.0.0.0 --port 8000
 ```
 
-stdout chỉ in kết quả của lệnh (`register` in số version, `eval` in `run_id`), log đi ra stderr. Khi không được
-lên `@prod`, `promote` và `all` kết thúc với mã lỗi 1; lỗi bất ngờ trả mã 2. Nhờ vậy dùng được trong CI:
-
 ```bash
-V=$(python pipeline.py register --skill skills/v3/phan-loai-van-ban)
-python pipeline.py eval --version "$V" > /dev/null
-python pipeline.py promote --version "$V" || echo "version $V không lên prod"
-```
-
-### Gọi API
-
-```bash
-curl localhost:8000/health        # đang chạy version nào
+curl localhost:8000/health
 curl -X POST localhost:8000/v1/classify -H 'Content-Type: application/json' \
   -d '{"text":"Báo cáo sự cố phần mềm eOffice không gửi được văn bản"}'
-curl -X POST localhost:8000/admin/reload   # nạp lại bản @prod mới nhất, không cần tắt API
+curl -X POST localhost:8000/admin/reload
 ```
 
-### Xem kho skill bằng lệnh
+API **không chứa sẵn skill**: máy chạy API chỉ cần cài skillops, file YAML và `.env` trỏ tới MLflow. Promote
+bản mới xong thì gọi `/admin/reload`; request đang chạy vẫn dùng bản cũ tới khi xong. Văn bản người dùng gửi lên
+chỉ được ghi độ dài ở mức INFO (`text_len`), nội dung rút gọn chỉ có ở DEBUG.
 
-Các lệnh `mlflow skills` cần đọc `.env` trước:
+## 11. Promote
+
+`promote --version <n>` lần lượt kiểm:
+
+1. Version đã được chấm chưa (có tag của các metric trong gate, hoặc `eval_run_id` khi gate rỗng). Chưa thì từ
+   chối (`promote.no_eval`).
+2. Đạt gate chưa. Trượt thì giữ draft, `stage=rejected` (`promote.rejected`), mã thoát 1.
+3. Có kém bản đang mang alias theo `compare_metric` không. Kém thì giữ bản cũ (`promote.kept_current`).
+4. Gắn alias cho version mới (`active`, `stage=prod`); bản cũ thành `deprecated`, `stage=archived`.
+   Promote lại bản đang mang alias không đổi gì.
+
+| Status | Khi nào | Tag `stage` |
+|---|---|---|
+| `draft` | vừa đăng ký, hoặc trượt gate | `candidate` / `rejected` |
+| `active` | đang mang alias | `prod` |
+| `deprecated` | bị bản mới thay | `archived` |
+
+Xem kho bằng lệnh của MLflow (cần biến của `.env`: `set -a; source .env; set +a`):
 
 ```bash
-set -a; source .env; set +a
-
-mlflow skills search-versions skills:/phan-loai-van-ban             # liệt kê các version và trạng thái
-mlflow skills get-version skills:/phan-loai-van-ban@prod --output json   # bản đang chạy là bản nào
-mlflow skills pull skills:/phan-loai-van-ban/2 -d /tmp/skill-v2      # tải bản 2 về để đọc
+mlflow skills search-versions skills:/phan-loai-van-ban
+mlflow skills get-version skills:/phan-loai-van-ban@prod --output json
+mlflow skills pull skills:/phan-loai-van-ban/2 -d /tmp/skill-v2
 ```
 
-### Trạng thái của một version
+**Quay lại bản cũ**: `skillops promote --version <bản cũ>` với gate / compare_metric cho phép, hoặc đặt alias
+bằng MLflow, rồi gọi `/admin/reload`.
 
-| Trạng thái | Khi nào | Tag `stage` |
-|---|---|---|
-| `draft` (nháp) | vừa đăng ký, hoặc chấm điểm trượt | `candidate` (chờ duyệt) / `rejected` (bị loại) |
-| `active` (đang dùng) | được xét duyệt lên `@prod` | `prod` |
-| `deprecated` (đã thay) | bị bản mới thay khỏi `@prod` | `archived` |
+## 12. Dùng model thật
 
-## 13. Dùng AI model thật
-
-Mặc định (`SKILL_MODEL=offline`), agent dùng một **model giả lập** để chạy được mà không cần API key hay tốn
-tiền. Model này làm đúng các bước của một AI thật: đọc `SKILL.md`, gọi tool `execute` chạy script mà SKILL.md chỉ
-định, rồi trả về kết quả của script. Nhờ vậy, sửa `SKILL.md`, script hay dữ liệu trong `assets/` thì điểm thay đổi
-thật.
-
-Để dùng AI model thật, sửa `.env`:
+Mặc định `agent.model: offline` dùng **model giả lập** (`skillops/offline_model.py`), không cần API key: nó làm
+đúng các bước của agent thật (đọc `SKILL.md`, gọi `execute` chạy script mà SKILL.md chỉ tới, trả kết quả), nên
+sửa SKILL.md, script hay `assets/` thì điểm đổi thật. Dùng model thật:
 
 ```bash
-SKILL_MODEL=anthropic:claude-sonnet-4-5
-ANTHROPIC_API_KEY=<key của bạn>
+SKILL_MODEL=anthropic:claude-sonnet-4-5     # trong .env; YAML đọc qua ${SKILL_MODEL:-offline}
+ANTHROPIC_API_KEY=<key>
 ```
 
-Model thật tự đọc SKILL.md và tự quyết định gọi script, nên điểm có thể khác model giả lập. Param `model` của mỗi
-run cho biết lần chấm đó dùng model nào.
+Tên model là tên model LangChain dạng `<provider>:<model>`, được chuyển nguyên cho deepagents
+(`ModelFactory().create(name)`). Param `model` của mỗi run cho biết lần chấm đó dùng model nào.
 
-Tên model được khai báo thành hằng số trong `skillops/config.py`:
+## 13. Kiến trúc code và chuẩn code
 
-| Hằng số | Giá trị | Ý nghĩa |
-|---|---|---|
-| `OFFLINE_MODEL` | `"offline"` | Giá trị của `SKILL_MODEL` để dùng model giả lập |
-| `DEFAULT_SKILL_MODEL` | `OFFLINE_MODEL` | Model dùng khi `.env` không đặt `SKILL_MODEL` |
-
-Trong code, `make_model(name)` (file `skillops/agent.py`) nhận tên model qua tham số `name`; bỏ trống thì lấy
-`SKILL_MODEL` trong `.env`.
-
-## 14. Kiến trúc code
-
-### Các thành phần dùng chung là singleton
-
-Các lớp dưới đây dùng `metaclass=Singleton` (`skillops/utils/singleton.py`): gọi `Settings()`, `SkillRegistry()`...
-ở đâu cũng nhận về **cùng một instance** trong một tiến trình. Việc tạo instance an toàn khi nhiều thread gọi
-cùng lúc. `Lớp.reset()` xóa instance, dùng khi viết test.
-
-| Lớp | File | Giữ gì | Ai dùng |
-|---|---|---|---|
-| `Settings` | `skillops/config.py` | Cấu hình đọc từ `.env` (nạp đúng một lần) | mọi nơi |
-| `SkillRegistry` | `skillops/registry.py` | Một `MlflowClient`; register, pull, tag, alias, status | pipeline, API |
-| `SkillPipeline` | `pipeline.py` | Các bước eval, register, promote | CLI `pipeline.py` |
-| `SkillService` | `skillops/service.py` | Agent của bản `@prod` đang phục vụ; `reload()` tráo bản mới an toàn | API |
-
-`SkillAgent` (`skillops/agent.py`) **không** phải singleton: mỗi thư mục skill là một agent riêng, vì bước eval
-cần dựng agent cho nhiều bản khác nhau.
-
-### Các file
-
-| File | Vai trò |
+| File | Nội dung |
 |---|---|
-| `docker-compose.yml` | Khai báo 3 chương trình MLflow, Postgres, MinIO |
-| `.env.example` | Mẫu cấu hình, sao chép thành `.env` |
-| `skills/v1`, `skills/v2`, `skills/v3` | Ba bản skill mẫu, cùng cấu trúc chuẩn (mục 3) |
-| `data/eval.jsonl` | Goldset dùng để chấm điểm |
-| `pipeline.py` | `SkillPipeline` và CLI: eval / register / promote / all / serve |
-| `api.py` | FastAPI: các endpoint, gọi `SkillService` |
-| `skillops/utils/singleton.py` | Metaclass `Singleton` |
-| `skillops/utils/log.py` | Chuẩn log: `get_logger`, `setup_logging`, `bind_context`, `log_duration`, `capture_logs` (mục 15) |
-| `skillops/config.py` | `Settings` |
-| `skillops/registry.py` | `SkillRegistry` |
-| `skillops/service.py` | `SkillService` |
-| `skillops/agent.py` | `SkillAgent` (deepagents) và `SkillScriptBackend` (chỉ cho chạy script của skill) |
+| `skillops/config.py` | Dataclass config (`SkillOpsConfig`, `MlflowConfig`, `SkillConfig`, `AgentConfig`, `EvalConfig`, `ApiConfig`, `LogConfig`), `ConfigLoader` |
+| `skillops/agent.py` | `SkillScriptBackend`, `ModelFactory`, `AgentResult`, `SkillAgent` |
 | `skillops/offline_model.py` | Model giả lập |
-| `run_demo.sh` | Chạy thử toàn bộ |
-| `Makefile` | `make venv`, `make style`, `make test` (xem phần ngay dưới) |
-| `requirements-dev.txt` | Thư viện chạy demo + công cụ kiểm tra code: black, isort, flake8, mypy, pylint, pytest |
-| `pyproject.toml`, `.flake8` | Cấu hình các công cụ trên (độ dài dòng 120 ký tự) |
-| `tests/` | Test bằng pytest, không cần MLflow server hay API key |
+| `skillops/registry.py` | `SkillRegistry`: thao tác với Skill Registry |
+| `skillops/evaluation/` | `dataset.py` (goldset), `scorers.py`, `gate.py`, `runner.py` (`Evaluator`), `recipe.py` (ghi công thức chấm + mô tả API) |
+| `skillops/pipeline.py` | `SkillOps`: register / eval / promote |
+| `skillops/service.py` | `SkillService`: giữ agent của bản mang alias |
+| `skillops/api.py` | `SkillAPI` (base), `SkillAPIFactory` |
+| `skillops/cli.py`, `__main__.py` | `SkillOpsCLI`: lệnh `skillops` |
+| `skillops/utils/` | `log.py` (chuẩn log), `singleton.py`, `imports.py` (`ObjectImporter`: nạp `module:attr`) |
+| `examples/phan-loai-van-ban/` | Ví dụ: `skillops.yaml`, `skills/v1..v3`, `data/eval.jsonl`, `phan_loai_scorers.py`, `classify_api.py`, `run_demo.sh` |
+| `tests/` | pytest, không cần MLflow server hay API key (registry / evaluator / mlflow giả lập) |
+| `setup.py`, `MANIFEST.in`, `requirements*.txt` | Đóng gói |
+| `pyproject.toml`, `.flake8`, `Makefile` | Cấu hình công cụ, lệnh `make` |
+| `docker-compose.yml`, `.env.example` | MLflow server cho ví dụ, mẫu file `.env` |
 
-### Kiểm tra code: `make style`, `make test`
+**Chuẩn code** (áp dụng cho mọi file Python, kể cả test, ví dụ và script của skill):
+
+- Thành phần dùng chung là **singleton** (`metaclass=Singleton` / `ConfigSingleton`), logic đặt trong lớp, hạn
+  chế hàm rời. Dataclass giá trị (config, `AgentResult`, `Score`), scorer và `SkillAgent` (mỗi skill một agent)
+  cố ý không phải singleton. Script trong skill là chương trình độc lập agent chạy, giữ dạng hàm.
+- Mỗi dòng tối đa **88 ký tự**; mỗi file tối đa **800 dòng**.
+- **Mọi module, lớp, hàm, phương thức** (kể cả private, `__init__`, hàm test) có docstring.
+- Không tắt kiểm tra bằng comment: không `# noqa`, `# pylint: disable`, `# type: ignore`. Bắt lỗi theo danh sách
+  lỗi cụ thể, không `except Exception` trừ chỗ ghi log rồi ném lại.
 
 ```bash
-make style   # sửa định dạng code: black, isort; rồi báo lỗi còn lại bằng flake8
-make test    # flake8 + mypy + pytest + pylint, dừng ở bước đầu tiên có lỗi
-make help    # liệt kê các lệnh
+make style    # black + isort (88 ký tự) và flake8
+make test     # flake8 + mypy + pytest + pylint (phải 10/10); script của từng bản skill được mypy/pylint riêng
+make clean    # xóa cache
 ```
 
-| Lệnh | Công cụ | Làm gì |
+pylint chỉ tắt toàn cục 3 cảnh báo, ghi trong `pyproject.toml`: `too-few-public-methods`,
+`import-outside-toplevel` (import trễ có chủ đích: mlflow, deepagents, uvicorn nặng) và `redefined-outer-name`
+(cách dùng fixture của pytest).
+
+## 14. Chuẩn log
+
+Cài đặt trong `skillops/utils/log.py`.
+
+1. **Không dùng `print`** để ghi log; lấy logger bằng `LogManager().get_logger(__name__)`. CLI chỉ in kết quả lệnh
+   ra stdout, log ra stderr.
+2. **Mỗi dòng log là một sự kiện**: `log.info("eval.done", "Chấm điểm xong", accuracy=1.0)`. Tên sự kiện
+   `<miền>.<hành động>[.<kết quả>]`, chữ thường không dấu; tên trường `snake_case`.
+3. **Mức log**: DEBUG chi tiết để gỡ lỗi; INFO mốc nghiệp vụ; WARNING bất thường nhưng vẫn chạy tiếp; ERROR thao
+   tác thất bại (`log.exception` trong khối `except` để kèm traceback).
+4. **Trường chung** cho mọi dòng trong một phạm vi: `with LogManager.bind_context(request_id=...):`. Mỗi lần
+   chấm có `run_id` + `skill_uri`, mỗi request API có `request_id`.
+5. **Đo thời gian**: `with log.duration("skill.pull", version=7) as f:` sinh `skill.pull` kèm `duration_ms`, lỗi
+   thì sinh `skill.pull.failed` (ERROR, kèm traceback) rồi ném lại lỗi.
+6. **Bảo vệ dữ liệu**: trường có tên chứa `password`, `secret`, `token`, `api_key`, `access_key`,
+   `authorization` bị che thành `***`. Văn bản người dùng: INFO chỉ ghi độ dài. Câu trong goldset không phải dữ
+   liệu người dùng nên `eval.sample.wrong` ghi đủ nội dung.
+7. **Thư viện ngoài** (mlflow, urllib3, langchain...) chỉ hiện từ WARNING, cùng định dạng.
+8. Điểm vào mới (CLI, worker) gọi `LogManager().setup(level, fmt)` một lần lúc khởi động.
+
+`LOG_FORMAT=text` (mặc định), cột ngăn cách bằng ` | `, có màu khi in ra terminal (`NO_COLOR=1` tắt,
+`FORCE_COLOR=1` ép bật; file log không bao giờ có màu):
+
+```
+2026-12-10T10:35:21.302+07:00 | INFO    | skillops.evaluation.runner | eval.done | run_id=4a60… accuracy=1.0 total=13 gate_passed=true | Chấm điểm xong
+```
+
+`LOG_FORMAT=json`: mỗi dòng một JSON (`ts`, `level`, `logger`, `event`, `message` và các trường) để đưa vào hệ
+thống gom log. Xem từng bước của agent: `LOG_LEVEL=DEBUG skillops eval --skill ...`.
+
+| Sự kiện | Mức | Ý nghĩa |
 |---|---|---|
-| `make style` | **black** | Định dạng lại code (thụt lề, xuống dòng, dấu nháy). **Sửa file** |
-| | **isort** | Sắp xếp các dòng `import`. **Sửa file** |
-| | **flake8** | Báo lỗi còn lại mà black không tự sửa được (biến không dùng, dòng quá dài...) |
-| `make test` | **flake8** | Như trên |
-| | **mypy** | Kiểm tra kiểu dữ liệu, ví dụ dùng giá trị có thể là `None` mà không kiểm tra trước |
-| | **pytest** | Chạy các test trong `tests/` |
-| | **pylint** | Kiểm tra chất lượng code, phải đạt 10/10 |
+| `pipeline.start`, `pipeline.failed`, `pipeline.config.invalid` | INFO / ERROR | Bắt đầu lệnh CLI / lệnh lỗi / config lỗi (mã thoát 2) |
+| `eval.start`, `eval.done` | INFO | Bắt đầu, kết thúc một lần chấm (metric, `gate_passed`) |
+| `eval.sample`, `eval.sample.wrong` | DEBUG / WARNING | Một mẫu đạt / chưa đạt |
+| `eval.scorer.failed` | WARNING | Scorer lỗi ở một mẫu |
+| `eval.recipe.logged`, `eval.api_spec.skipped` | DEBUG / WARNING | Đã ghi công thức chấm / không mô tả được API |
+| `promote.done`, `promote.rejected`, `promote.kept_current`, `promote.no_eval` | INFO / WARNING / ERROR | Kết quả xét duyệt |
+| `skill.name.mismatch` | WARNING | Tên trong SKILL.md khác `skill.name` |
+| `registry.register`, `registry.pull`, `registry.tags.set`, `registry.status.set`, `registry.alias.set`, `registry.alias.missing` | INFO / DEBUG | Thao tác với kho |
+| `agent.build`, `agent.invoke`, `agent.output.invalid_json`, `agent.build.invalid_skill` | DEBUG / WARNING / ERROR | Dựng agent, một lần agent trả lời |
+| `skill.script.run`, `skill.script.failed`, `skill.script.denied`, `skill.script.timeout` | DEBUG / WARNING / ERROR | Chạy script của skill |
+| `model.offline.step`, `model.offline.no_script` | DEBUG / WARNING | Model giả lập |
+| `service.reload`, `service.invoke`, `service.invoke.input` | INFO / DEBUG | API nạp bản mang alias, một lần gọi skill |
+| `http.request`, `http.request.failed`, `api.startup`, `api.shutdown` | INFO / WARNING / ERROR | Request HTTP, API bật / tắt |
 
-Nên chạy `make style` rồi `make test` trước mỗi lần commit. Hai lệnh **bỏ qua** các thư mục `.venv`, `skills`,
-`mlruns`, `data`. Riêng `skills/` cố ý không bị format: nội dung skill được đăng ký lên MLflow kèm digest, nên chỉ
-cần đổi một dấu cách cũng thành một bản skill khác.
-
-Test chạy hoàn toàn trên máy, khoảng vài giây: dùng model giả lập (`SKILL_MODEL=offline`) và một kho skill giả
-thay cho MLflow. Các file test:
-
-| File | Kiểm tra |
-|---|---|
-| `tests/test_skill_scripts.py` | Script của skill v1, v2, v3 trên goldset: v1 phải trượt gate, v2 và v3 phải đạt; đầu ra đúng `output-schema.json` |
-| `tests/test_agent.py` | `SkillScriptBackend` chỉ cho chạy `python /skills/<skill>/scripts/<file>.py`, từ chối mọi lệnh khác, có timeout, không lộ biến môi trường; `SkillAgent` chạy đủ các bước với model giả lập |
-| `tests/test_pipeline.py` | Ngưỡng gate và các nhánh của `promote` (chưa chấm, trượt gate, lên prod, giữ bản @prod tốt hơn) |
-| `tests/test_service_api.py` | `SkillService` và các endpoint `/health`, `/v1/classify`, `/admin/reload` |
-| `tests/test_config.py`, `test_log.py`, `test_singleton.py` | `Settings`, chuẩn log (mục 15), `Singleton` |
-
-Chạy một phần test bằng pytest trực tiếp:
-
-```bash
-.venv/bin/python -m pytest tests/test_agent.py        # một file
-.venv/bin/python -m pytest -k promote -x              # các test có chữ "promote", dừng ở lỗi đầu tiên
-```
-
-## 15. Chuẩn log
-
-Mọi đoạn code trong `pipeline.py`, `api.py` và `skillops/` ghi log theo cùng một chuẩn, cài đặt trong
-`skillops/utils/log.py`.
-
-### Quy tắc
-
-1. **Không dùng `print`** để ghi log. Lấy logger bằng `get_logger(__name__)`. Riêng CLI in kết quả lệnh ra stdout.
-2. **Log ra stderr, kết quả ra stdout.** `register` in số version, `eval` in `run_id`, ngoài ra không in gì khác.
-3. **Mỗi dòng log là một sự kiện**, gồm tên sự kiện, các trường dữ liệu và một câu mô tả tiếng Việt:
-   ```python
-   log.info("eval.done", "Chấm điểm xong", accuracy=1.0, correct=13, total=13)
-   ```
-   - Tên sự kiện: `<miền>.<hành động>[.<kết quả>]`, chữ thường không dấu, ví dụ `promote.rejected`.
-   - Tên trường: `snake_case`. Dùng lại tên đã có: `skill_uri`, `run_id`, `request_id`, `duration_ms`, `version`.
-4. **Chọn mức log:**
-
-   | Mức | Khi nào | Ví dụ |
-   |---|---|---|
-   | `DEBUG` | Chi tiết để gỡ lỗi, mặc định không hiện | từng bước của agent, từng lần chạy script |
-   | `INFO` | Mốc nghiệp vụ | đăng ký, chấm xong, lên prod, mỗi request API |
-   | `WARNING` | Bất thường nhưng vẫn chạy tiếp | câu trả lời sai, trượt gate, lệnh bị từ chối |
-   | `ERROR` | Thao tác thất bại | script quá thời gian, lệnh lỗi (kèm traceback) |
-
-5. **Trường chung tự động gắn** cho mọi dòng trong một phạm vi bằng `bind_context`: mỗi lần chấm có
-   `run_id` + `skill_uri`; mỗi request API có `request_id` (lấy từ header `X-Request-ID` nếu có, và được trả lại
-   trong header của response).
-6. **Bảo vệ dữ liệu:**
-   - Trường có tên chứa `password`, `secret`, `token`, `api_key`, `access_key`, `authorization` bị che thành `***`.
-   - Văn bản người dùng gửi lên API: mức INFO chỉ ghi độ dài (`text_len`), nội dung rút gọn chỉ có ở DEBUG.
-   - Câu trong goldset không phải dữ liệu người dùng, nên `eval.sample.wrong` ghi đủ nội dung để sửa skill.
-7. **Thư viện ngoài** (mlflow, urllib3, langchain...) chỉ hiện từ mức WARNING và đi qua cùng định dạng.
-8. **Script trong skill** chạy ở tiến trình riêng, không dùng logger này: in kết quả JSON ra stdout, lỗi ra stderr.
-   Hệ thống ghi lại mỗi lần chạy script (`skill.script.run`, `skill.script.failed`, `skill.script.denied`).
-9. **Mỗi lần chấm điểm đính kèm log của nó** vào run MLflow (`logs/eval.log`).
-
-### Định dạng
-
-`LOG_FORMAT=text` (mặc định), để đọc bằng mắt:
-
-```
-<thời gian>                   | <MỨC>   | <logger>          | <sự kiện>            | <trường=giá trị ...> | <mô tả>
-2026-12-10T10:35:21.077+07:00 | INFO    | pipeline          | eval.start           | run_id=4a60ae3a… eval_target=local | Bắt đầu chấm điểm
-2026-12-10T10:35:21.118+07:00 | DEBUG   | skillops.agent    | skill.script.run     | run_id=4a60ae3a… exit_code=0 duration_ms=41.2 | Đã chạy script
-2026-12-10T10:35:21.301+07:00 | WARNING | pipeline          | eval.sample.wrong    | run_id=4a60ae3a… index=3 pred="Văn phòng" | Agent trả lời sai
-2026-12-10T10:35:21.302+07:00 | INFO    | pipeline          | eval.done            | run_id=4a60ae3a… accuracy=1.0 correct=13 total=13 gate_passed=true | Chấm điểm xong
-```
-
-- Các cột ngăn cách bằng ` | `, mỗi cột rộng vừa đủ: cột logger bằng tên logger dài nhất của chương trình, cột sự
-  kiện 20 ký tự. Gặp tên dài hơn thì cột tự nới ra (tối đa 28 ký tự; tên dài hơn nữa, như logger của thư viện
-  ngoài, chỉ tràn ở dòng đó). Dòng không có trường hoặc mô tả thì bỏ luôn cột đó.
-- **Có màu khi in ra terminal**: mức log tô theo màu (DEBUG xanh ngọc, INFO xanh lá, WARNING vàng, ERROR đỏ), tên
-  trường màu xanh dương, sự kiện in đậm, thời gian và logger in mờ. Dòng WARNING trở lên tô luôn phần mô tả.
-- Không có màu khi ghi ra file (như `logs/eval.log` đính kèm vào run) hoặc khi chuyển hướng ra file/pipe
-  (`python pipeline.py ... 2> log.txt`), nên file log không lẫn mã màu.
-- Tắt màu: `NO_COLOR=1`. Ép bật màu (ví dụ CI có hỗ trợ màu): `FORCE_COLOR=1`.
-
-`LOG_FORMAT=json`, mỗi dòng một JSON, để đưa vào hệ thống gom log (ELK, Loki...):
-
-```json
-{"ts": "2026-12-10T10:35:21.077+07:00", "level": "INFO", "logger": "pipeline", "event": "eval.done", "message": "Chấm điểm xong", "run_id": "4a60ae3a…", "accuracy": 1.0, "correct": 13, "total": 13, "gate_passed": true}
-```
-
-Xem chi tiết từng bước của agent: `LOG_LEVEL=DEBUG python pipeline.py eval --skill skills/v3/phan-loai-van-ban`.
-
-### Danh mục sự kiện
-
-| Sự kiện | Mức | Ở đâu | Ý nghĩa |
-|---|---|---|---|
-| `pipeline.start` | INFO | `pipeline.py` | Bắt đầu một lệnh CLI, kèm cấu hình đang dùng |
-| `pipeline.failed` | ERROR | `pipeline.py` | Lệnh lỗi bất ngờ (mã thoát 2) |
-| `eval.start`, `eval.done` | INFO | `pipeline.py` | Bắt đầu, kết thúc một lần chấm (điểm, `gate_passed`) |
-| `eval.sample` / `eval.sample.wrong` | DEBUG / WARNING | `pipeline.py` | Một câu đúng / sai trong goldset |
-| `promote.done` | INFO | `pipeline.py` | Version lên `@prod` |
-| `promote.rejected`, `promote.kept_current` | WARNING | `pipeline.py` | Trượt gate / kém bản `@prod` hiện tại |
-| `promote.no_eval` | ERROR | `pipeline.py` | Version chưa được chấm |
-| `registry.register` | INFO | `skillops/registry.py` | Đăng ký version mới |
-| `registry.pull` | DEBUG | `skillops/registry.py` | Tải một version về |
-| `registry.alias.set`, `registry.status.set` | INFO | `skillops/registry.py` | Chuyển alias, đổi trạng thái version |
-| `agent.build`, `agent.invoke` | DEBUG | `skillops/agent.py` | Dựng agent, một lần agent trả lời |
-| `agent.output.invalid_json` | WARNING | `skillops/agent.py` | Agent trả lời không phải JSON |
-| `skill.script.run` | DEBUG | `skillops/agent.py` | Đã chạy một script của skill |
-| `skill.script.failed`, `skill.script.denied` | WARNING | `skillops/agent.py` | Script trả mã lỗi / lệnh bị từ chối |
-| `skill.script.timeout` | ERROR | `skillops/agent.py` | Script chạy quá 30 giây |
-| `model.offline.step` | DEBUG | `skillops/offline_model.py` | Từng bước của model giả lập |
-| `service.reload` | INFO | `skillops/service.py` | API nạp bản `@prod` (version, version trước đó) |
-| `service.classify` | INFO | `skillops/service.py` | Một lần phân loại (độ dài văn bản, kết quả) |
-| `http.request` | INFO / WARNING | `api.py` | Một request HTTP (mức WARNING nếu status ≥ 400) |
-| `api.startup`, `api.shutdown` | INFO | `api.py` | API bật, tắt |
-| `*.failed` | ERROR | mọi nơi dùng `log_duration` | Thao tác được đo thời gian bị lỗi, kèm traceback |
-
-### Dùng trong code mới
-
-```python
-from skillops.utils import bind_context, get_logger, log_duration
-
-log = get_logger(__name__)
-
-def xu_ly(version: int):
-    with bind_context(skill_uri=f"skills:/phan-loai-van-ban/{version}"):     # gắn cho mọi dòng bên trong
-        log.info("xu_ly.start", "Bắt đầu xử lý")
-        with log_duration(log, "xu_ly.tai_du_lieu", "Đã tải dữ liệu") as f:  # tự thêm duration_ms, lỗi → .failed
-            f["so_dong"] = 120
-        try:
-            ...
-        except Exception:
-            log.exception("xu_ly.failed", "Xử lý thất bại")                # ERROR kèm traceback
-            raise
-```
-
-Điểm vào mới (CLI, worker...) phải gọi `setup_logging()` một lần lúc khởi động.
-
-## 16. Gặp lỗi?
+## 15. Gặp lỗi
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| `curl localhost:5001/health` không trả lời | Server còn đang cài đặt (lần đầu mất vài phút). Xem tiến độ bằng `docker logs -f mlflow_server` |
-| `container name "/mlflow_minio" is already in use` | Đã có chương trình trùng tên do một file compose khác bật. Xem nó thuộc thư mục nào: `docker inspect mlflow_minio` |
-| `This MLflow server does not serve artifacts` khi register | Server thiếu cấu hình kho file. Kiểm tra trong `docker-compose.yml` có `--serve-artifacts --artifacts-destination s3://mlflow` |
-| Lỗi kết nối `localhost:9000` khi chấm điểm | Chưa có hoặc sai thông tin MinIO trong `.env` (mục 8) |
-| `... không đúng cấu trúc skill: cần SKILL.md và thư mục scripts/` | Thư mục skill thiếu `SKILL.md` hoặc `scripts/`. Xem cấu trúc ở mục 3 |
-| Kết quả có `"valid_json": false`, `ly_do` chứa `Từ chối: chỉ được chạy ...` | SKILL.md hướng dẫn chạy lệnh không phải `python /skills/<skill>/scripts/<file>.py`. Sửa lại quy trình trong SKILL.md |
-| `promote` báo "chưa có kết quả eval" | Chạy `python pipeline.py eval --version <n>` trước |
-| API báo lỗi khi bật | Chưa có version nào được gắn `@prod`. Chạy `bash run_demo.sh` hoặc `promote` trước |
-| `ModuleNotFoundError: No module named 'mlflow'` | Chưa bật môi trường Python: `source .venv/bin/activate`. Chưa có `.venv` thì chạy `make venv` |
-| `make: uv: command not found` hoặc `Chưa có uv` | Cài uv (mục 5), hoặc cài thư viện bằng tay (mục 7) |
-| `make test` dừng ở flake8 / pylint | Chạy `make style` để tự sửa định dạng, lỗi còn lại sửa tay theo dòng được báo |
-| Cần biết agent đã làm gì ở từng bước | Chạy lại với `LOG_LEVEL=DEBUG` (mục 15) |
+| `curl localhost:5001/health` không trả lời | Server đang cài (lần đầu vài phút): `docker logs -f mlflow_server` |
+| `Local skill uploads require an HTTP tracking server with --serve-artifacts` | `tracking_uri` phải là server HTTP có `--serve-artifacts` (xem `docker-compose.yml`) |
+| Lỗi kết nối `localhost:9000` khi chấm | Thiếu / sai thông tin MinIO trong `.env` hoặc `mlflow.env` |
+| `Config ...` / `Mục ... có khóa không hỗ trợ` / `eval.gate dùng metric ...` (mã thoát 2) | Sửa file YAML theo thông báo (mục 5) |
+| `... không đúng cấu trúc skill: cần SKILL.md và thư mục scripts/` | Thư mục skill thiếu `SKILL.md` hoặc `scripts/` |
+| `valid_json: false`, câu trả lời chứa `Từ chối: chỉ được chạy ...` | SKILL.md hướng dẫn chạy lệnh không phải `python /skills/<skill>/scripts/<file>.py` |
+| `promote` báo chưa có kết quả eval | Chạy `skillops eval --version <n>` trước |
+| API báo lỗi khi bật | Chưa có version nào mang alias: chạy `run_demo.sh` hoặc `promote` trước |
+| `api.class=... phải là lớp kế thừa skillops.api.SkillAPI` | Lớp API phải `class X(SkillAPI)` |
+| `... đã được khởi tạo với config khác` | Singleton giữ config cũ: `Lop.reset()` / `ConfigSingleton.reset_all()` rồi tạo lại |
+| `ModuleNotFoundError: No module named 'skillops'` khi chạy lệnh trong `.venv/bin` | `.venv` được chép từ thư mục khác nên shebang trỏ sai: chạy `make venv` để tạo lại từ đầu |
+| `make test` dừng ở flake8 / pylint | `make style` để tự sửa định dạng, phần còn lại sửa theo dòng được báo |
 
-## 17. Tắt và dọn dẹp
-
-```bash
-docker compose stop      # tắt, giữ nguyên dữ liệu (bật lại: docker compose up -d)
-docker compose down      # xóa chương trình, vẫn giữ dữ liệu
-docker compose down -v   # xóa luôn dữ liệu: mất toàn bộ run, version và file. Không khôi phục được
-```
-
-## 18. Tìm hiểu thêm
-
-- Tài liệu MLflow: https://mlflow.org/docs/latest/
-- Cách deepagents nạp skill: phần mô tả đầu file `deepagents/middleware/skills.py` trong thư viện đã cài.
-- Muốn hiểu rõ cách làm, đọc `SkillPipeline` trong `pipeline.py` theo thứ tự `eval_local` → `register` →
-  `eval_version` → `promote`, rồi đến `SkillService` trong `skillops/service.py` và `api.py`.
+Tắt MLflow server: `docker compose stop` (giữ dữ liệu), `docker compose down -v` (xóa luôn dữ liệu, không khôi
+phục được).

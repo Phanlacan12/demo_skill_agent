@@ -1,8 +1,11 @@
--r requirements.txt
+# extra [dev] của skillops (setup.py: extras_require["dev"]); cài bằng: pip install -e ".[api,dev]"
 black
 flake8
+httpx
 isort
 mypy
 pylint
 pytest
+# setup.py import setuptools; uv venv không cài sẵn, pylint / mypy cần để kiểm setup.py
+setuptools
 types-PyYAML

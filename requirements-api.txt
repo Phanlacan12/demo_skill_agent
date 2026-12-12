@@ -1,0 +1,3 @@
+# extra [api] của skillops: SkillAPI (setup.py: extras_require["api"])
+fastapi
+uvicorn

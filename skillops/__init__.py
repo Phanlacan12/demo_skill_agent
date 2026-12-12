@@ -1,0 +1,70 @@
+"""skillops: quản lý phiên bản skill của AI agent trên MLflow Skill Registry.
+
+    from skillops import ConfigLoader, SkillOps
+
+    ops = SkillOps(ConfigLoader().load("skillops.yaml"))
+    ops.run_all("skills/v3/phan-loai-van-ban")
+
+Các lớp nặng (SkillOps, SkillAgent, SkillService, SkillAPI, Evaluator) được import trễ:
+`import skillops` không kéo theo mlflow / deepagents / fastapi.
+"""
+
+import importlib
+from typing import TYPE_CHECKING, Any
+
+from skillops.config import (
+    OFFLINE_MODEL,
+    AgentConfig,
+    ApiConfig,
+    ConfigLoader,
+    EvalConfig,
+    LogConfig,
+    MlflowConfig,
+    SkillConfig,
+    SkillOpsConfig,
+)
+
+if TYPE_CHECKING:
+    from skillops.agent import AgentResult, SkillAgent
+    from skillops.api import SkillAPI, SkillAPIFactory
+    from skillops.evaluation import Evaluator
+    from skillops.pipeline import SkillOps
+    from skillops.service import SkillService
+
+__version__ = "0.1.0"
+
+_LAZY = {
+    "SkillOps": "skillops.pipeline",
+    "SkillAgent": "skillops.agent",
+    "AgentResult": "skillops.agent",
+    "SkillService": "skillops.service",
+    "SkillAPI": "skillops.api",
+    "SkillAPIFactory": "skillops.api",
+    "Evaluator": "skillops.evaluation",
+}
+
+__all__ = [
+    "OFFLINE_MODEL",
+    "AgentConfig",
+    "AgentResult",
+    "ApiConfig",
+    "ConfigLoader",
+    "EvalConfig",
+    "Evaluator",
+    "LogConfig",
+    "MlflowConfig",
+    "SkillAPI",
+    "SkillAPIFactory",
+    "SkillAgent",
+    "SkillConfig",
+    "SkillOps",
+    "SkillOpsConfig",
+    "SkillService",
+]
+
+
+def __getattr__(name: str) -> Any:
+    """Import trễ các lớp nặng khi được truy cập lần đầu (PEP 562)."""
+    if name in _LAZY:
+        return getattr(importlib.import_module(_LAZY[name]), name)
+    raise AttributeError(f"module 'skillops' has no attribute {name!r}")

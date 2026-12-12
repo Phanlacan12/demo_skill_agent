@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-Dành cho **người deploy / vận hành**, hoặc CI: xét duyệt version đã chấm, đưa lên `@prod`, rồi **deploy skill vào
+Dành cho **người deploy / vận hành**, hoặc CI: xét duyệt version đã eval, đưa lên `@prod`, rồi **deploy skill vào
 một project**. Mỗi project có **một gateway riêng**; client gọi gateway của project theo tên skill.
 
 | | |
@@ -10,14 +10,14 @@ một project**. Mỗi project có **một gateway riêng**; client gọi gatewa
 | Cần cài | `pip install -e ".[api,deploy]"` ([Cài đặt](../README.md#cài-đặt)) |
 | Cần chạy | MLflow server và Redis ([Chuẩn bị hạ tầng](#1-chuẩn-bị-hạ-tầng)) |
 | Config | **File của project** (do người deploy giữ, [mục 2](#2-project-file-config-và-gateway-riêng)) + `skillops.yaml` của skill (do người phát triển bàn giao) |
-| Đầu vào | **Version `n`** đã chấm ([Bàn giao](phat-trien-skill.md#8-bàn-giao-cho-người-deploy)) |
+| Đầu vào | **Version `n`** đã eval ([Bàn giao](phat-trien-skill.md#8-bàn-giao-cho-người-deploy)) |
 | Ảnh hưởng người dùng | Có, từ lúc gateway của project chuyển traffic sang bản mới |
 
 Alias, status, version là khái niệm của MLflow Skill Registry: xem [MLflow là gì](mlflow.md#4-skill-registry-kho-skill-có-phiên-bản).
 
 ```mermaid
 flowchart LR
-    V["version n<br/>(đã chấm)"] --> P{"skillops promote<br/>--version n"}
+    V["version n<br/>(đã eval)"] --> P{"skillops promote<br/>--version n"}
     P -->|"đạt gate"| PR["@prod = n"]
     P -->|"trượt"| X["giữ draft, báo người phát triển"]
     PR --> D["skillops --project P deploy<br/>chọn project, bluegreen | canary"]
@@ -35,7 +35,7 @@ flowchart LR
 
 | Thành phần | Dùng để | Trong ví dụ (`docker-compose.yml`) |
 |---|---|---|
-| MLflow tracking server (`--serve-artifacts`) | Skill Registry, run chấm điểm | `mlflow`, http://localhost:5001 |
+| MLflow tracking server (`--serve-artifacts`) | Skill Registry, run eval | `mlflow`, http://localhost:5001 |
 | Postgres + kho file S3 | Lưu dữ liệu của MLflow | `postgres`, `minio` (http://localhost:9001) |
 | Redis | Trạng thái của các project: skill nào trong project, routing, tiến trình API, heartbeat, khóa | `redis`, `localhost:6379` |
 | Máy chạy gateway + API | `skillops gateway`, `skillops deploy` bật tiến trình API trên chính máy này | máy của bạn |
@@ -110,12 +110,12 @@ Lệnh của luồng ship chọn project bằng `--project <file>` (hoặc biế
 skillops --config skillops.yaml promote --version 8
 ```
 
-`promote` chỉ đụng tới kho (chuyển alias), không cần project. Nó đọc điểm đã chấm ở luồng phát triển và lần lượt
+`promote` chỉ đụng tới kho (chuyển alias), không cần project. Nó đọc điểm đã eval ở luồng phát triển và lần lượt
 kiểm:
 
 | Kết quả | Dòng log | Mã thoát |
 |---|---|---|
-| Chưa được chấm (không có tag của metric trong gate, hoặc `eval_run_id` khi gate rỗng) | `ERROR promote.no_eval` | 1 |
+| Chưa được eval (không có tag của metric trong gate, hoặc `eval_run_id` khi gate rỗng) | `ERROR promote.no_eval` | 1 |
 | Không đạt gate: giữ `draft`, gắn `stage=rejected` | `WARNING promote.rejected` | 1 |
 | Đạt nhưng kém bản đang mang alias theo `compare_metric`: giữ nguyên | `WARNING promote.kept_current` | 1 |
 | Đạt: version 8 thành `active`, `stage=prod`, gắn `@prod`; bản cũ thành `deprecated`, `stage=archived` | `INFO promote.done` | 0 |

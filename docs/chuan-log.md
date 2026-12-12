@@ -11,7 +11,7 @@ Dành cho người sửa thư viện (quy ước khi viết log) và người v�
 3. **Mức log**: DEBUG chi tiết để gỡ lỗi; INFO mốc nghiệp vụ; WARNING bất thường nhưng vẫn chạy tiếp; ERROR thao
    tác thất bại (`log.exception` trong khối `except` để kèm traceback).
 4. **Trường chung** cho mọi dòng trong một phạm vi: `with LogManager.bind_context(request_id=...):`. Mỗi lần
-   chấm có `run_id` + `skill_uri`, mỗi request API có `request_id`, mỗi lần triển khai có `rollout_version` +
+   eval có `run_id` + `skill_uri`, mỗi request API có `request_id`, mỗi lần triển khai có `rollout_version` +
    `deploy_id`.
 5. **Đo thời gian**: `with log.duration("skill.pull", version=7) as f:` sinh `skill.pull` kèm `duration_ms`, lỗi
    thì sinh `skill.pull.failed` (ERROR, kèm traceback) rồi ném lại lỗi.
@@ -34,10 +34,10 @@ thống gom log. Xem từng bước của agent: `LOG_LEVEL=DEBUG skillops eval 
 | Sự kiện | Mức | Ý nghĩa |
 |---|---|---|
 | `pipeline.start`, `pipeline.failed`, `pipeline.config.invalid` | INFO / ERROR | Bắt đầu lệnh CLI / lệnh lỗi / config lỗi (mã thoát 2) |
-| `eval.start`, `eval.done` | INFO | Bắt đầu, kết thúc một lần chấm (metric, `gate_passed`) |
+| `eval.start`, `eval.done` | INFO | Bắt đầu, kết thúc một lần eval (metric, `gate_passed`) |
 | `eval.sample`, `eval.sample.wrong` | DEBUG / WARNING | Một mẫu đạt / chưa đạt |
 | `eval.scorer.failed` | WARNING | Scorer lỗi ở một mẫu |
-| `eval.recipe.logged`, `eval.api_spec.skipped` | DEBUG / WARNING | Đã ghi công thức chấm / không mô tả được API |
+| `eval.recipe.logged`, `eval.api_spec.skipped` | DEBUG / WARNING | Đã ghi công thức eval / không mô tả được API |
 | `promote.done`, `promote.rejected`, `promote.kept_current`, `promote.no_eval` | INFO / WARNING / ERROR | Kết quả xét duyệt |
 | `skill.name.mismatch` | WARNING | Tên trong SKILL.md khác `skill.name` |
 | `registry.register`, `registry.pull`, `registry.tags.set`, `registry.status.set`, `registry.alias.set`, `registry.alias.missing` | INFO / DEBUG | Thao tác với kho |

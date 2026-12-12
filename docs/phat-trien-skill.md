@@ -2,8 +2,8 @@
 
 [← README](../README.md)
 
-Dành cho **người viết skill** (BA, dev): sửa skill, goldset, cách chấm và API cho tới khi đạt, rồi bàn giao
-một **version** đã chấm cho người deploy.
+Dành cho **người viết skill** (BA, dev): sửa skill, goldset, cách eval và API cho tới khi đạt, rồi bàn giao
+một **version** đã eval cho người deploy.
 
 | | |
 |---|---|
@@ -15,19 +15,19 @@ một **version** đã chấm cho người deploy.
 
 Chưa quen MLflow (experiment, run, version, alias)? Đọc [MLflow là gì](mlflow.md) trước.
 
-**Nguyên tắc: mọi lần chạy thử skill đều được ghi lên MLflow.** Muốn thử thì chấm bằng `eval`, không có lệnh
+**Nguyên tắc: mọi lần chạy thử skill đều được ghi lên MLflow.** Muốn thử thì chạy `eval`, không có lệnh
 chạy thử nào mà không ghi lại.
 
 ```mermaid
 flowchart LR
-    A1["Sửa skill, goldset,<br/>scorer, API"] --> A2["eval --skill<br/>chấm thư mục trên máy"]
+    A1["Sửa skill, goldset,<br/>scorer, API"] --> A2["eval --skill<br/>thư mục trên máy"]
     A2 -->|"chưa đạt"| A1
     A2 -->|"đạt"| A3["register<br/>→ version n (draft)"]
     A3 --> A4["eval --version n<br/>điểm chính thức"]
     A4 --> A5["bàn giao version n"]
 ```
 
-**Mục lục:** [1. Một skill gồm những gì](#1-một-skill-gồm-những-gì) · [2. Vòng lặp phát triển](#2-vòng-lặp-phát-triển) · [3. Chấm điểm](#3-chấm-điểm) · [4. Những gì được ghi lên MLflow](#4-những-gì-được-ghi-lên-mlflow) · [5. Viết API cho skill](#5-viết-api-cho-skill) · [6. Python API](#6-python-api) · [7. Dùng model thật](#7-dùng-model-thật) · [8. Bàn giao cho người deploy](#8-bàn-giao-cho-người-deploy) · [9. File config của skill](#9-file-config-của-skill-skillopsyaml)
+**Mục lục:** [1. Một skill gồm những gì](#1-một-skill-gồm-những-gì) · [2. Vòng lặp phát triển](#2-vòng-lặp-phát-triển) · [3. Eval](#3-eval) · [4. Những gì được ghi lên MLflow](#4-những-gì-được-ghi-lên-mlflow) · [5. Viết API cho skill](#5-viết-api-cho-skill) · [6. Python API](#6-python-api) · [7. Dùng model thật](#7-dùng-model-thật) · [8. Bàn giao cho người deploy](#8-bàn-giao-cho-người-deploy) · [9. File config của skill](#9-file-config-của-skill-skillopsyaml)
 
 ---
 
@@ -90,11 +90,11 @@ cp -r skills/v3 skills/v4
 | Thêm phòng, thêm / bớt từ khóa, đổi phòng mặc định | `assets/bang-dinh-tuyen.json` |
 | Đổi cách xử lý (chuẩn hóa, chọn khi khớp nhiều phòng...) | `scripts/*.py` |
 | Đổi quy trình, cách xử lý lỗi, định dạng đầu ra | `SKILL.md`, `assets/output-schema.json` |
-| Thêm trường hợp cần chấm | `data/eval.jsonl` (goldset, dùng chung cho mọi bản) |
-| Đổi cách chấm, ngưỡng | mục `eval:` trong `skillops.yaml` ([Chấm điểm](#3-chấm-điểm)) |
+| Thêm trường hợp cần eval | `data/eval.jsonl` (goldset, dùng chung cho mọi bản) |
+| Đổi cách eval, ngưỡng | mục `eval:` trong `skillops.yaml` ([Eval](#3-eval)) |
 | Đổi model, system prompt | mục `agent:` ([Dùng model thật](#7-dùng-model-thật)) |
 
-**3. Chấm thư mục trên máy** (chưa đăng ký gì vào kho):
+**3. Eval thư mục trên máy** (chưa đăng ký gì vào kho):
 
 ```bash
 skillops eval --skill skills/v4/phan-loai-van-ban     # in run_id; log có metric và gate_passed
@@ -103,11 +103,11 @@ skillops eval --skill skills/v4/phan-loai-van-ban     # in run_id; log có metri
 Run có tag `eval_target=local` và bản sao thư mục skill (`skill_src/`). Mẫu chưa đạt được log
 `WARNING eval.sample.wrong` kèm câu, đáp án và câu trả lời. Chưa đạt gate thì quay lại bước 2.
 
-**4. Đăng ký và chấm chính thức** khi đã đạt:
+**4. Đăng ký và eval chính thức** khi đã đạt:
 
 ```bash
 V=$(skillops register --skill skills/v4/phan-loai-van-ban)   # version mới, status draft, stage=candidate
-skillops eval --version "$V"                                 # tải đúng version đó về, chấm, gắn điểm lên tag
+skillops eval --version "$V"                                 # tải đúng version đó về, eval, gắn điểm lên tag
 ```
 
 Điểm chính thức là điểm của **bản trong kho** (đã kiểm digest), không phải thư mục trên máy. `promote` chỉ tin
@@ -116,7 +116,7 @@ skillops eval --version "$V"                                 # tải đúng vers
 **5. Bàn giao** version `$V` cho người deploy ([Bàn giao cho người deploy](#8-bàn-giao-cho-người-deploy)). Nếu chính bạn được phép
 promote thì `skillops all --skill ...` làm cả bước 4 và promote.
 
-## 3. Chấm điểm
+## 3. Eval
 
 ### Goldset
 
@@ -129,12 +129,12 @@ trong `case.row` để scorer tự viết dùng thêm cột khác):
 
 Đọc được `.jsonl`, `.json` (mảng object), `.csv`, `.parquet`. Thiếu cột input, thiếu cột đáp án (khi đã khai báo
 `expected_field`), file rỗng hoặc đuôi lạ đều báo lỗi. Mẫu không có đáp án vẫn được các scorer không cần đáp án
-chấm (`valid_json`, `json_schema`, scorer tự viết). Vài câu đầu của goldset còn được `deploy` dùng làm smoke
+eval (`valid_json`, `json_schema`, scorer tự viết). Vài câu đầu của goldset còn được `deploy` dùng làm smoke
 test ([Deploy skill vào project](ship-len-prod.md#5-deploy-skill-vào-project-blue-green-canary)).
 
 ### Scorer
 
-Metric của run = trung bình điểm các mẫu (bỏ mẫu không chấm được), tên metric là `name` của scorer.
+Metric của run = trung bình điểm các mẫu (bỏ mẫu không eval được), tên metric là `name` của scorer.
 `latency_p50_ms` luôn có.
 
 | Loại | Spec trong YAML | Metric mặc định |
@@ -147,7 +147,7 @@ Metric của run = trung bình điểm các mẫu (bỏ mẫu không chấm đư
 | `callable` | `{type: callable, target: "module:ham"}`: `ham(output, expected, case)` | tên hàm |
 | `mlflow` | `{type: mlflow, scorer: Correctness, args: {...}, output_key: ...}` hoặc `target:` tới hàm `@scorer` | tên scorer |
 
-`output_key`: chấm `output[output_key]` thay cho cả câu trả lời. Mọi loại đều nhận `name` để đặt tên metric.
+`output_key`: eval `output[output_key]` thay cho cả câu trả lời. Mọi loại đều nhận `name` để đặt tên metric.
 `target` dạng `module:attr`; module nằm cạnh file YAML import được luôn.
 
 Scorer tự viết (rút gọn từ `examples/phan-loai-van-ban/phan_loai_scorers.py`):
@@ -168,7 +168,7 @@ class CoLyDo(Scorer):
 ```
 
 `score` trả số trong [0, 1], `bool`, `Score(value, rationale)`, `"yes"`/`"no"`, `Feedback` của MLflow, hoặc
-`None` (không chấm mẫu này). `setup(skill_dir)` được gọi một lần trước khi chấm một thư mục skill. Thêm type mới
+`None` (không eval mẫu này). `setup(skill_dir)` được gọi một lần trước khi eval một thư mục skill. Thêm type mới
 dùng được trong YAML: `ScorerFactory().register("ten_type", LopScorer)`. Trong Python, `EvalConfig.scorers` nhận
 luôn instance `Scorer`, hàm Python hoặc scorer của `mlflow.genai.scorers`.
 
@@ -177,19 +177,19 @@ Scorer của MLflow (LLM judge như `Correctness`, `Guidelines`) được gọi 
 cần trace; judge cần model và API key theo tài liệu MLflow.
 
 Một scorer lỗi ở một mẫu (lỗi Python thông thường) chỉ làm mẫu đó không có điểm, kèm cảnh báo
-`eval.scorer.failed` và lý do trong cột `<name>_rationale`; các scorer khác vẫn chấm.
+`eval.scorer.failed` và lý do trong cột `<name>_rationale`; các scorer khác vẫn eval.
 
 ### Gate và compare_metric
 
 `gate`: metric nào cần đạt ngưỡng nào. Thiếu metric cũng tính là không đạt. Gate rỗng thì chỉ cần version đã
-được chấm. `compare_metric`: khi đã có bản mang alias, bản mới **thấp hơn** theo metric này thì bị giữ lại
+được eval. `compare_metric`: khi đã có bản mang alias, bản mới **thấp hơn** theo metric này thì bị giữ lại
 (bằng hoặc cao hơn thì thay). Bỏ trống thì đạt gate là thay. Người phát triển đặt gate trong YAML; `promote`
 (luồng B) áp đúng gate đó.
 
 ## 4. Những gì được ghi lên MLflow
 
-Mỗi lần chấm (`eval --skill`, `eval --version`, `all`) là **một run** trong experiment của config, tag
-`eval_target = local | registry`. Run ghi đủ để trả lời "đã chấm bản nào, trên dữ liệu nào, chấm thế nào, và
+Mỗi lần eval (`eval --skill`, `eval --version`, `all`) là **một run** trong experiment của config, tag
+`eval_target = local | registry`. Run ghi đủ để trả lời "đã eval bản nào, trên dữ liệu nào, eval thế nào, và
 API phục vụ nó ra sao", kể cả khi config hay code đổi sau đó.
 
 **Params**
@@ -198,7 +198,7 @@ API phục vụ nó ra sao", kể cả khi config hay code đổi sau đó.
 |---|---|
 | Skill | `skill_name`, `skill_version`, `skill_uri` (`local:<thư mục>` hoặc `skills:/<tên>/<n>`), `skill_dir` / `skill_registry_version`, `skill_digest` |
 | Goldset | `eval_data`, `eval_data_digest` (sha256), `eval_size`, `eval_input_field`, `eval_expected_field` |
-| Cách chấm | `model`, `agent_output`, `scorers`, `gate`, `compare_metric` |
+| Cách eval | `model`, `agent_output`, `scorers`, `gate`, `compare_metric` |
 | API | `api_class`, `api_invoke_path` |
 
 **Metrics**: mỗi scorer một metric (tên = `name`), cộng `latency_p50_ms`.
@@ -208,14 +208,14 @@ API phục vụ nó ra sao", kể cả khi config hay code đổi sau đó.
 | Đường dẫn | Nội dung |
 |---|---|
 | `eval/results.json` | Bảng từng mẫu: `inputs`, `expected`, `output`, `valid_json`, `latency_ms`, điểm từng scorer, `<scorer>_rationale` |
-| `eval/recipe.json` | **Công thức chấm**: goldset (đường dẫn, digest, cột), agent (model, system prompt, timeout, output), từng scorer (lớp, tham số, file nguồn), spec scorer gốc trong YAML, gate, compare_metric |
+| `eval/recipe.json` | **Công thức eval**: goldset (đường dẫn, digest, cột), agent (model, system prompt, timeout, output), từng scorer (lớp, tham số, file nguồn), spec scorer gốc trong YAML, gate, compare_metric |
 | `eval/scorers/*.py` | Mã nguồn scorer tự viết (`custom`, `callable`); scorer có sẵn của skillops / MLflow không cần lưu |
 | `eval/dataset/<file>` | Bản sao goldset; run cũng có mục **Datasets** (`mlflow.log_input`, context `eval`). Tắt: `eval.log_dataset: false` |
 | `api/spec.json` | **Cách dựng API**: lớp API, lớp base, title, `invoke_path`, route base, danh sách route |
 | `api/openapi.json` | OpenAPI đầy đủ của app: schema request / response của từng route |
 | `api/src/*.py` | Mã nguồn lớp API tùy biến (`api.class`) |
-| `logs/eval.log` | Log của lần chấm (đã gắn `run_id`, `skill_uri`) |
-| `skill_src/` | Chỉ với eval local (`log_source: true`): nội dung thư mục skill lúc chấm |
+| `logs/eval.log` | Log của lần eval (đã gắn `run_id`, `skill_uri`) |
+| `skill_src/` | Chỉ với eval local (`log_source: true`): nội dung thư mục skill lúc eval |
 
 Mô tả API được dựng bằng cách lắp app (không chạy server, không tải skill). Thiếu extra `[api]` hoặc
 `api.class` lỗi thì run vẫn được ghi, chỉ thiếu phần `api/` (cảnh báo `eval.api_spec.skipped`).
@@ -286,7 +286,7 @@ curl -X POST localhost:8000/v1/classify -H 'Content-Type: application/json' \
   -d '{"text":"Báo cáo sự cố phần mềm eOffice không gửi được văn bản"}'
 ```
 
-Mỗi lần chấm đã ghi `api/spec.json` và `api/openapi.json` vào run ([Những gì được ghi lên MLflow](#4-những-gì-được-ghi-lên-mlflow)), nên
+Mỗi lần eval đã ghi `api/spec.json` và `api/openapi.json` vào run ([Những gì được ghi lên MLflow](#4-những-gì-được-ghi-lên-mlflow)), nên
 người deploy xem được API của version sẽ ship trông thế nào trước khi deploy. Văn bản người dùng gửi lên chỉ được
 ghi độ dài ở mức INFO (`text_len`), nội dung rút gọn chỉ có ở DEBUG.
 
@@ -315,7 +315,7 @@ strict = cfg.with_overrides(eval={"gate": {"accuracy": 0.95}})
 cfg = ConfigLoader().load("skillops.yaml", overrides={"agent": {"model": "anthropic:claude-sonnet-4-5"}})
 ```
 
-Chấm mà không cần MLflow (notebook, test):
+Eval mà không cần MLflow (notebook, test):
 
 ```python
 from skillops import Evaluator, SkillAgent
@@ -344,7 +344,7 @@ ANTHROPIC_API_KEY=<key>
 ```
 
 Tên model là tên model LangChain dạng `<provider>:<model>`, được chuyển nguyên cho deepagents
-(`ModelFactory().create(name)`). Param `model` của mỗi run cho biết lần chấm đó dùng model nào. Máy chạy API ở
+(`ModelFactory().create(name)`). Param `model` của mỗi run cho biết lần eval đó dùng model nào. Máy chạy API ở
 luồng ship cũng cần đúng `SKILL_MODEL` và API key đó.
 
 ## 8. Bàn giao cho người deploy
@@ -375,7 +375,7 @@ nạp `.env` (không ghi đè biến đã có): `.env` cạnh file YAML, không 
 | `mlflow` | cả hai (API khi deploy tải skill từ đây) | Tracking server, experiment, biến môi trường cho mlflow/boto | dưới đây |
 | `skill` | cả hai | Tên skill trong kho (cũng là tiền tố đường dẫn trên gateway), alias được phục vụ | dưới đây |
 | `agent` | phát triển | Model, system prompt, timeout script, kiểu output | [Vòng lặp phát triển](phat-trien-skill.md#2-vòng-lặp-phát-triển), [Dùng model thật](phat-trien-skill.md#7-dùng-model-thật) |
-| `eval` | phát triển (ship đọc lại khi promote, smoke test) | Goldset, scorer, gate, compare_metric | [Chấm điểm](phat-trien-skill.md#3-chấm-điểm) |
+| `eval` | phát triển (ship đọc lại khi promote, smoke test) | Goldset, scorer, gate, compare_metric | [Eval](phat-trien-skill.md#3-eval) |
 | `api` | phát triển viết lớp, ship chạy | Lớp API kế thừa `SkillAPI`, host, port (chế độ một tiến trình) | [Viết API cho skill](phat-trien-skill.md#5-viết-api-cho-skill) |
 | `log` | cả hai | Mức log, định dạng | [Chuẩn log](chuan-log.md) |
 
@@ -409,7 +409,7 @@ eval:
     accuracy: 0.85
     valid_json_rate: 1.0
   compare_metric: accuracy               # bản mới thấp hơn bản đang mang alias thì giữ bản cũ
-  log_source: true                       # eval local: lưu thư mục skill đã chấm vào run (skill_src/)
+  log_source: true                       # eval local: lưu thư mục skill đã eval vào run (skill_src/)
   log_dataset: true                      # lưu goldset vào run (eval/dataset/ + mục Datasets)
 
 api:

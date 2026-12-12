@@ -6,7 +6,7 @@ Tài liệu cho người **chưa quen MLflow**. Đọc xong sẽ biết: MLflow 
 version, alias...), server MLflow gồm những gì, mỗi lệnh `skillops` ghi gì lên MLflow và xem kết quả ở đâu.
 
 **Mục lục:** [1. MLflow là gì](#1-mlflow-là-gì) · [2. Các thành phần](#2-các-thành-phần-của-mlflow) ·
-[3. Tracking](#3-tracking-sổ-ghi-các-lần-chấm) · [4. Skill Registry](#4-skill-registry-kho-skill-có-phiên-bản) ·
+[3. Tracking](#3-tracking-sổ-ghi-các-lần-eval) · [4. Skill Registry](#4-skill-registry-kho-skill-có-phiên-bản) ·
 [5. Server MLflow](#5-server-mlflow-gồm-những-gì) · [6. skillops dùng MLflow thế nào](#6-skillops-dùng-mlflow-thế-nào) ·
 [7. Xem trên giao diện web](#7-xem-trên-giao-diện-web) · [8. Truy vấn bằng Python và CLI](#8-truy-vấn-bằng-python-và-cli) ·
 [9. Lưu ý](#9-lưu-ý)
@@ -22,14 +22,14 @@ lượng và chọn bản nào được đưa lên môi trường thật. MLflow
 - **thư viện Python** `mlflow`: code gọi để ghi kết quả, đăng ký, tải phiên bản;
 - **tracking server**: nơi lưu tập trung, có **giao diện web** để xem và so sánh.
 
-Vì sao skillops cần MLflow? Một skill được sửa và chấm điểm rất nhiều lần. Không có chỗ ghi chép chung thì không
+Vì sao skillops cần MLflow? Một skill được sửa và eval rất nhiều lần. Không có chỗ ghi chép chung thì không
 trả lời được những câu như:
 
 | Câu hỏi | MLflow trả lời bằng |
 |---|---|
-| Bản skill nào đạt bao nhiêu điểm, chấm trên dữ liệu nào, bằng cách chấm nào? | **Run** trong Tracking |
+| Bản skill nào đạt bao nhiêu điểm, eval trên dữ liệu nào, bằng cách eval nào? | **Run** trong Tracking |
 | Bản đang chạy cho người dùng là bản nào? Trước đó là bản nào? | **Alias** `@prod` và **status** trong Skill Registry |
-| Bản được chấm có đúng là bản đang chạy không? | **Digest** của skill version |
+| Bản được eval có đúng là bản đang chạy không? | **Digest** của skill version |
 | Muốn quay lại bản cũ thì lấy ở đâu? | Mọi version vẫn nằm trong kho, tải lại được |
 
 skillops không tự làm kho hay sổ ghi chép mà dùng MLflow cho cả hai việc này.
@@ -38,15 +38,15 @@ skillops không tự làm kho hay sổ ghi chép mà dùng MLflow cho cả hai v
 
 | Thành phần | Dùng để | skillops có dùng |
 |---|---|---|
-| **Tracking** | Ghi mỗi lần chạy (run): tham số, điểm, file kết quả | Có: mỗi lần chấm là một run |
+| **Tracking** | Ghi mỗi lần chạy (run): tham số, điểm, file kết quả | Có: mỗi lần eval là một run |
 | **Skill Registry** | Kho skill của agent, đánh số phiên bản, gắn alias | Có: nơi lưu và chọn bản phục vụ |
-| **GenAI scorers** (`mlflow.genai.scorers`) | Hàm chấm, kể cả LLM làm giám khảo (`Correctness`, `Guidelines`...) | Tùy chọn: scorer `type: mlflow` |
-| **Datasets** | Ghi dữ liệu đã dùng cho một run | Có: goldset gắn vào run chấm |
+| **GenAI scorers** (`mlflow.genai.scorers`) | Hàm eval, kể cả LLM làm giám khảo (`Correctness`, `Guidelines`...) | Tùy chọn: scorer `type: mlflow` |
+| **Datasets** | Ghi dữ liệu đã dùng cho một run | Có: goldset gắn vào run eval |
 | Model Registry | Kho model (file trọng số, pipeline ML) | Không: skill không phải model |
 | Prompt Registry | Kho prompt có phiên bản | Không |
 | Tracing | Ghi từng bước của một lần gọi LLM / agent | Không (lời gọi API của người dùng chưa được ghi lên MLflow) |
 
-## 3. Tracking: sổ ghi các lần chấm
+## 3. Tracking: sổ ghi các lần eval
 
 ```mermaid
 flowchart LR
@@ -66,7 +66,7 @@ flowchart LR
 | **Param** | Giá trị đầu vào, ghi một lần, dạng chuỗi | Skill nào, goldset nào, model nào, gate nào |
 | **Metric** | Con số đo được | Điểm của từng scorer, `latency_p50_ms` |
 | **Tag** | Nhãn `khóa = giá trị` gắn thêm | `eval_target = local` hoặc `registry` |
-| **Artifact** | File bất kỳ đi kèm run | Bảng kết quả từng mẫu, công thức chấm, log, mô tả API |
+| **Artifact** | File bất kỳ đi kèm run | Bảng kết quả từng mẫu, công thức eval, log, mô tả API |
 | **Dataset** | Dữ liệu run đã dùng, có digest | Goldset |
 
 Danh sách đầy đủ những gì skillops ghi vào một run: [Phát triển skill, mục 4](phat-trien-skill.md#4-những-gì-được-ghi-lên-mlflow).
@@ -92,7 +92,7 @@ flowchart LR
 | **URI** | Địa chỉ trỏ tới một version | `skills:/phan-loai-van-ban/3`, hoặc qua alias `skills:/phan-loai-van-ban@prod` |
 | **Alias** | Tên gắn vào **đúng một** version, chuyển sang version khác được | `@prod` = bản được phép phục vụ người dùng |
 | **Status** | Trạng thái của version | `draft` (mới đăng ký, chưa duyệt), `active` (đang mang alias), `deprecated` (bị thay) |
-| **Tag** | Nhãn `khóa = giá trị` trên version | Điểm đã chấm (`accuracy = 1.0`), `eval_run_id`, `stage` |
+| **Tag** | Nhãn `khóa = giá trị` trên version | Điểm đã eval (`accuracy = 1.0`), `eval_run_id`, `stage` |
 | **Digest** | "Dấu vân tay" của cả thư mục skill | MLflow kiểm digest mỗi lần tải về; hai version cùng digest thì nội dung giống hệt |
 
 Alias là chỗ tách "đã có trong kho" khỏi "được phục vụ": đăng ký bản mới không ảnh hưởng ai, chỉ khi alias
@@ -143,7 +143,7 @@ in `OK` là sẵn sàng.
 |---|---|
 | `eval --skill <thư mục>` | Tạo **run** (tag `eval_target=local`), ghi param / metric / artifact, kèm bản sao thư mục skill |
 | `register --skill <thư mục>` | `mlflow.genai.register_skill`: tạo **version** mới, status `draft`, tag `stage=candidate` |
-| `eval --version <n>` | **Tải** version `n` về (kiểm digest), chấm, tạo run (`eval_target=registry`), ghi điểm lên **tag của version** |
+| `eval --version <n>` | **Tải** version `n` về (kiểm digest), eval, tạo run (`eval_target=registry`), ghi điểm lên **tag của version** |
 | `promote --version <n>` | Đọc tag điểm, so với gate; đạt thì **chuyển alias** `@prod` sang `n`, đổi **status** (`active` / `deprecated`) |
 | `serve`, `deploy` | Tìm version theo **alias** (hoặc số version), tải về, kiểm digest rồi phục vụ |
 | `status` | Đọc version đang mang alias để so với bản đang phục vụ |
@@ -168,10 +168,10 @@ Mở http://localhost:5001:
 
 | Muốn xem | Vào |
 |---|---|
-| Các lần chấm của một skill | **Experiments** → `skill-phan-loai-van-ban` |
-| Điểm, tham số của một lần chấm | Bấm vào run → tab **Overview** (params, metrics, tags) |
-| Kết quả từng mẫu, log, công thức chấm | Trong run → tab **Artifacts**: `eval/results.json`, `logs/eval.log`, `eval/recipe.json` |
-| So sánh nhiều lần chấm | Tick nhiều run → **Compare** |
+| Các lần eval của một skill | **Experiments** → `skill-phan-loai-van-ban` |
+| Điểm, tham số của một lần eval | Bấm vào run → tab **Overview** (params, metrics, tags) |
+| Kết quả từng mẫu, log, công thức eval | Trong run → tab **Artifacts**: `eval/results.json`, `logs/eval.log`, `eval/recipe.json` |
+| So sánh nhiều lần eval | Tick nhiều run → **Compare** |
 | Các version của skill, alias đang trỏ đâu | **Skill Registry** → `phan-loai-van-ban` |
 | File thật trong kho | MinIO console http://localhost:9001 (`minioadmin` / `minioadmin`), bucket `mlflow` |
 

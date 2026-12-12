@@ -5,7 +5,7 @@
 Agent **văn thư** đọc một văn bản đến (tờ trình, báo cáo, đề nghị...) và cho biết văn bản cần chuyển về **phòng
 ban nào**, kèm lý do. Ví dụ này đi qua đủ hai luồng của skillops:
 
-- **Phát triển** (thư mục này): ba bản skill v1 → v3, goldset, cách chấm, API riêng, config `skillops.yaml`.
+- **Phát triển** (thư mục này): ba bản skill v1 → v3, goldset, cách eval, API riêng, config `skillops.yaml`.
 - **Ship lên prod**: deploy skill vào một project ở [../projects](../projects), mỗi project một gateway.
 
 ```
@@ -37,11 +37,11 @@ phan-loai-van-ban/
 Mặc định agent dùng **model giả lập** (`agent.model: offline`, không cần API key): nó làm đúng các bước của agent
 thật (đọc `SKILL.md`, chạy script mà `SKILL.md` chỉ tới), nên sửa skill thì điểm đổi thật.
 
-## Cách chấm
+## Cách eval
 
 Mục `eval:` trong `skillops.yaml`:
 
-| Scorer | Metric | Chấm gì |
+| Scorer | Metric | Eval gì |
 |---|---|---|
 | `valid_json` | `valid_json_rate` | Câu trả lời là JSON hợp lệ |
 | `exact_match` (`output_key: don_vi`) | `accuracy` | `don_vi` đúng bằng đáp án `label` |
@@ -59,9 +59,9 @@ Chạy trong thư mục này (cần MLflow, xem [Chạy thử ví dụ](../../RE
 cd examples/phan-loai-van-ban
 export SKILLOPS_CONFIG=skillops.yaml
 
-skillops eval --skill skills/v3/phan-loai-van-ban        # chấm thư mục trên máy, in run_id
+skillops eval --skill skills/v3/phan-loai-van-ban        # eval thư mục trên máy, in run_id
 V=$(skillops register --skill skills/v3/phan-loai-van-ban)   # đăng ký → version mới (draft)
-skillops eval --version "$V"                               # chấm chính thức bản trong kho
+skillops eval --version "$V"                               # eval chính thức bản trong kho
 skillops promote --version "$V"                            # đạt gate → @prod
 
 skillops serve --port 8000                                 # thử API (theo @prod), không cần Redis

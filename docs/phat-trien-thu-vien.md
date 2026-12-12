@@ -16,7 +16,7 @@ Dành cho người sửa chính thư viện (không phải người dùng thư v
 | `skillops/agent.py` | `SkillScriptBackend`, `ModelFactory`, `AgentResult`, `SkillAgent` |
 | `skillops/offline_model.py` | Model giả lập |
 | `skillops/registry.py` | `SkillRegistry`: thao tác với Skill Registry |
-| `skillops/evaluation/` | `dataset.py` (goldset), `scorers.py`, `gate.py`, `runner.py` (`Evaluator`), `recipe.py` (ghi công thức chấm + mô tả API) |
+| `skillops/evaluation/` | `dataset.py` (goldset), `scorers.py`, `gate.py`, `runner.py` (`Evaluator`), `recipe.py` (ghi công thức eval + mô tả API) |
 | `skillops/pipeline.py` | `SkillOps`: register / eval / promote |
 | `skillops/service.py` | `SkillService`: giữ agent của bản mang alias (hoặc version được ghim) |
 | `skillops/api.py` | `SkillAPI` (base), `SkillAPIFactory` |

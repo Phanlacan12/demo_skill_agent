@@ -2,7 +2,7 @@
 
 `skillops` là thư viện Python cho vòng đời của một skill của AI agent (deepagents):
 
-- **chấm điểm, đăng ký, xét duyệt** skill trên [MLflow](docs/mlflow.md) Skill Registry;
+- **eval, đăng ký, xét duyệt** skill trên [MLflow](docs/mlflow.md) Skill Registry;
 - **deploy skill vào project**: đóng gói thành API và **chuyển traffic** sang bản mới không gián đoạn
   (blue-green, canary); mỗi project có **gateway riêng**, gọi skill theo `/<tên skill>/...`.
 
@@ -26,7 +26,7 @@ Vòng đời của skill chia làm hai luồng, thường do hai vai khác nhau 
 | | [Phát triển skill](docs/phat-trien-skill.md) | [Ship lên prod](docs/ship-len-prod.md) |
 |---|---|---|
 | Ai làm | Người viết skill (BA, dev) | Người deploy / vận hành, hoặc CI |
-| Làm gì | Sửa skill, goldset, cách chấm, API; chấm tới khi đạt | Xét duyệt version, gắn `@prod`, chọn project để deploy, theo dõi, rollback |
+| Làm gì | Sửa skill, goldset, cách eval, API; eval tới khi đạt | Xét duyệt version, gắn `@prod`, chọn project để deploy, theo dõi, rollback |
 | Config | `skillops.yaml` của skill: MLflow, agent, goldset, scorer, gate, lớp API | File của **project** (mỗi project một file): Redis, gateway, cổng API, cách rollout |
 | Cài | `pip install -e ".[api]"` | `pip install -e ".[api,deploy]"` |
 | Cần chạy | MLflow | MLflow, Redis (nhiều project dùng chung được) |
@@ -34,7 +34,7 @@ Vòng đời của skill chia làm hai luồng, thường do hai vai khác nhau 
 | Kết quả | Một **version** trong kho, đã có điểm | API của skill sau gateway của project, phục vụ đúng version đó |
 | Ảnh hưởng người dùng | Không: version mới chỉ là `draft` | Có, từ lúc gateway của project chuyển traffic sang bản mới |
 
-Hai luồng gặp nhau ở **một con số: version `n` trong Skill Registry**, đã chấm, điểm nằm trên tag của version.
+Hai luồng gặp nhau ở **một con số: version `n` trong Skill Registry**, đã eval, điểm nằm trên tag của version.
 Người phát triển bàn giao `n` (cùng `skillops.yaml`); người deploy quyết định **deploy skill vào project nào**:
 
 ```bash
@@ -45,7 +45,7 @@ skillops --config skillops.yaml --project projects/thu-nghiem.yaml deploy    # p
 ```mermaid
 flowchart LR
     subgraph A["Phát triển skill (draft, người dùng không bị ảnh hưởng)"]
-        A1["Sửa skill, goldset,<br/>scorer, API"] --> A2["eval --skill<br/>chấm thư mục trên máy"]
+        A1["Sửa skill, goldset,<br/>scorer, API"] --> A2["eval --skill<br/>thư mục trên máy"]
         A2 -->|"chưa đạt"| A1
         A2 -->|"đạt"| A3["register<br/>→ version n (draft)"]
         A3 --> A4["eval --version n<br/>điểm chính thức"]
@@ -70,8 +70,8 @@ Khái niệm của MLflow (experiment, run, skill version, alias, tag, digest) �
 | Thuật ngữ | Nghĩa | Trong ví dụ |
 |---|---|---|
 | **Skill** | Thư mục theo chuẩn Agent Skills: `SKILL.md`, `scripts/`, `assets/`... | `skills/v3/phan-loai-van-ban` |
-| **Goldset** | Tập câu mẫu có đáp án đúng, dùng để chấm | `data/eval.jsonl` |
-| **Scorer** | Cách chấm một câu trả lời, sinh ra một metric | `exact_match` → `accuracy` |
+| **Goldset** | Tập câu mẫu có đáp án đúng, dùng để eval | `data/eval.jsonl` |
+| **Scorer** | Cách eval một câu trả lời, sinh ra một metric | `exact_match` → `accuracy` |
 | **Gate** | Ngưỡng điểm tối thiểu để được lên alias | `accuracy >= 0.85` |
 | **Promote** | Xét duyệt: đạt gate (và không kém bản đang chạy) thì chuyển alias `@prod` sang version mới | `skillops promote --version 3` |
 | **Project** | Nhóm skill phục vụ chung sau một gateway; mỗi project một file config, tên riêng trong Redis | `van-thu` (`:8000`), `thu-nghiem` (`:8001`) |
@@ -80,7 +80,7 @@ Khái niệm của MLflow (experiment, run, skill version, alias, tag, digest) �
 | **Stable / Canary** | Bản nhận phần lớn traffic / bản mới nhận thử `x%` traffic | stable v2, canary v3 10% |
 | **Blue-green / Canary** | Chuyển 100% traffic một lần / chuyển dần theo từng bước, theo dõi lỗi | `rollout.strategy` của project |
 
-Bản được chấm, bản được duyệt và bản được phục vụ là **cùng một version trong kho**: MLflow kiểm digest mỗi lần
+Bản được eval, bản được duyệt và bản được phục vụ là **cùng một version trong kho**: MLflow kiểm digest mỗi lần
 tải skill, `deploy` kiểm lại version + digest của API mới trước khi cho nhận traffic.
 
 ## Cài đặt

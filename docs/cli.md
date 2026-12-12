@@ -26,9 +26,9 @@ skillops [--config skillops.yaml] [--project project.yaml] <lệnh> [tham số] 
 
 | Luồng | Lệnh | Cần | Làm gì | stdout |
 |---|---|---|---|---|
-| phát triển | `eval --skill <thư mục>` | `--config` | Chấm thư mục skill trên máy (chưa đăng ký), ghi run | `run_id` |
+| phát triển | `eval --skill <thư mục>` | `--config` | Eval thư mục skill trên máy (chưa đăng ký), ghi run | `run_id` |
 | phát triển | `register --skill <thư mục>` | `--config` | Đăng ký thành version mới (draft, `stage=candidate`) | số version |
-| phát triển | `eval --version <n>` | `--config` | Tải version `<n>` về, chấm, ghi điểm lên tag của version | `run_id` |
+| phát triển | `eval --version <n>` | `--config` | Tải version `<n>` về, eval, ghi điểm lên tag của version | `run_id` |
 | phát triển | `serve [--host] [--port]` | `--config` | Bật API một tiến trình, đi theo alias ([Chế độ một tiến trình](ship-len-prod.md#9-chế-độ-một-tiến-trình)) | |
 | ship | `promote --version <n>` | `--config` | Xét duyệt `<n>` lên alias ([Xét duyệt: promote](ship-len-prod.md#3-xét-duyệt-promote)) | |
 | cả hai | `all --skill <thư mục>` | `--config` | `register` + `eval --version` + `promote` | |

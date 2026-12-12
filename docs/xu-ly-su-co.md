@@ -23,7 +23,7 @@ Lỗi xếp theo luồng. Mọi lệnh `skillops` báo lỗi bằng một dòng 
 |---|---|
 | `curl localhost:5001/health` không trả lời | Server đang cài (lần đầu vài phút): `docker logs -f mlflow_server` |
 | `Local skill uploads require an HTTP tracking server with --serve-artifacts` | `mlflow.tracking_uri` phải là server HTTP bật `--serve-artifacts` ([Server MLflow](mlflow.md#5-server-mlflow-gồm-những-gì)) |
-| Lỗi kết nối `localhost:9000` khi chấm | Thiếu / sai thông tin MinIO (`MLFLOW_S3_ENDPOINT_URL`, khóa AWS) trong `.env` hoặc `mlflow.env` |
+| Lỗi kết nối `localhost:9000` khi eval | Thiếu / sai thông tin MinIO (`MLFLOW_S3_ENDPOINT_URL`, khóa AWS) trong `.env` hoặc `mlflow.env` |
 | Lệnh `mlflow skills ...` không tới được server | Nạp biến của `.env` trước: `set -a; source .env; set +a` |
 
 ## Phát triển skill

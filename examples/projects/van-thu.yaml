@@ -1,0 +1,33 @@
+# Project "van-thu" (luồng ship lên prod): gateway riêng ở cổng 8000.
+# File này của người deploy, không liệt kê skill: skill nào vào project này là do lệnh deploy chỉ định.
+#   skillops --config ../phan-loai-van-ban/skillops.yaml --project van-thu.yaml deploy
+#   skillops --project van-thu.yaml gateway      # client gọi /<tên skill>/...
+# ${VAR:-mặc định} lấy từ biến môi trường hoặc .env. Đường dẫn tương đối tính theo thư mục chứa file này.
+
+project: van-thu               # tên project: phải khác nhau giữa các project dùng chung Redis
+
+# Nhiều project dùng chung được một Redis: mọi key có tiền tố skillops:<project>:
+redis_url: ${REDIS_URL:-redis://localhost:6379/0}
+
+gateway:
+  host: 0.0.0.0
+  port: 8000                   # mỗi project một cổng gateway
+
+api_port_range: 8101-8199      # cổng cho các tiến trình API của project, chỉ mở 127.0.0.1;
+                               # các project chạy cùng máy nên dùng dải không chồng nhau
+log_dir: logs                  # log từng tiến trình API: logs/<deploy_id>.log
+
+rollout:
+  strategy: ${ROLLOUT_STRATEGY:-bluegreen}   # bluegreen | canary (--strategy ghi đè)
+  canary:
+    steps: [10, 50, 100]       # % traffic qua bản mới, bước cuối luôn là 100
+    step_interval_s: ${CANARY_STEP_INTERVAL_S:-30}   # mỗi bước chờ bao lâu (giây)
+    max_error_rate: 0.05       # tỉ lệ lỗi vượt ngưỡng (khi đã đủ min_requests) thì rút lại
+    min_requests: 5
+  health_timeout_s: 120        # chờ /health đúng version + digest
+  smoke_samples: 3             # số câu đầu của goldset gọi thử trước khi chuyển traffic
+  drain_timeout_s: 30          # chờ request đang chạy trên bản cũ xong rồi tắt
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}

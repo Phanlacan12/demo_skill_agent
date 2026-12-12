@@ -19,6 +19,9 @@ from skillops.utils import ConfigSingleton
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "examples" / "phan-loai-van-ban"
 CONFIG = EXAMPLE / "skillops.yaml"
+PROJECTS = ROOT / "examples" / "projects"
+PROJECT = PROJECTS / "van-thu.yaml"
+SKILL = "phan-loai-van-ban"
 SKILLS = {v: EXAMPLE / "skills" / v / "phan-loai-van-ban" for v in ("v1", "v2", "v3")}
 
 os.environ.update(
@@ -62,6 +65,14 @@ def eval_rows():
     """Các dòng của goldset ví dụ."""
     lines = (EXAMPLE / "data" / "eval.jsonl").read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines if line.strip()]
+
+
+@pytest.fixture
+def project():
+    """Config của project ví dụ van-thu (luồng ship)."""
+    from skillops.deploy.project import ProjectLoader
+
+    return ProjectLoader().load(PROJECT, env_file=False)
 
 
 @pytest.fixture

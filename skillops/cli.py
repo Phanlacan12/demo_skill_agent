@@ -10,6 +10,7 @@ Ship lên prod (người deploy / CI):
 
     skillops promote  --version <n>          # exit 1 nếu không lên alias
     skillops all      --skill <dir>          # register + eval + promote
+    skillops gateway                         # điểm vào cố định cho client
     skillops deploy   [--version <n>] [--strategy bluegreen|canary]
     skillops status | rollback | undeploy    # in JSON ra stdout
     skillops serve    [--host 0.0.0.0] [--port 8000]   # 1 tiến trình, theo alias
@@ -108,6 +109,9 @@ class SkillOpsCLI(metaclass=Singleton):
         if args.cmd == "serve":
             self.serve(cfg, args.host, args.port)
             return 0
+        if args.cmd == "gateway":
+            self.gateway(cfg, args.host, args.port)
+            return 0
         if args.cmd in self.DEPLOY_COMMANDS:
             return self.deploy_command(cfg, args)
         from skillops.pipeline import SkillOps
@@ -174,6 +178,22 @@ class SkillOpsCLI(metaclass=Singleton):
         return code
 
     @staticmethod
+    def gateway(cfg: SkillOpsConfig, host: str | None, port: int | None) -> None:
+        """Chạy gateway (GatewayApp) bằng uvicorn."""
+        import uvicorn
+
+        from skillops.deploy.gateway import GatewayApp
+
+        app = GatewayApp(cfg).build()
+        uvicorn.run(
+            app,
+            host=host or cfg.deploy.gateway_host,
+            port=port or cfg.deploy.gateway_port,
+            log_config=None,
+            access_log=False,
+        )
+
+    @staticmethod
     def _build_parser() -> argparse.ArgumentParser:
         """Parser của các lệnh phát triển skill và ship lên prod."""
         ap = argparse.ArgumentParser(
@@ -207,8 +227,15 @@ class SkillOpsCLI(metaclass=Singleton):
 
     @staticmethod
     def _add_deploy_parsers(sub: Any) -> None:
-        """Parser của deploy / rollback / status / undeploy."""
+        """Parser của gateway / deploy / rollback / status / undeploy."""
         strategies = [s.value for s in RolloutStrategy]
+        gateway = sub.add_parser("gateway", help="chạy gateway (điểm vào cho client)")
+        gateway.add_argument(
+            "--host", default=None, help="mặc định deploy.gateway_host"
+        )
+        gateway.add_argument(
+            "--port", type=int, default=None, help="mặc định deploy.gateway_port"
+        )
         deploy = sub.add_parser(
             "deploy", help="dựng API mới, kiểm tra, chuyển traffic, tắt bản cũ"
         )

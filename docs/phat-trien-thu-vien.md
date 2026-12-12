@@ -12,20 +12,19 @@ Dành cho người sửa chính thư viện (không phải người dùng thư v
 
 | File | Nội dung |
 |---|---|
-| `skillops/config.py` | Config của skill: dataclass (`SkillOpsConfig`, `MlflowConfig`, `SkillConfig`, `AgentConfig`, `EvalConfig`, `ApiConfig`, `LogConfig`), `RootedPaths`, `ConfigLoader` |
+| `skillops/config.py` | Config của người phát triển (`SkillOpsConfig`: `MlflowConfig`, `SkillConfig`, `AgentConfig`, `EvalConfig`, `LogConfig`), config để phục vụ (`ServeConfig`, `ApiConfig`), tag `agent` (`AgentConfig.to_tag` / `from_tag`), `RootedPaths`, `ConfigLoader` |
 | `skillops/agent.py` | `SkillScriptBackend`, `ModelFactory`, `AgentResult`, `SkillAgent` |
 | `skillops/offline_model.py` | Model giả lập |
 | `skillops/registry.py` | `SkillRegistry`: thao tác với Skill Registry |
-| `skillops/evaluation/` | `dataset.py` (goldset), `scorers.py`, `gate.py`, `runner.py` (`Evaluator`), `recipe.py` (ghi công thức eval + mô tả API) |
-| `skillops/pipeline.py` | `SkillOps`: register / eval / promote |
-| `skillops/service.py` | `SkillService`: giữ agent của bản mang alias (hoặc version được ghim) |
-| `skillops/api.py` | `SkillAPI` (base), `SkillAPIFactory` |
-| `skillops/deploy/` | `project.py` (config của project: `ProjectConfig`, `ProjectLoader`, `RolloutStrategy`), `registry.py` (`ProjectRegistry`: tra version theo config của từng skill), `runtime.py` (`DeployRuntime`: version ghim, Redis cho heartbeat), `state.py` (`StateStore` theo project, `SkillState` theo skill, `RedisClients`), `launcher.py` (`ProcessLauncher`), `checks.py` (health, smoke, canary), `deps.py`, `deployer.py` (`Deployer`, `SkillRollout`), `status.py`, `gateway.py` (`Gateway`, `GatewayApp`: định tuyến `/<skill>/...`) |
+| `skillops/evaluation/` | `dataset.py` (goldset), `scorers.py`, `gate.py`, `runner.py` (`Evaluator`), `recipe.py` (ghi công thức eval, goldset lên run) |
+| `skillops/pipeline.py` | `SkillOps`: register / eval (ghi metric + tag `agent`) / promote |
+| `skillops/service.py` | `SkillService(ServeConfig)`: giữ agent của bản mang alias (hoặc version được ghim); agent lấy từ `ServeConfig.agent` hoặc tag `agent` của version |
+| `skillops/api.py` | `SkillAPI(ServeConfig)` (base), `SkillAPIFactory` (`from_env`: project + skill, hoặc config của skill) |
+| `skillops/deploy/` | `project.py` (config của project: `ProjectConfig`, `ProjectLoader`, `RolloutStrategy`, `SkillPackaging`: cách đóng gói từng skill, `serve_config(tên)`), `registry.py` (`ProjectRegistry`: tra version theo tên skill, câu smoke test từ run eval), `runtime.py` (`DeployRuntime`: version ghim, Redis cho heartbeat), `state.py` (`StateStore` theo project, `SkillState` theo skill, `RedisClients`), `launcher.py` (`ProcessLauncher`), `checks.py` (health, smoke, canary), `deps.py`, `deployer.py` (`Deployer`, `SkillRollout`), `status.py`, `gateway.py` (`Gateway`, `GatewayApp`: định tuyến `/<skill>/...`) |
 | `skillops/cli.py`, `__main__.py` | `SkillOpsCLI`: lệnh `skillops` |
 | `skillops/utils/` | `log.py` (chuẩn log), `singleton.py`, `imports.py` (`ObjectImporter`: nạp `module:attr`) |
-| `examples/phan-loai-van-ban/` | Ví dụ skill (luồng phát triển): `skillops.yaml`, `skills/v1..v3`, `data/eval.jsonl`, `phan_loai_scorers.py`, `classify_api.py`, `run_demo.sh`, `README.md` |
-| `examples/projects/` | Ví dụ project (luồng ship): `van-thu.yaml`, `thu-nghiem.yaml` (dùng chung Redis, khác gateway) |
-| `tests/` | pytest, không cần MLflow server, Redis hay API key (registry / evaluator / mlflow / Redis / tiến trình API giả lập) |
+| `examples/phan-loai-van-ban/` | Ví dụ theo vai: `phat-trien-skill/` (người phát triển: `skillops.yaml`, `skills/v1..v3`, `data/eval.jsonl`, `phan_loai_scorers.py`), `trien-khai/` (người deploy: `van-thu.yaml`, `thu-nghiem.yaml`, `classify_api.py`), `run_demo.sh`, `README.md` |
+| `tests/` | pytest, không cần MLflow server, Redis hay API key (registry / evaluator / mlflow / Redis / tiến trình API giả lập); `test_isolation.py` chạy luồng deploy chỉ với thư mục của người deploy |
 | `setup.py`, `MANIFEST.in`, `requirements*.txt` | Đóng gói |
 | `pyproject.toml`, `.flake8`, `Makefile` | Cấu hình công cụ, lệnh `make` |
 | `.github/workflows/python_package.yaml` | CI |

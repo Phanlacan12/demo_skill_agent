@@ -143,9 +143,9 @@ in `OK` là sẵn sàng.
 |---|---|
 | `eval --skill <thư mục>` | Tạo **run** (tag `eval_target=local`), ghi param / metric / artifact, kèm bản sao thư mục skill |
 | `register --skill <thư mục>` | `mlflow.genai.register_skill`: tạo **version** mới, status `draft`, tag `stage=candidate` |
-| `eval --version <n>` | **Tải** version `n` về (kiểm digest), eval, tạo run (`eval_target=registry`), ghi điểm lên **tag của version** |
+| `eval --version <n>` | **Tải** version `n` về (kiểm digest), eval, tạo run (`eval_target=registry`), ghi điểm, `eval_run_id` và **agent đã eval** (tag `agent`) lên **tag của version** |
 | `promote --version <n>` | Đọc tag điểm, so với gate; đạt thì **chuyển alias** `@prod` sang `n`, đổi **status** (`active` / `deprecated`) |
-| `serve`, `deploy` | Tìm version theo **alias** (hoặc số version), tải về, kiểm digest rồi phục vụ |
+| `serve`, `deploy` | Tìm version theo **alias** (hoặc số version), tải về, kiểm digest; `deploy` đọc tag `agent` để phục vụ bằng đúng agent đã eval, lấy vài câu goldset trong run eval để smoke test |
 | `status` | Đọc version đang mang alias để so với bản đang phục vụ |
 
 ```mermaid
@@ -155,12 +155,13 @@ sequenceDiagram
     participant M as MLflow
     Dev->>M: eval --skill (run, eval_target=local)
     Dev->>M: register → version n (draft)
-    Dev->>M: eval --version n → run + tag điểm trên version n
-    Ops->>M: promote n: đọc tag, đạt gate → @prod = n
-    Ops->>M: deploy: tải version @prod, kiểm digest
+    Dev->>M: eval --version n → run + tag điểm, agent trên version n
+    Dev->>M: promote n: đọc tag, đạt gate → @prod = n
+    Ops->>M: deploy --skill tên: tải version @prod, kiểm digest, đọc tag agent
 ```
 
-Toàn bộ thao tác với kho nằm trong `skillops/registry.py` (lớp `SkillRegistry`).
+Thao tác với kho của người phát triển nằm trong `skillops/registry.py` (`SkillRegistry`); phía deploy dùng
+`skillops/deploy/registry.py` (`ProjectRegistry`, chỉ cần file project).
 
 ## 7. Xem trên giao diện web
 

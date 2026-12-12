@@ -15,6 +15,8 @@ import httpx
 
 from skillops.config import SkillOpsConfig
 from skillops.deploy.deps import DeployDeps
+from skillops.deploy.project import ProjectConfig
+from skillops.deploy.state import RolloutError, SkillState
 from skillops.utils import LogManager
 
 log = LogManager().get_logger(__name__)
@@ -22,26 +24,32 @@ log = LogManager().get_logger(__name__)
 POLL_S = 0.5
 SMOKE_FALLBACK_TEXT = "ping"
 
-
-class RolloutError(RuntimeError):
-    """Bản mới không đạt một bước kiểm tra; bản cũ vẫn phục vụ."""
+__all__ = ["RolloutChecks", "RolloutError"]
 
 
 class RolloutChecks:
-    """Kiểm tra một deployment (dict của StateStore: id, version, url, port, pid).
+    """Kiểm tra deployment của một skill (dict của SkillState: id, version, url...).
 
     Thuộc về Deployer, dùng chung phụ thuộc của nó.
     """
 
-    def __init__(self, cfg: SkillOpsConfig, deps: DeployDeps) -> None:
-        """cfg.deploy: ngưỡng thời gian, số câu smoke, ngưỡng canary."""
+    def __init__(
+        self,
+        cfg: ProjectConfig,
+        deps: DeployDeps,
+        skill: SkillOpsConfig,
+        state: SkillState,
+    ) -> None:
+        """cfg.rollout: ngưỡng; skill: lớp API, goldset; state: Redis của skill."""
         self.cfg = cfg
         self.deps = deps
+        self.skill = skill
+        self.state = state
 
     # ---------- health ----------
     def wait_healthy(self, new: dict[str, str], version: int, digest: str) -> None:
-        """Chờ /health của bản mới, tối đa deploy.health_timeout_s."""
-        timeout = self.cfg.deploy.health_timeout_s
+        """Chờ /health của bản mới, tối đa rollout.health_timeout_s."""
+        timeout = self.cfg.rollout.health_timeout_s
         deadline = self.deps.clock() + timeout
         last_error = "chưa trả lời"
         while self.deps.clock() < deadline:
@@ -89,35 +97,35 @@ class RolloutChecks:
 
     def _log_hint(self, new: dict[str, str]) -> str:
         """Đường dẫn file log của tiến trình (để báo lỗi)."""
-        log_dir = self.cfg.resolve(self.cfg.deploy.log_dir)
-        return self.cfg.relpath(log_dir / f"{new['id']}.log")
+        return self.cfg.relpath(self.deps.launcher.log_file(new["id"]))
 
     # ---------- smoke test ----------
     def smoke_texts(self) -> list[str]:
-        """deploy.smoke_samples câu đầu của goldset (không đọc được: một câu mẫu)."""
+        """rollout.smoke_samples câu đầu của goldset (không đọc được: một câu mẫu)."""
         from skillops.evaluation.dataset import GoldsetLoader
 
+        skill = self.skill
         try:
             cases = GoldsetLoader().load(
-                self.cfg.dataset_path, self.cfg.eval.input_field, expected_field=None
+                skill.dataset_path, skill.eval.input_field, expected_field=None
             )
         except (OSError, ValueError):
             log.warning(
                 "deploy.smoke.no_goldset",
                 "Không đọc được goldset, smoke test bằng một câu mẫu",
-                dataset=str(self.cfg.eval.dataset),
+                dataset=str(skill.eval.dataset),
             )
             return [SMOKE_FALLBACK_TEXT]
-        return [c.inputs for c in cases[: self.cfg.deploy.smoke_samples]]
+        return [c.inputs for c in cases[: self.cfg.rollout.smoke_samples]]
 
     def smoke(self, new: dict[str, str], version: int) -> None:
         """Gọi thẳng route gọi skill của bản mới (không qua gateway)."""
         from skillops.api import SkillAPIFactory
 
-        api_cls = SkillAPIFactory().load_class(self.cfg)
+        api_cls = SkillAPIFactory().load_class(self.skill)
         texts = self.smoke_texts()
         for i, text in enumerate(texts, 1):
-            body = api_cls.smoke_request(self.cfg, text)
+            body = api_cls.smoke_request(self.skill, text)
             try:
                 r = self.deps.http.post(f"{new['url']}{api_cls.invoke_path}", json=body)
             except httpx.TransportError as e:
@@ -138,32 +146,32 @@ class RolloutChecks:
 
     # ---------- canary ----------
     def watch_canary(self, new: dict[str, str], weight: int) -> None:
-        """Theo dõi trong deploy.canary.step_interval_s.
+        """Theo dõi trong rollout.canary.step_interval_s.
 
         Tiến trình chết hoặc tỉ lệ lỗi vượt ngưỡng (khi đã đủ request) -> dừng ngay.
         """
-        dep = self.cfg.deploy
-        deadline = self.deps.clock() + dep.canary.step_interval_s
+        canary = self.cfg.rollout.canary
+        deadline = self.deps.clock() + canary.step_interval_s
         while True:
             if not self.deps.launcher.is_running(int(new["pid"])):
                 raise RolloutError(f"Bản canary đã thoát ở mức {weight}%")
-            req, err = self.deps.state.traffic.counts(new["id"])
-            if req >= dep.canary.min_requests and err / req > dep.canary.max_error_rate:
+            req, err = self.state.traffic.counts(new["id"])
+            if req >= canary.min_requests and err / req > canary.max_error_rate:
                 raise RolloutError(
                     f"Canary {weight}%: tỉ lệ lỗi {err}/{req} = {err / req:.1%} "
-                    f"> {dep.canary.max_error_rate:.1%}"
+                    f"> {canary.max_error_rate:.1%}"
                 )
             if self.deps.clock() >= deadline:
                 break
             left = max(0.0, deadline - self.deps.clock())
             self.deps.sleep(min(POLL_S * 2, left))
-        if req < dep.canary.min_requests:
+        if req < canary.min_requests:
             log.warning(
                 "deploy.canary.low_traffic",
                 "Ít request qua canary, chưa đủ để đánh giá tỉ lệ lỗi",
                 weight=weight,
                 requests=req,
-                min_requests=dep.canary.min_requests,
+                min_requests=canary.min_requests,
             )
         else:
             log.info(
@@ -175,10 +183,11 @@ class RolloutChecks:
             )
 
     # ---------- status ----------
-    def probe(self, d: dict[str, str]) -> dict[str, Any]:
+    @staticmethod
+    def probe(http: httpx.Client, d: dict[str, str]) -> dict[str, Any]:
         """Hỏi /health một deployment: {"ok", "version", "digest"} hoặc {"error"}."""
         try:
-            r = self.deps.http.get(f"{d['url']}/health", timeout=3)
+            r = http.get(f"{d['url']}/health", timeout=3)
         except httpx.TransportError as e:
             return {"ok": False, "error": type(e).__name__}
         if r.status_code != 200:

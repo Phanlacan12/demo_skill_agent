@@ -1,13 +1,17 @@
-"""Gateway: điểm vào cố định cho client, chuyển request theo routing trong Redis.
+"""Gateway của một project: điểm vào cố định cho client, định tuyến theo tên skill.
 
-    client ──► gateway :8000 ──► stable (API ghim version hiện tại)
-                             └─► canary (API bản mới, canary_weight % request)
+    client ──► gateway của project :8000 /<tên skill>/<đường dẫn>
+                   ──► stable của skill đó (API ghim version hiện tại)
+                   └─► canary của skill đó (canary_weight % request)
 
-Đổi routing trong Redis (do `skillops deploy`) là đổi traffic ngay ở request kế
-tiếp, không cần khởi động lại. Gateway đếm request đang chạy (để drain bản cũ trước
-khi tắt) và số lỗi theo từng bản (để đánh giá canary).
+Skill được deploy vào project nào thì gateway của project đó nhận /<tên skill>/...
+Tiền tố được cắt trước khi chuyển xuống API (POST /phan-loai-van-ban/v1/classify tới
+API là POST /v1/classify). Danh sách skill và routing đọc từ Redis ở mỗi request,
+nên deploy thêm skill hay đổi bản không cần khởi động lại gateway. Gateway đếm
+request đang chạy (để drain bản cũ trước khi tắt) và số lỗi theo từng bản (để
+đánh giá canary).
 
-    skillops --config skillops.yaml gateway
+    skillops --project projects/van-thu.yaml gateway
 """
 
 # Không dùng `from __future__ import annotations`: FastAPI cần annotation thật.
@@ -26,8 +30,8 @@ from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from skillops.config import SkillOpsConfig
-from skillops.deploy.state import Routing, StateStore, Upstream
+from skillops.deploy.project import ProjectConfig
+from skillops.deploy.state import Routing, SkillState, StateStore, Upstream
 from skillops.utils import ConfigSingleton, LogManager
 
 log = LogManager().get_logger(__name__)
@@ -63,15 +67,15 @@ class ProxyRequest:
 
 
 class Gateway(metaclass=ConfigSingleton):
-    """Singleton: chọn upstream và chuyển tiếp.
+    """Singleton: chọn skill theo tiền tố đường dẫn, chọn upstream và chuyển tiếp.
 
-    Redis lỗi thì dùng routing đọc được lần cuối, bộ đếm bỏ qua. state, http,
-    rand: truyền bản giả khi test.
+    Redis lỗi thì dùng danh sách skill và routing đọc được lần cuối, bộ đếm bỏ
+    qua. state, http, rand: truyền bản giả khi test.
     """
 
     def __init__(
         self,
-        cfg: SkillOpsConfig,
+        cfg: ProjectConfig,
         state: StateStore | None = None,
         http: httpx.Client | None = None,
         rand: Callable[[], float] = random.random,
@@ -81,19 +85,33 @@ class Gateway(metaclass=ConfigSingleton):
         self.state = state or StateStore(cfg)
         self.http = http or httpx.Client(timeout=httpx.Timeout(120, connect=2))
         self.rand = rand
-        self._last_routing: Routing | None = None
+        self._last_skills: list[str] = []
+        self._last_routing: dict[str, Routing] = {}
 
-    def routing(self) -> Routing | None:
-        """Routing hiện tại; Redis lỗi thì bản đọc được lần cuối."""
+    def skills(self) -> list[str]:
+        """Các skill đã deploy vào project; Redis lỗi thì danh sách đọc lần cuối."""
         try:
-            self._last_routing = self.state.get_routing()
+            self._last_skills = list(self.state.skills())
+        except redis.RedisError as e:
+            log.warning(
+                "gateway.redis.failed",
+                "Không đọc được danh sách skill, dùng bản đọc lần cuối",
+                error=str(e),
+            )
+        return self._last_skills
+
+    def routing(self, name: str) -> Routing | None:
+        """Routing hiện tại của một skill; Redis lỗi thì bản đọc được lần cuối."""
+        try:
+            self._last_routing[name] = self.state.skill(name).get_routing()
         except redis.RedisError as e:
             log.warning(
                 "gateway.redis.failed",
                 "Không đọc được routing, dùng bản đọc lần cuối",
+                skill=name,
                 error=str(e),
             )
-        return self._last_routing
+        return self._last_routing.get(name)
 
     def pick(self, routing: Routing) -> Upstream | None:
         """canary với xác suất canary_weight %, còn lại stable."""
@@ -110,23 +128,39 @@ class Gateway(metaclass=ConfigSingleton):
             log.debug("gateway.counter.skipped", "Redis lỗi, bỏ qua bộ đếm")
 
     def forward(self, req: ProxyRequest) -> Response:
-        """Chuyển request tới bản được chọn; không kết nối được thì thử bản stable."""
-        routing = self.routing()
+        """/<tên skill>/<path> -> API của skill đó; không kết nối được thì thử stable.
+
+        Tiền tố /<tên skill> được cắt trước khi chuyển xuống API.
+        """
+        name, _, rest = req.path.partition("/")
+        skills = self.skills()
+        if name not in skills:
+            return JSONResponse(
+                {
+                    "detail": f"Không có skill {name!r} trong project "
+                    f"{self.cfg.project!r}",
+                    "skills": [f"/{s}" for s in skills],
+                },
+                status_code=404,
+            )
+        req = ProxyRequest(req.method, rest, req.query, req.headers, req.body)
+        routing = self.routing(name)
         target = self.pick(routing) if routing else None
         if target is None:
             return JSONResponse(
-                {"detail": "Chưa có bản API nào đang phục vụ: chạy `skillops deploy`"},
+                {"detail": f"Skill {name!r} chưa có bản API nào đang phục vụ"},
                 status_code=503,
             )
+        state = self.state.skill(name)
         tried: set[str] = set()
         while True:
             tried.add(target.deploy_id)
-            response = self._send(target, req)
+            response = self._send(state, target, req)
             if response is not None:
                 return response
             # chưa gửi được request nên thử lại an toàn: bản canary chết, hoặc bản
             # cũ vừa tắt ngay sau khi routing đổi; mỗi bản tối đa một lần
-            fresh = self.routing()
+            fresh = self.routing(name)
             fallback = fresh.stable if fresh else None
             log.warning(
                 "gateway.upstream.failed",
@@ -140,9 +174,11 @@ class Gateway(metaclass=ConfigSingleton):
                 )
             target = fallback
 
-    def _send(self, up: Upstream, req: ProxyRequest) -> Response | None:
+    def _send(
+        self, state: SkillState, up: Upstream, req: ProxyRequest
+    ) -> Response | None:
         """Gửi tới một bản; None nếu không kết nối được (được phép thử bản khác)."""
-        traffic = self.state.traffic
+        traffic = state.traffic
         headers = {k: v for k, v in req.headers.items() if k.lower() not in HOP_BY_HOP}
         self._count(traffic.incr_inflight, up.deploy_id)
         try:
@@ -180,7 +216,7 @@ class Gateway(metaclass=ConfigSingleton):
 class GatewayApp(metaclass=ConfigSingleton):
     """Singleton: dựng app FastAPI của gateway (route /gateway/* + proxy)."""
 
-    def __init__(self, cfg: SkillOpsConfig, gateway: Gateway | None = None) -> None:
+    def __init__(self, cfg: ProjectConfig, gateway: Gateway | None = None) -> None:
         """gateway bỏ trống: Gateway(cfg)."""
         self.cfg = cfg
         self.gateway = gateway or Gateway(cfg)
@@ -191,8 +227,8 @@ class GatewayApp(metaclass=ConfigSingleton):
         log.info(
             "gateway.startup",
             "Gateway khởi động",
-            redis_url=self.cfg.deploy.redis_url,
-            skill=self.cfg.skill.name,
+            project=self.cfg.project,
+            skills=self.gateway.skills(),
         )
         yield
         log.info("gateway.shutdown", "Gateway dừng")
@@ -218,9 +254,12 @@ class GatewayApp(metaclass=ConfigSingleton):
             return response
 
     def _health(self) -> dict[str, Any]:
-        """GET /gateway/health: gateway sống và routing đang dùng."""
-        routing = self.gateway.routing()
-        return {"ok": True, "routing": routing.as_dict() if routing else None}
+        """GET /gateway/health: gateway sống và routing của từng skill."""
+        skills = {}
+        for name in self.gateway.skills():
+            routing = self.gateway.routing(name)
+            skills[name] = routing.as_dict() if routing else None
+        return {"ok": True, "project": self.cfg.project, "skills": skills}
 
     def _status(self) -> dict[str, Any]:
         """GET /gateway/status: như `skillops status`."""
@@ -240,7 +279,7 @@ class GatewayApp(metaclass=ConfigSingleton):
     def build(self) -> FastAPI:
         """Lắp app gateway."""
         app = FastAPI(
-            title=f"SkillOps Gateway: {self.cfg.skill.name}", lifespan=self._lifespan
+            title=f"SkillOps Gateway: {self.cfg.project}", lifespan=self._lifespan
         )
         app.middleware("http")(self._request_log)
         app.add_api_route("/gateway/health", self._health, methods=["GET"])

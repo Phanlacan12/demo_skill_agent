@@ -42,10 +42,13 @@ os.environ.update(
 
 @pytest.fixture(autouse=True)
 def fresh_singletons():
-    """Mỗi test bắt đầu với singleton theo config mới và bảng scorer gốc."""
+    """Mỗi test bắt đầu với singleton theo config mới, bảng scorer gốc, Redis mới."""
+    from skillops.deploy.state import RedisClients
+
     yield
     ConfigSingleton.reset_all()
     ScorerFactory.reset()
+    RedisClients.reset()
 
 
 @pytest.fixture
@@ -76,13 +79,22 @@ def project():
 
 
 @pytest.fixture
-def store(cfg):
-    """StateStore trên Redis giả trong bộ nhớ (fakeredis).
+def project_store(project):
+    """StateStore của project trên Redis giả trong bộ nhớ (fakeredis).
 
-    StateStore(cfg) ở mọi nơi (gateway, heartbeat của API) nhận đúng bản này.
+    StateStore(project) ở mọi nơi nhận đúng bản này; heartbeat của API (đi qua
+    RedisClients theo redis_url) cũng ghi vào cùng Redis giả.
     """
     import fakeredis
 
-    from skillops.deploy.state import StateStore
+    from skillops.deploy.state import RedisClients, StateStore
 
-    return StateStore(cfg, client=fakeredis.FakeRedis(decode_responses=True))
+    client = fakeredis.FakeRedis(decode_responses=True)
+    RedisClients().put(project.redis_url, client)
+    return StateStore(project, client=client)
+
+
+@pytest.fixture
+def store(project_store):
+    """Trạng thái của skill ví dụ trong project van-thu (SkillState)."""
+    return project_store.skill(SKILL)

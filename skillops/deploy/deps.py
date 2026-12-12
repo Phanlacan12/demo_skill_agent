@@ -12,8 +12,9 @@ from typing import Any
 
 import httpx
 
-from skillops.config import SkillOpsConfig
 from skillops.deploy.launcher import ProcessLauncher
+from skillops.deploy.project import ProjectConfig
+from skillops.deploy.registry import ProjectRegistry
 from skillops.deploy.state import StateStore
 
 
@@ -29,13 +30,11 @@ class DeployDeps:
     clock: Callable[[], float] = time.monotonic
 
     @classmethod
-    def default(cls, cfg: SkillOpsConfig) -> DeployDeps:
+    def default(cls, cfg: ProjectConfig) -> DeployDeps:
         """Phụ thuộc thật: Redis, MLflow Skill Registry, tiến trình trên máy này."""
-        from skillops.registry import SkillRegistry
-
         return cls(
             state=StateStore(cfg),
-            registry=SkillRegistry(cfg),
+            registry=ProjectRegistry(cfg),
             launcher=ProcessLauncher(cfg),
             http=httpx.Client(timeout=httpx.Timeout(30, connect=2)),
         )

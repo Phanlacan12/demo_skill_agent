@@ -1,15 +1,68 @@
-"""StateStore trên fakeredis: routing, deployment, khóa, heartbeat, bộ đếm, sự kiện."""
+"""StateStore (fakeredis): skill của project, routing, deployment, khóa, heartbeat."""
 
+import fakeredis
 import pytest
+from conftest import CONFIG, PROJECTS, SKILL
 
-from skillops.deploy.state import DeployStatus, RolloutLocked, Routing, StateStore
+from skillops.deploy.project import ProjectLoader
+from skillops.deploy.state import (
+    DeployStatus,
+    RedisClients,
+    RolloutLocked,
+    Routing,
+    SkillState,
+    StateStore,
+)
 
 
-def test_store_is_config_singleton(cfg, store):
-    """StateStore(cfg) ở chỗ khác nhận đúng bản của fixture."""
-    assert StateStore(cfg) is store
-    assert store.key("routing") == "skillops:phan-loai-van-ban:routing"
-    assert store.ping()
+def test_store_is_config_singleton(project, project_store, store):
+    """StateStore(project) ở chỗ khác nhận đúng bản của fixture; key theo project."""
+    assert StateStore(project) is project_store
+    assert project_store.skill(SKILL) is store
+    assert store.key("routing") == "skillops:van-thu:phan-loai-van-ban:routing"
+    assert project_store.ping()
+
+
+def test_register_skill(cfg, project_store):
+    """deploy ghi skill vào project; undeploy gỡ ra."""
+    assert not project_store.skills()
+    project_store.register(cfg)
+    info = project_store.skills()[SKILL]
+    assert info["config"] == str(CONFIG)
+    assert info["uri"] == "skills:/phan-loai-van-ban@prod"
+    project_store.unregister(SKILL)
+    assert not project_store.skills()
+
+
+def test_two_projects_share_one_redis():
+    """Hai project cùng Redis: tiền tố khác nhau nên không đụng nhau."""
+    client = fakeredis.FakeRedis(decode_responses=True)
+    loader = ProjectLoader()
+    a = loader.load(PROJECTS / "van-thu.yaml", env_file=False)
+    b = loader.load(PROJECTS / "thu-nghiem.yaml", env_file=False)
+    sa = SkillState(client, f"skillops:{a.project}:{SKILL}:")
+    sb = SkillState(client, f"skillops:{b.project}:{SKILL}:")
+    sa.set_stable("v1-a", "http://127.0.0.1:8101", 1)
+    sb.set_stable("v2-b", "http://127.0.0.1:8201", 2)
+    assert sa.get_routing().stable.version == 1
+    assert sb.get_routing().stable.version == 2
+
+
+def test_used_ports_cover_all_skills(project_store, cfg):
+    """Cổng đang dùng tính trên mọi skill của project."""
+    project_store.register(cfg)
+    project_store.skill(SKILL).put_deploy("v1-a", port=8101, status="live")
+    project_store.skill(SKILL).put_deploy("v0-z", port=8100, status="stopped")
+    assert project_store.used_ports() == {8101}
+
+
+def test_redis_clients_reuse_and_override():
+    """RedisClients: mỗi url một client; put đặt client giả."""
+    fake = fakeredis.FakeRedis(decode_responses=True)
+    RedisClients().put("redis://x:1/0", fake)
+    assert RedisClients().get("redis://x:1/0") is fake
+    real = RedisClients().get("redis://127.0.0.1:9/0")
+    assert RedisClients().get("redis://127.0.0.1:9/0") is real
 
 
 def test_routing_empty(store):

@@ -1,6 +1,10 @@
 """Trạng thái service lưu trong Redis: bản nào phục vụ, ở đâu, khỏe không, rollout gì.
 
-Mọi key nằm dưới tiền tố `skillops:<skill.name>:`:
+Mỗi project có bảng các skill đã deploy vào nó:
+
+    skillops:<project>:skills   hash  tên skill -> JSON (config, uri, thời điểm)
+
+Mỗi skill trong project có tiền tố riêng `skillops:<project>:<tên skill>:`:
 
     routing            hash    bản stable/canary nhận traffic, % canary, version trước
     deploy:<id>        hash    một tiến trình API: version, digest, url, pid, status
@@ -15,6 +19,7 @@ Mọi key nằm dưới tiền tố `skillops:<skill.name>:`:
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import time
@@ -28,7 +33,8 @@ from typing import Any
 import redis
 
 from skillops.config import SkillOpsConfig
-from skillops.utils import ConfigSingleton, LogManager
+from skillops.deploy.project import ProjectConfig
+from skillops.utils import ConfigSingleton, LogManager, Singleton
 
 log = LogManager().get_logger(__name__)
 
@@ -63,6 +69,13 @@ ACTIVE_STATUSES = frozenset(
 
 class RolloutLocked(RuntimeError):
     """Đang có một lần triển khai khác giữ khóa."""
+
+
+class RolloutError(RuntimeError):
+    """Không triển khai được (bản mới không đạt, chưa có version...).
+
+    Bản cũ vẫn phục vụ.
+    """
 
 
 @dataclass(frozen=True)
@@ -120,16 +133,16 @@ class Routing:
 
 
 class TrafficCounters:
-    """Heartbeat của API và bộ đếm request của gateway (một phần của StateStore)."""
+    """Heartbeat của API và bộ đếm request của gateway (một phần của SkillState)."""
 
     def __init__(self, r: Any, key: Callable[..., str]) -> None:
-        """r: client Redis; key: hàm dựng key có tiền tố của StateStore."""
+        """r: client Redis; key: hàm dựng key có tiền tố của SkillState."""
         self.r = r
         self.key = key
 
     def heartbeat(self, deploy_id: str, ttl: int = HEARTBEAT_TTL_S) -> None:
         """API báo còn sống: key tự hết hạn sau ttl giây."""
-        self.r.set(self.key("alive", deploy_id), StateStore.now_iso(), ex=ttl)
+        self.r.set(self.key("alive", deploy_id), SkillState.now_iso(), ex=ttl)
 
     def last_heartbeat(self, deploy_id: str) -> str | None:
         """Thời điểm heartbeat gần nhất, None nếu đã hết hạn."""
@@ -159,23 +172,93 @@ class TrafficCounters:
         return int(req or 0), int(err or 0)
 
 
-class StateStore(metaclass=ConfigSingleton):
-    """Singleton: một kết nối Redis dùng chung cho deployer, gateway, heartbeat.
+class RedisClients(metaclass=Singleton):
+    """Singleton: mỗi redis_url một client (trả về str), dùng chung trong tiến trình.
 
-    client: chỉ truyền khi test (vd fakeredis); mặc định kết nối deploy.redis_url.
+    Tiến trình API dùng nó để gửi heartbeat mà không cần config của project; test
+    đặt sẵn client giả bằng `put`.
     """
 
-    def __init__(self, cfg: SkillOpsConfig, client: Any = None) -> None:
-        """Kết nối Redis (trả về str), tiền tố key theo tên skill."""
+    def __init__(self) -> None:
+        """Chưa có client nào."""
+        self.clients: dict[str, Any] = {}
+
+    def get(self, url: str) -> Any:
+        """Client của url (tạo ở lần đầu)."""
+        if url not in self.clients:
+            self.clients[url] = redis.Redis.from_url(
+                url, decode_responses=True, socket_timeout=2, socket_connect_timeout=2
+            )
+        return self.clients[url]
+
+    def put(self, url: str, client: Any) -> None:
+        """Dùng client cho trước cho url (vd fakeredis khi test)."""
+        self.clients[url] = client
+
+
+class StateStore(metaclass=ConfigSingleton):
+    """Singleton: Redis của một project; các skill đã deploy vào project.
+
+    client: chỉ truyền khi test (vd fakeredis); mặc định kết nối redis_url.
+    """
+
+    def __init__(self, cfg: ProjectConfig, client: Any = None) -> None:
+        """Kết nối Redis của project."""
         self.cfg = cfg
         # Any: stub của redis-py không phân biệt decode_responses=True
-        self.r: Any = client or redis.Redis.from_url(
-            cfg.deploy.redis_url,
-            decode_responses=True,
-            socket_timeout=2,
-            socket_connect_timeout=2,
-        )
-        self.prefix = f"skillops:{cfg.skill.name}:"
+        self.r: Any = client or RedisClients().get(cfg.redis_url)
+        self._skills: dict[str, SkillState] = {}
+
+    def key(self, *parts: str) -> str:
+        """Key Redis có tiền tố của project."""
+        return f"skillops:{self.cfg.project}:" + ":".join(parts)
+
+    def skill(self, name: str) -> SkillState:
+        """Trạng thái của một skill trong project."""
+        if name not in self._skills:
+            self._skills[name] = SkillState(self.r, self.key(name) + ":")
+        return self._skills[name]
+
+    def register(self, skill: SkillOpsConfig) -> None:
+        """Ghi skill vào project (gateway bắt đầu nhận /<tên skill>/...)."""
+        name = self.cfg.check_skill_name(skill.skill.name)
+        info = {
+            "config": str(skill.config_file) if skill.config_file else None,
+            "uri": skill.skill.uri(),
+            "registered_at": SkillState.now_iso(),
+        }
+        self.r.hset(self.key("skills"), name, json.dumps(info, ensure_ascii=False))
+
+    def unregister(self, name: str) -> None:
+        """Bỏ skill khỏi project (gateway trả 404 cho /<tên skill>/...)."""
+        self.r.hdel(self.key("skills"), name)
+
+    def skills(self) -> dict[str, dict[str, Any]]:
+        """Các skill đã deploy vào project: tên -> {config, uri, registered_at}."""
+        raw = self.r.hgetall(self.key("skills"))
+        return {name: json.loads(info) for name, info in sorted(raw.items())}
+
+    def used_ports(self) -> set[int]:
+        """Cổng của mọi API còn chạy trong project (mọi skill)."""
+        return {
+            int(d["port"])
+            for name in self.skills()
+            for d in self.skill(name).active_deploys()
+            if d.get("port")
+        }
+
+    def ping(self) -> bool:
+        """Redis có trả lời không."""
+        return bool(self.r.ping())
+
+
+class SkillState:
+    """Trạng thái của một skill trong Redis (thuộc về StateStore, theo tiền tố)."""
+
+    def __init__(self, r: Any, prefix: str) -> None:
+        """r: client Redis; prefix: `skillops:<project>:<tên skill>:`."""
+        self.r = r
+        self.prefix = prefix
         self.traffic = TrafficCounters(self.r, self.key)
 
     @staticmethod
@@ -191,10 +274,6 @@ class StateStore(metaclass=ConfigSingleton):
     def key(self, *parts: str) -> str:
         """Key Redis có tiền tố của skill."""
         return self.prefix + ":".join(parts)
-
-    def ping(self) -> bool:
-        """Redis có trả lời không."""
-        return bool(self.r.ping())
 
     # ---------- routing ----------
     def get_routing(self) -> Routing:

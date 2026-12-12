@@ -5,8 +5,8 @@ Phần base (luôn có, không ghi đè được):
 - middleware: request_id (header X-Request-ID) gắn vào mọi dòng log, log
   `http.request`;
 - route: GET /health, POST /admin/reload, POST {invoke_path} (mặc định /v1/invoke);
-- tiến trình do `skillops deploy` dựng (ghim version): gửi heartbeat vào Redis,
-  /admin/reload trả 409 (đổi bản bằng deploy, không reload tại chỗ).
+- tiến trình do `skillops deploy` dựng (ghim version): gửi heartbeat vào Redis của
+  project, /admin/reload trả 409 (đổi bản bằng deploy, không reload tại chỗ).
 
 Tùy biến bằng cách kế thừa SkillAPI và chỉ dùng các hook: `title`, `invoke_path`,
 `request_model`, `response_model`, `to_input()`, `to_response()`, `extra_routes()`,
@@ -150,8 +150,8 @@ class SkillAPI(metaclass=ConfigSingleton):
         )
         self.service.reload()
         task = None
-        if runtime.deployment_id:
-            task = asyncio.create_task(self._heartbeat(runtime.deployment_id))
+        if runtime.heartbeat:
+            task = asyncio.create_task(self._heartbeat())
         self.on_startup()
         yield
         self.on_shutdown()
@@ -161,20 +161,25 @@ class SkillAPI(metaclass=ConfigSingleton):
                 await task
         log.info("api.shutdown", "API dừng")
 
-    async def _heartbeat(self, deploy_id: str) -> None:
+    async def _heartbeat(self) -> None:
         """Báo "còn sống" vào Redis mỗi HEARTBEAT_EVERY_S giây (key tự hết hạn).
 
-        Redis lỗi chỉ ghi WARNING (lần đầu của chuỗi lỗi), API vẫn phục vụ.
+        Redis và tiền tố key lấy từ DeployRuntime (launcher đặt), không cần config
+        của project. Redis lỗi chỉ ghi WARNING (lần đầu của chuỗi lỗi), API vẫn
+        phục vụ.
         """
         import redis
 
-        from skillops.deploy.state import StateStore
+        from skillops.deploy.state import RedisClients, SkillState
 
+        runtime = self.service.runtime
+        deploy_id = str(runtime.deployment_id)
         failing = False
         while True:
             try:
-                store = StateStore(self.cfg)
-                await asyncio.to_thread(store.traffic.heartbeat, deploy_id)
+                client = RedisClients().get(str(runtime.state_url))
+                state = SkillState(client, str(runtime.state_prefix))
+                await asyncio.to_thread(state.traffic.heartbeat, deploy_id)
             except (redis.RedisError, OSError) as e:
                 if not failing:
                     log.warning(

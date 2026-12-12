@@ -104,22 +104,37 @@ def test_reload_and_info(service, registry):
 
 
 @pytest.fixture
-def pinned_service(cfg, registry):
-    """Tiến trình do `skillops deploy` dựng: ghim v2, alias @prod vẫn trỏ v3."""
+def pinned_service(cfg, registry, project, store):
+    """Tiến trình do `skillops deploy` dựng: ghim v2, alias @prod vẫn trỏ v3.
+
+    Heartbeat gửi vào Redis của project (giả) theo tiền tố của skill.
+    """
     registry.versions[2] = VersionFactory.make(
         2, {"skill_version": "2"}, status="deprecated"
     )
-    runtime = DeployRuntime(pin_version=2, deployment_id="v2-abc")
+    runtime = DeployRuntime(
+        pin_version=2,
+        deployment_id="v2-abc",
+        state_url=project.redis_url,
+        state_prefix=store.prefix,
+    )
     return SkillService(cfg, registry=registry, runtime=runtime)
 
 
 def test_runtime_from_env():
     """DeployRuntime đọc / ghi đúng biến môi trường."""
-    env = DeployRuntime(pin_version=4, deployment_id="v4-x").as_env()
-    assert env == {"SKILLOPS_PIN_VERSION": "4", "SKILLOPS_DEPLOYMENT_ID": "v4-x"}
-    assert DeployRuntime.from_env(env) == DeployRuntime(4, "v4-x")
+    rt = DeployRuntime(4, "v4-x", "redis://r:6379/0", "skillops:p:s:")
+    env = rt.as_env()
+    assert env == {
+        "SKILLOPS_PIN_VERSION": "4",
+        "SKILLOPS_DEPLOYMENT_ID": "v4-x",
+        "SKILLOPS_STATE_URL": "redis://r:6379/0",
+        "SKILLOPS_STATE_PREFIX": "skillops:p:s:",
+    }
+    assert DeployRuntime.from_env(env) == rt and rt.heartbeat
     assert DeployRuntime.from_env({}) == DeployRuntime()
     assert not DeployRuntime().pinned and not DeployRuntime().as_env()
+    assert not DeployRuntime(4, "v4-x").heartbeat  # thiếu Redis: không heartbeat
 
 
 def test_pinned_version_ignores_alias(pinned_service, registry):

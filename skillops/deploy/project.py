@@ -22,22 +22,50 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from skillops.config import (
-    CanaryConfig,
-    ConfigLoader,
-    LogConfig,
-    RolloutStrategy,
-    RootedPaths,
-)
+from skillops.config import ConfigLoader, LogConfig, RootedPaths
 from skillops.utils import Singleton
 
 DEFAULT_PROJECT_FILE = "project.yaml"
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 # tiền tố dành cho route của chính gateway (/gateway/health, /gateway/status)
 RESERVED_NAMES = frozenset({"gateway"})
+
+
+class RolloutStrategy(StrEnum):
+    """Cách chuyển traffic sang bản mới khi `skillops deploy` (rollout.strategy)."""
+
+    BLUEGREEN = "bluegreen"  # bản mới khỏe -> chuyển 100% traffic một lần
+    CANARY = "canary"  # chuyển dần theo canary.steps (%), theo dõi tỉ lệ lỗi
+
+    @classmethod
+    def parse(cls, value: str, where: str) -> RolloutStrategy:
+        """Chuỗi -> RolloutStrategy; giá trị lạ -> ValueError nêu rõ chỗ sai."""
+        value = str(value).lower()
+        if value not in tuple(cls):
+            raise ValueError(
+                f"{where}={value!r}, chỉ nhận: {', '.join(s.value for s in cls)}"
+            )
+        return cls(value)
+
+
+@dataclass(frozen=True)
+class CanaryConfig:
+    """Chiến lược canary (mục `rollout.canary`).
+
+    steps:           các mức % traffic qua bản mới, tăng dần, bước cuối luôn là 100.
+    step_interval_s: mỗi bước chờ bao lâu.
+    max_error_rate:  tỉ lệ lỗi của bản mới vượt ngưỡng thì rút lại...
+    min_requests:    ...khi đã có ít nhất chừng này request qua bản mới.
+    """
+
+    steps: tuple[int, ...] = (10, 50, 100)
+    step_interval_s: float = 30.0
+    max_error_rate: float = 0.05
+    min_requests: int = 5
 
 
 @dataclass(frozen=True)
@@ -200,9 +228,25 @@ class ProjectLoader(metaclass=Singleton):
     @staticmethod
     def port_range(raw: Any) -> tuple[int, int]:
         """`8101-8199` hoặc [8101, 8199] -> (8101, 8199); một số -> (n, n)."""
-        return ConfigLoader.port_range(raw)
+        if isinstance(raw, int):
+            raw = [raw]
+        parts = raw.split("-") if isinstance(raw, str) else list(raw)
+        ports = [int(p) for p in parts if str(p).strip()]
+        if len(ports) == 1:
+            ports *= 2
+        if len(ports) != 2 or not 0 < ports[0] <= ports[1] < 65536:
+            raise ValueError(f"api_port_range={raw!r} phải là `đầu-cuối`, vd 8101-8199")
+        return ports[0], ports[1]
 
     @staticmethod
     def canary_steps(raw: Any) -> tuple[int, ...]:
         """`10,50,100` hoặc [10, 50] -> tăng dần trong (0, 100], bước cuối là 100."""
-        return ConfigLoader.canary_steps(raw)
+        parts = raw.replace(" ", "").split(",") if isinstance(raw, str) else raw
+        steps = [int(s) for s in parts if str(s) != ""]
+        valid = all(0 < s <= 100 for s in steps) and steps == sorted(set(steps))
+        if not steps or not valid:
+            raise ValueError(
+                f"rollout.canary.steps={raw!r} phải là các số tăng dần trong "
+                "(0, 100], vd 10,50,100"
+            )
+        return tuple(steps if steps[-1] == 100 else [*steps, 100])

@@ -6,8 +6,9 @@
 - **deploy skill vào project**: đóng gói thành API và **chuyển traffic** sang bản mới không gián đoạn
   (blue-green, canary); mỗi project có **gateway riêng**, gọi skill theo `/<tên skill>/...`.
 
-Ví dụ: [examples/phan-loai-van-ban](examples/phan-loai-van-ban) (skill của agent văn thư phân loại văn bản đến,
-luồng phát triển) và [examples/projects](examples/projects) (hai project để deploy skill vào, luồng ship).
+Ví dụ: [examples/phan-loai-van-ban](examples/phan-loai-van-ban), skill của agent văn thư phân loại văn bản đến,
+chia theo hai vai: [phat-trien-skill/](examples/phan-loai-van-ban/phat-trien-skill) (người phát triển skill) và
+[trien-khai/](examples/phan-loai-van-ban/trien-khai) (người deploy: hai project, đóng gói API khác nhau).
 
 ## Tài liệu
 
@@ -19,47 +20,50 @@ luồng phát triển) và [examples/projects](examples/projects) (hai project �
 | Cả hai (tra cứu) | [Lệnh skillops](docs/cli.md) · [Xử lý sự cố](docs/xu-ly-su-co.md) |
 | Người sửa thư viện skillops | [Phát triển thư viện](docs/phat-trien-thu-vien.md) · [Chuẩn log](docs/chuan-log.md) |
 
-## Hai luồng làm việc
+## Hai vai trò, cô lập hẳn
 
-Vòng đời của skill chia làm hai luồng, thường do hai vai khác nhau phụ trách:
+Vòng đời của skill chia làm hai vai. Mỗi vai một loại file config, một thư mục làm việc, không vai nào cần file
+của vai kia:
 
-| | [Phát triển skill](docs/phat-trien-skill.md) | [Ship lên prod](docs/ship-len-prod.md) |
+| | [Người phát triển skill](docs/phat-trien-skill.md) | [Người deploy](docs/ship-len-prod.md) |
 |---|---|---|
-| Ai làm | Người viết skill (BA, dev) | Người deploy / vận hành, hoặc CI |
-| Làm gì | Sửa skill, goldset, cách eval, API; eval tới khi đạt | Xét duyệt version, gắn `@prod`, chọn project để deploy, theo dõi, rollback |
-| Config | `skillops.yaml` của skill: MLflow, agent, goldset, scorer, gate, lớp API | File của **project** (mỗi project một file): Redis, gateway, cổng API, cách rollout |
-| Cài | `pip install -e ".[api]"` | `pip install -e ".[api,deploy]"` |
+| Ai | BA, dev viết skill | Vận hành, hoặc CI/CD |
+| Làm gì | **Skill** (SKILL.md, scripts, assets) và **eval** (goldset, scorer, gate); eval tới khi đạt, promote lên `@prod` | **Config project** (gateway, Redis, cổng, rollout) và **đóng gói skill thành API cho từng project**; deploy, theo dõi, rollback |
+| Config | `skillops.yaml`: MLflow, skill, agent, eval (không có API) | File **project** (mỗi project một file): MLflow, Redis, gateway, rollout, `skills.<tên>.api` |
+| Code riêng | Scorer tự viết (`phan_loai_scorers.py`) | Lớp API (`classify_api.py`, kế thừa `SkillAPI`) |
+| Cài | `pip install -e ".[api]"` (`api` chỉ để `serve` thử) | `pip install -e ".[api,deploy]"` |
 | Cần chạy | MLflow | MLflow, Redis (nhiều project dùng chung được) |
-| Lệnh | `eval --skill`, `register`, `eval --version`, `serve` (thử) | `promote`, `gateway`, `deploy`, `status`, `rollback`, `undeploy` |
-| Kết quả | Một **version** trong kho, đã có điểm | API của skill sau gateway của project, phục vụ đúng version đó |
-| Ảnh hưởng người dùng | Không: version mới chỉ là `draft` | Có, từ lúc gateway của project chuyển traffic sang bản mới |
+| Lệnh (`--config`) | `eval`, `register`, `promote`, `all`, `serve` (thử) | (`--project`) `gateway`, `deploy`, `status`, `rollback`, `undeploy`, `serve` |
+| Kết quả | Một **version** trong kho mang `@prod`, đã eval | API của skill sau gateway của project, phục vụ đúng version đó |
+| Ảnh hưởng người dùng | Không: chưa có gì nhận traffic | Có, từ lúc gateway chuyển traffic sang bản mới |
 
-Hai luồng gặp nhau ở **một con số: version `n` trong Skill Registry**, đã eval, điểm nằm trên tag của version.
-Người phát triển bàn giao `n` (cùng `skillops.yaml`); người deploy quyết định **deploy skill vào project nào**:
+Hai vai gặp nhau ở **tên skill + version trong Skill Registry**. Lúc `eval --version`, skillops ghi lên version
+cả điểm lẫn **agent đã eval** (model, system prompt...), nên người deploy không cần `skillops.yaml`, goldset hay
+scorer: prod chạy đúng điều kiện đã qua gate. Người deploy chỉ chọn **project** và **cách đóng gói API**:
 
 ```bash
-skillops --config skillops.yaml --project projects/van-thu.yaml deploy       # project van-thu, gateway :8000
-skillops --config skillops.yaml --project projects/thu-nghiem.yaml deploy    # project thu-nghiem, gateway :8001
+skillops --project van-thu.yaml    deploy --skill phan-loai-van-ban   # van-thu :8000, API /v1/classify
+skillops --project thu-nghiem.yaml deploy --skill phan-loai-van-ban   # thu-nghiem :8001, API gốc /v1/invoke
 ```
 
 ```mermaid
 flowchart LR
-    subgraph A["Phát triển skill (draft, người dùng không bị ảnh hưởng)"]
-        A1["Sửa skill, goldset,<br/>scorer, API"] --> A2["eval --skill<br/>thư mục trên máy"]
+    subgraph A["Người phát triển skill (--config skillops.yaml)"]
+        A1["Sửa skill, goldset,<br/>scorer"] --> A2["eval --skill<br/>thư mục trên máy"]
         A2 -->|"chưa đạt"| A1
         A2 -->|"đạt"| A3["register<br/>→ version n (draft)"]
-        A3 --> A4["eval --version n<br/>điểm chính thức"]
+        A3 --> A4["eval --version n<br/>điểm + agent ghi lên version"]
+        A4 --> A5{"promote n<br/>đạt gate?"}
+        A5 -.->|"trượt"| A1
     end
-    subgraph B["Ship lên prod"]
-        B1{"promote n<br/>đạt gate?"} -->|"đạt"| B2["@prod = n"]
-        B2 --> B3["deploy vào project P<br/>dựng API ghim n, kiểm tra"]
-        B3 -->|"đạt"| B4["gateway của P chuyển traffic<br/>blue-green / canary"]
+    subgraph B["Người deploy (--project P)"]
+        B0["file project P<br/>+ lớp API của P"] --> B3
+        B3["deploy --skill tên<br/>dựng API ghim n, kiểm tra"] -->|"đạt"| B4["gateway của P chuyển traffic<br/>blue-green / canary"]
         B3 -.->|"không đạt"| B5["bản cũ vẫn phục vụ"]
         B4 -.->|"có vấn đề"| B6["rollback"]
         B4 --> B7["status"]
     end
-    A4 -->|"bàn giao version n"| B1
-    B1 -.->|"trượt: sửa tiếp"| A1
+    A5 -->|"đạt: @prod = n<br/>(bàn giao: tên skill + version)"| B3
 ```
 
 ## Khái niệm
@@ -75,6 +79,7 @@ Khái niệm của MLflow (experiment, run, skill version, alias, tag, digest) �
 | **Gate** | Ngưỡng điểm tối thiểu để được lên alias | `accuracy >= 0.85` |
 | **Promote** | Xét duyệt: đạt gate (và không kém bản đang chạy) thì chuyển alias `@prod` sang version mới | `skillops promote --version 3` |
 | **Project** | Nhóm skill phục vụ chung sau một gateway; mỗi project một file config, tên riêng trong Redis | `van-thu` (`:8000`), `thu-nghiem` (`:8001`) |
+| **Đóng gói API** | Lớp API (kế thừa `SkillAPI`) mà project dùng để phục vụ một skill; khai báo ở `skills.<tên>.api` của project | `van-thu`: `ClassifyAPI` (`/v1/classify`); `thu-nghiem`: API gốc (`/v1/invoke`) |
 | **Gateway** | Điểm vào cố định của một project, chuyển `/<tên skill>/...` tới deployment đang phục vụ skill đó | `:8000/phan-loai-van-ban/v1/classify` |
 | **Deployment** | Một tiến trình API ghim đúng một version của skill trong project, có `deploy_id` | `v3-1a2b3c` trên cổng 8102 |
 | **Stable / Canary** | Bản nhận phần lớn traffic / bản mới nhận thử `x%` traffic | stable v2, canary v3 10% |
@@ -121,20 +126,21 @@ cp .env.example .env          # thông tin kết nối và secret; thường kh�
 bash examples/phan-loai-van-ban/run_demo.sh
 ```
 
-`run_demo.sh` đi qua cả hai luồng:
+`run_demo.sh` đóng cả hai vai, mỗi vai chạy trong thư mục của mình (phần deploy không đọc gì trong
+`phat-trien-skill/`):
 
-| Bước | Luồng | Lệnh | Kết quả |
+| Bước | Vai | Lệnh | Kết quả |
 |---|---|---|---|
-| 1 | phát triển → ship | `skillops all --skill skills/v1/...` | v1 **trượt gate** (accuracy 0.54, mã thoát 1) |
-| 2 | phát triển → ship | `skillops all --skill skills/v2/...` | v2 **lên @prod** (0.92) |
-| 3 | ship | `skillops --project van-thu.yaml gateway &`, `... deploy` | API ghim v2 sau gateway của `van-thu` (:8000) |
-| 4 | phát triển → ship | `skillops eval --skill skills/v3/...`, `skillops all ...` | v3 (1.0) thay v2 trên `@prod` |
-| 5 | ship | `skillops --project van-thu.yaml deploy` trong lúc có traffic | API v3 nhận traffic, API v2 tắt; client không gặp lỗi |
-| 6 | ship | `skillops --project van-thu.yaml status` | Trạng thái project (JSON) |
+| 1 | phát triển | `skillops all --skill skills/v1/...` | v1 **trượt gate** (accuracy 0.54, mã thoát 1) |
+| 2 | phát triển | `register` → `eval --version` → `promote` v2 | v2 **lên @prod** (0.92), bàn giao `phan-loai-van-ban@prod` |
+| 3 | deploy | `skillops --project van-thu.yaml gateway &`, `... deploy --skill phan-loai-van-ban` | API ghim v2 sau gateway của `van-thu` (:8000) |
+| 4 | phát triển | `eval --skill skills/v3/...`, rồi release v3 | v3 (1.0) thay v2 trên `@prod` |
+| 5 | deploy | `deploy --skill ...` trong lúc có traffic | API v3 nhận traffic, API v2 tắt; client không gặp lỗi |
+| 6 | deploy | `skillops --project van-thu.yaml status` | Trạng thái project (JSON) |
 
 ```bash
 ROLLOUT_STRATEGY=canary CANARY_STEP_INTERVAL_S=5 bash examples/phan-loai-van-ban/run_demo.sh   # chạy canary
-DEMO_SECOND_PROJECT=1 bash examples/phan-loai-van-ban/run_demo.sh   # deploy thêm vào thu-nghiem (:8001)
+DEMO_SECOND_PROJECT=1 bash examples/phan-loai-van-ban/run_demo.sh   # thêm thu-nghiem (:8001, API gốc /v1/invoke)
 ```
 
 Chi tiết từng file của ví dụ: [examples/phan-loai-van-ban/README.md](examples/phan-loai-van-ban/README.md).

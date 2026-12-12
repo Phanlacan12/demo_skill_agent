@@ -32,23 +32,25 @@ Lỗi xếp theo luồng. Mọi lệnh `skillops` báo lỗi bằng một dòng 
 |---|---|
 | `... không đúng cấu trúc skill: cần SKILL.md và thư mục scripts/` | Thư mục skill thiếu `SKILL.md` hoặc `scripts/` ([Một skill gồm những gì](phat-trien-skill.md#1-một-skill-gồm-những-gì)) |
 | `valid_json: false`, câu trả lời chứa `Từ chối: chỉ được chạy ...` | SKILL.md hướng dẫn chạy lệnh không phải `python /skills/<skill>/scripts/<file>.py` |
-| `api.class=... phải là lớp kế thừa skillops.api.SkillAPI` | Lớp API phải `class X(SkillAPI)` ([Viết API cho skill](phat-trien-skill.md#5-viết-api-cho-skill)) |
+| `Mục \`api\` không thuộc config của skill` | Bỏ mục `api:` khỏi `skillops.yaml`: đóng gói API khai báo ở file project của người deploy |
 | `serve` báo lỗi khi bật | Chưa có version nào mang alias: `promote` trước |
+| `promote` báo chưa có kết quả eval (`missing` có `agent`) | Chạy `skillops eval --version <n>` (eval chính thức ghi tag `agent`), rồi promote lại |
 
 ## Ship lên prod
 
 | Hiện tượng | Cách xử lý |
 |---|---|
-| `promote` báo chưa có kết quả eval | Người phát triển chạy `skillops eval --version <n>` trước |
-| `deploy` báo `Chưa có version nào mang ...@prod` | `promote` trước, hoặc `deploy --version <n>` |
+| `deploy` báo `Chưa có version nào mang ...@prod` | Người phát triển chưa promote; hoặc `deploy --skill <tên> --version <n>` |
+| `deploy` báo `... chưa eval chính thức (thiếu tag agent)` | Version chưa qua `eval --version`: báo người phát triển eval chính thức version đó |
+| `api.class=... phải là lớp kế thừa skillops.api.SkillAPI` | Lớp trong `skills.<tên>.api.class` của project phải `class X(SkillAPI)` ([Viết lớp API](ship-len-prod.md#viết-lớp-api)) |
 | `Đang có lần triển khai khác giữ khóa` | Chờ lần kia xong (`status` → `warnings`); khóa tự hết hạn sau thời gian dài nhất của một lần deploy |
-| `API mới không sẵn sàng sau ...s` / `Tiến trình API mới đã thoát` | Xem `<log_dir của project>/<deploy_id>.log` (thường: thiếu biến trong `.env`, MLflow không tới được) |
-| `Smoke test câu 1 không đạt: HTTP 422` | `request_model` khác mặc định: cài hook `smoke_request` ([Viết API cho skill](phat-trien-skill.md#5-viết-api-cho-skill)) |
+| `API mới không sẵn sàng sau ...s` / `Tiến trình API mới đã thoát` | Xem `<log.dir của project>/<deploy_id>.log` (thường: thiếu biến / API key trong `.env`, MLflow không tới được, `api.class` không import được) |
+| `Smoke test câu 1 không đạt: HTTP 422` | `request_model` khác mặc định: cài hook `smoke_request` ([Viết lớp API](ship-len-prod.md#viết-lớp-api)) |
 | Gateway trả `503` | Chưa deploy bản nào: `skillops deploy` |
 | `Hết cổng trống trong api_port_range` | Nới `api_port_range` của project hoặc `skillops --project ... undeploy` dọn API cũ |
-| Gateway trả `404` cho `/<skill>/...` | Skill chưa được deploy vào project này (hoặc đã undeploy): `skillops --config ... --project ... deploy` |
-| `skill.name=... không dùng được làm đường dẫn trên gateway` | Đổi `skill.name` sang chữ thường, số, `-`, `_` (khác `gateway`) |
-| `deploy cần config của skill (--config)` | Lệnh `deploy` / `rollback` cần cả `--config` (skill) lẫn `--project` |
+| Gateway trả `404` cho `/<skill>/...` | Skill chưa được deploy vào project này (hoặc đã undeploy): `skillops --project ... deploy --skill <tên>` |
+| `skill.name=... không dùng được làm đường dẫn trên gateway` | Tên skill phải gồm chữ thường, số, `-`, `_` (khác `gateway`): người phát triển đổi `skill.name` |
+| `deploy` / `rollback` báo thiếu `--skill` | Lệnh của người deploy chọn skill bằng `--skill <tên>` (không dùng `--config`) |
 | Lỗi kết nối Redis | `docker compose up -d redis`, kiểm `REDIS_URL` |
 
 ## Phát triển thư viện
@@ -61,7 +63,7 @@ Lỗi xếp theo luồng. Mọi lệnh `skillops` báo lỗi bằng một dòng 
 ## Tắt và dọn dẹp
 
 ```bash
-skillops undeploy           # tắt mọi API đã deploy, xóa routing; rồi dừng gateway
+skillops --project van-thu.yaml undeploy   # tắt mọi API đã deploy vào project, xóa routing; rồi dừng gateway
 docker compose stop         # dừng MLflow, Postgres, MinIO, Redis, giữ dữ liệu
 docker compose down -v      # xóa luôn dữ liệu (run, version trong kho), không khôi phục được
 ```

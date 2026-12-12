@@ -2,16 +2,18 @@
 
 [← README](../README.md)
 
-Dành cho **người viết skill** (BA, dev): sửa skill, goldset, cách eval và API cho tới khi đạt, rồi bàn giao
-một **version** đã eval cho người deploy.
+Dành cho **người phát triển skill** (BA, dev). Bạn chỉ lo hai thứ: **skill** (SKILL.md, scripts, assets) và
+**eval** (goldset, scorer, gate). Eval tới khi đạt, promote lên `@prod`; bàn giao cho người deploy chỉ là
+**tên skill + version**. Đóng gói API, project, gateway là việc của [người deploy](ship-len-prod.md).
 
 | | |
 |---|---|
 | Cần cài | `pip install -e ".[api]"` ([Cài đặt](../README.md#cài-đặt)) |
 | Cần chạy | MLflow server ([Chạy thử ví dụ](../README.md#chạy-thử-ví-dụ)); **không** cần Redis |
-| Config | `skillops.yaml` của skill ([mục 9](#9-file-config-của-skill-skillopsyaml)) |
-| Đầu ra | Version `n` trong Skill Registry, đã có điểm trên tag |
-| Ảnh hưởng người dùng | Không: version mới chỉ ở trạng thái `draft`, chưa API nào phục vụ nó |
+| Config | `skillops.yaml` của skill ([mục 9](#9-file-config-của-skill-skillopsyaml)), không có phần API |
+| Thư mục làm việc | Ví dụ: `examples/phan-loai-van-ban/phat-trien-skill/` (skills, goldset, scorer, config) |
+| Đầu ra | Version `n` mang `@prod` trong Skill Registry: điểm và agent đã eval nằm trên tag của version |
+| Ảnh hưởng người dùng | Không: chỉ khi người deploy chạy `deploy` thì traffic mới sang bản mới |
 
 Chưa quen MLflow (experiment, run, version, alias)? Đọc [MLflow là gì](mlflow.md) trước.
 
@@ -20,14 +22,16 @@ chạy thử nào mà không ghi lại.
 
 ```mermaid
 flowchart LR
-    A1["Sửa skill, goldset,<br/>scorer, API"] --> A2["eval --skill<br/>thư mục trên máy"]
+    A1["Sửa skill, goldset,<br/>scorer"] --> A2["eval --skill<br/>thư mục trên máy"]
     A2 -->|"chưa đạt"| A1
     A2 -->|"đạt"| A3["register<br/>→ version n (draft)"]
-    A3 --> A4["eval --version n<br/>điểm chính thức"]
-    A4 --> A5["bàn giao version n"]
+    A3 --> A4["eval --version n<br/>điểm + agent ghi lên version"]
+    A4 --> A5{"promote n<br/>đạt gate?"}
+    A5 -->|"đạt"| A6["@prod = n<br/>bàn giao: tên skill + n"]
+    A5 -.->|"trượt"| A1
 ```
 
-**Mục lục:** [1. Một skill gồm những gì](#1-một-skill-gồm-những-gì) · [2. Vòng lặp phát triển](#2-vòng-lặp-phát-triển) · [3. Eval](#3-eval) · [4. Những gì được ghi lên MLflow](#4-những-gì-được-ghi-lên-mlflow) · [5. Viết API cho skill](#5-viết-api-cho-skill) · [6. Python API](#6-python-api) · [7. Dùng model thật](#7-dùng-model-thật) · [8. Bàn giao cho người deploy](#8-bàn-giao-cho-người-deploy) · [9. File config của skill](#9-file-config-của-skill-skillopsyaml)
+**Mục lục:** [1. Một skill gồm những gì](#1-một-skill-gồm-những-gì) · [2. Vòng lặp phát triển](#2-vòng-lặp-phát-triển) · [3. Eval](#3-eval) · [4. Những gì được ghi lên MLflow](#4-những-gì-được-ghi-lên-mlflow) · [5. Thử skill qua API](#5-thử-skill-qua-api) · [6. Python API](#6-python-api) · [7. Dùng model thật](#7-dùng-model-thật) · [8. Bàn giao cho người deploy](#8-bàn-giao-cho-người-deploy) · [9. File config của skill](#9-file-config-của-skill-skillopsyaml)
 
 ---
 
@@ -36,7 +40,7 @@ flowchart LR
 Skill theo chuẩn **Agent Skills** (deepagents hỗ trợ): thư mục có `SKILL.md` ở gốc và các thư mục phụ trợ.
 
 ```
-examples/phan-loai-van-ban/skills/v3/phan-loai-van-ban/
+examples/phan-loai-van-ban/phat-trien-skill/skills/v3/phan-loai-van-ban/
 ├── SKILL.md                     # bắt buộc: frontmatter (name, description, metadata.version) + hướng dẫn
 ├── scripts/                     # bắt buộc: code agent chạy bằng tool execute
 │   ├── phan_loai.py             #   --text "..." → in một dòng JSON
@@ -73,7 +77,7 @@ Ba bản skill của ví dụ:
 Chạy trong thư mục chứa `skillops.yaml` (hoặc đặt `SKILLOPS_CONFIG`):
 
 ```bash
-cd examples/phan-loai-van-ban
+cd examples/phan-loai-van-ban/phat-trien-skill
 export SKILLOPS_CONFIG=skillops.yaml
 ```
 
@@ -107,14 +111,21 @@ Run có tag `eval_target=local` và bản sao thư mục skill (`skill_src/`). M
 
 ```bash
 V=$(skillops register --skill skills/v4/phan-loai-van-ban)   # version mới, status draft, stage=candidate
-skillops eval --version "$V"                                 # tải đúng version đó về, eval, gắn điểm lên tag
+skillops eval --version "$V"                                 # tải đúng version đó về, eval, gắn lên tag
 ```
 
-Điểm chính thức là điểm của **bản trong kho** (đã kiểm digest), không phải thư mục trên máy. `promote` chỉ tin
-điểm này.
+Điểm chính thức là điểm của **bản trong kho** (đã kiểm digest), không phải thư mục trên máy. `eval --version`
+gắn lên version: từng metric, `eval_run_id` và tag `agent` (agent đã dùng để eval). `promote` chỉ tin các tag
+này; `deploy` phục vụ version bằng đúng agent trong tag `agent`.
 
-**5. Bàn giao** version `$V` cho người deploy ([Bàn giao cho người deploy](#8-bàn-giao-cho-người-deploy)). Nếu chính bạn được phép
-promote thì `skillops all --skill ...` làm cả bước 4 và promote.
+**5. Promote** lên `@prod`: đạt gate (và không kém bản đang mang alias theo `compare_metric`) thì chuyển alias.
+
+```bash
+skillops promote --version "$V"      # mã thoát 0: đã lên @prod; 1: gate chặn / @prod đang tốt hơn
+skillops all --skill skills/v4/phan-loai-van-ban     # gộp bước 4 + 5: register + eval + promote
+```
+
+**6. Bàn giao** cho người deploy: tên skill + version ([Bàn giao cho người deploy](#8-bàn-giao-cho-người-deploy)).
 
 ## 3. Eval
 
@@ -129,8 +140,9 @@ trong `case.row` để scorer tự viết dùng thêm cột khác):
 
 Đọc được `.jsonl`, `.json` (mảng object), `.csv`, `.parquet`. Thiếu cột input, thiếu cột đáp án (khi đã khai báo
 `expected_field`), file rỗng hoặc đuôi lạ đều báo lỗi. Mẫu không có đáp án vẫn được các scorer không cần đáp án
-eval (`valid_json`, `json_schema`, scorer tự viết). Vài câu đầu của goldset còn được `deploy` dùng làm smoke
-test ([Deploy skill vào project](ship-len-prod.md#5-deploy-skill-vào-project-blue-green-canary)).
+eval (`valid_json`, `json_schema`, scorer tự viết). Goldset được lưu vào run eval (`eval/dataset/`); khi deploy,
+nếu project không khai báo câu smoke test, vài câu đầu của bản lưu này được dùng làm smoke test
+([Deploy skill vào project](ship-len-prod.md#5-deploy-skill-vào-project-blue-green-canary)).
 
 ### Scorer
 
@@ -183,14 +195,43 @@ Một scorer lỗi ở một mẫu (lỗi Python thông thường) chỉ làm m�
 
 `gate`: metric nào cần đạt ngưỡng nào. Thiếu metric cũng tính là không đạt. Gate rỗng thì chỉ cần version đã
 được eval. `compare_metric`: khi đã có bản mang alias, bản mới **thấp hơn** theo metric này thì bị giữ lại
-(bằng hoặc cao hơn thì thay). Bỏ trống thì đạt gate là thay. Người phát triển đặt gate trong YAML; `promote`
-(luồng B) áp đúng gate đó.
+(bằng hoặc cao hơn thì thay). Bỏ trống thì đạt gate là thay. Người phát triển đặt gate trong YAML và `promote`
+áp đúng gate đó.
+
+### Promote
+
+```bash
+skillops promote --version 8
+```
+
+`promote` chỉ đụng tới kho (chuyển alias), không cần project hay Redis. Nó đọc các tag mà `eval --version` đã
+gắn và lần lượt kiểm:
+
+| Kết quả | Dòng log | Mã thoát |
+|---|---|---|
+| Chưa eval chính thức (thiếu tag của metric trong gate, `eval_run_id` hoặc `agent`) | `ERROR promote.no_eval` | 1 |
+| Không đạt gate: giữ `draft`, gắn `stage=rejected` | `WARNING promote.rejected` | 1 |
+| Đạt nhưng kém bản đang mang alias theo `compare_metric`: giữ nguyên | `WARNING promote.kept_current` | 1 |
+| Đạt: version 8 thành `active`, `stage=prod`, gắn `@prod`; bản cũ thành `deprecated`, `stage=archived` | `INFO promote.done` | 0 |
+
+Promote lại bản đang mang alias không đổi gì. **`promote` không đổi API đang chạy**: người deploy phải `deploy`
+vào từng project ([Deploy skill vào project](ship-len-prod.md#5-deploy-skill-vào-project-blue-green-canary)) thì
+người dùng của project đó mới nhận bản mới.
+
+| Status | Khi nào | Tag `stage` |
+|---|---|---|
+| `draft` | vừa đăng ký, hoặc trượt gate | `candidate` / `rejected` |
+| `active` | đang mang alias | `prod` |
+| `deprecated` | bị bản mới thay | `archived` |
+
+Xem kho trên giao diện web (**Skill Registry**) hoặc bằng lệnh `mlflow skills ...`:
+[MLflow là gì, mục 8](mlflow.md#8-truy-vấn-bằng-python-và-cli).
 
 ## 4. Những gì được ghi lên MLflow
 
 Mỗi lần eval (`eval --skill`, `eval --version`, `all`) là **một run** trong experiment của config, tag
-`eval_target = local | registry`. Run ghi đủ để trả lời "đã eval bản nào, trên dữ liệu nào, eval thế nào, và
-API phục vụ nó ra sao", kể cả khi config hay code đổi sau đó.
+`eval_target = local | registry`. Run ghi đủ để trả lời "đã eval bản nào, trên dữ liệu nào, eval thế nào",
+kể cả khi config hay code đổi sau đó. Run không có gì về API: đóng gói API là việc của người deploy.
 
 **Params**
 
@@ -199,7 +240,6 @@ API phục vụ nó ra sao", kể cả khi config hay code đổi sau đó.
 | Skill | `skill_name`, `skill_version`, `skill_uri` (`local:<thư mục>` hoặc `skills:/<tên>/<n>`), `skill_dir` / `skill_registry_version`, `skill_digest` |
 | Goldset | `eval_data`, `eval_data_digest` (sha256), `eval_size`, `eval_input_field`, `eval_expected_field` |
 | Cách eval | `model`, `agent_output`, `scorers`, `gate`, `compare_metric` |
-| API | `api_class`, `api_invoke_path` |
 
 **Metrics**: mỗi scorer một metric (tên = `name`), cộng `latency_p50_ms`.
 
@@ -210,92 +250,39 @@ API phục vụ nó ra sao", kể cả khi config hay code đổi sau đó.
 | `eval/results.json` | Bảng từng mẫu: `inputs`, `expected`, `output`, `valid_json`, `latency_ms`, điểm từng scorer, `<scorer>_rationale` |
 | `eval/recipe.json` | **Công thức eval**: goldset (đường dẫn, digest, cột), agent (model, system prompt, timeout, output), từng scorer (lớp, tham số, file nguồn), spec scorer gốc trong YAML, gate, compare_metric |
 | `eval/scorers/*.py` | Mã nguồn scorer tự viết (`custom`, `callable`); scorer có sẵn của skillops / MLflow không cần lưu |
-| `eval/dataset/<file>` | Bản sao goldset; run cũng có mục **Datasets** (`mlflow.log_input`, context `eval`). Tắt: `eval.log_dataset: false` |
-| `api/spec.json` | **Cách dựng API**: lớp API, lớp base, title, `invoke_path`, route base, danh sách route |
-| `api/openapi.json` | OpenAPI đầy đủ của app: schema request / response của từng route |
-| `api/src/*.py` | Mã nguồn lớp API tùy biến (`api.class`) |
+| `eval/dataset/<file>` | Bản sao goldset; run cũng có mục **Datasets** (`mlflow.log_input`, context `eval`); `deploy` lấy vài câu đầu làm smoke test. Tắt: `eval.log_dataset: false` |
 | `logs/eval.log` | Log của lần eval (đã gắn `run_id`, `skill_uri`) |
 | `skill_src/` | Chỉ với eval local (`log_source: true`): nội dung thư mục skill lúc eval |
 
-Mô tả API được dựng bằng cách lắp app (không chạy server, không tải skill). Thiếu extra `[api]` hoặc
-`api.class` lỗi thì run vẫn được ghi, chỉ thiếu phần `api/` (cảnh báo `eval.api_spec.skipped`).
-
-**Tag trên skill version**: `register` gắn `skill_version`, `source_dir`, `stage=candidate`, `api_class`;
-`eval --version` gắn mọi metric (làm tròn 4 chữ số) và `eval_run_id` (trỏ về run ở trên); `promote` gắn `stage`.
+**Tag trên skill version**: `register` gắn `skill_version`, `source_dir`, `stage=candidate`; `eval --version`
+gắn mọi metric (làm tròn 4 chữ số), `eval_run_id` (trỏ về run ở trên) và `agent` (JSON: model, system prompt,
+timeout, output đã dùng khi eval); `promote` gắn `stage`.
 
 Xem các run trên giao diện web hoặc truy vấn bằng Python: [MLflow là gì, mục 7 và 8](mlflow.md#7-xem-trên-giao-diện-web).
 
-## 5. Viết API cho skill
+## 5. Thử skill qua API
 
-Người phát triển quyết định **API trả lời người dùng thế nào**; người deploy chỉ chạy nó. API là phần base nằm
-trong skillops (`skillops.api.SkillAPI`, cần extra `[api]`). Người dùng chỉ **kế thừa và dùng hook**; phần base
-luôn có và không ghi đè được (ghi đè `build`, `_lifespan`, `_health`, `_heartbeat`... báo `TypeError` ngay khi
-định nghĩa lớp):
-
-- **lifespan**: khi khởi động nạp bản đang mang alias, hoặc đúng version được ghim nếu tiến trình do `deploy`
-  dựng (`SkillService`, kiểm digest khi tải); tiến trình do `deploy` dựng còn gửi heartbeat vào Redis của
-  project;
-- **middleware**: mỗi request một `request_id` (lấy header `X-Request-ID` nếu có, trả lại trong response), gắn
-  vào mọi dòng log, log `http.request`;
-- **route**: `GET /health` (version, digest, `deployment_id` đang phục vụ), `POST /admin/reload` (nạp lại bản
-  mang alias; tiến trình ghim version trả `409`), `POST {invoke_path}` (gọi skill, mặc định `/v1/invoke`).
-
-| Hook | Mặc định | Dùng để |
-|---|---|---|
-| `title` | `"SkillOps API"` | Tên app |
-| `invoke_path` | `"/v1/invoke"` | Đường dẫn route gọi skill (không được trùng route base) |
-| `request_model` | `None`: model một trường chuỗi tên `eval.input_field` | Body của request (phải có trường đó nếu tự khai báo) |
-| `response_model` | `InvokeResponse` (`output`, `raw`, `valid_json`, `skill_version`) | Body trả về; `None` để không kiểm |
-| `to_input(req)` | lấy trường `eval.input_field` | Body → văn bản đưa cho agent |
-| `to_response(result)` | trả nguyên kết quả `SkillService.invoke` | Kết quả → body trả về |
-| `extra_routes(router)` | không thêm | Thêm route riêng (trùng route base → `ValueError`) |
-| `on_startup()`, `on_shutdown()` | không làm gì | Việc riêng khi bật / tắt |
-| `smoke_request(cfg, text)` (classmethod) | `{eval.input_field: text}` | Body `deploy` gửi khi smoke test bản mới; đổi khi `request_model` khác mặc định |
-
-Response nên giữ trường `skill_version`: smoke test của `deploy` dùng nó để chắc API mới phục vụ đúng version.
-
-API của ví dụ (`examples/phan-loai-van-ban/classify_api.py`):
-
-```python
-from pydantic import BaseModel
-from skillops.api import SkillAPI
-
-class ClassifyResponse(BaseModel):
-    don_vi: str | None
-    ly_do: str
-    skill_version: int
-
-class ClassifyAPI(SkillAPI):
-    title = "Skill API: phân loại văn bản"
-    invoke_path = "/v1/classify"
-    response_model = ClassifyResponse
-
-    def to_response(self, result):
-        out = result["output"] or {}
-        return ClassifyResponse(don_vi=out.get("don_vi"), ly_do=str(out.get("ly_do", result["raw"])),
-                                skill_version=result["skill_version"])
-```
-
-Khai báo `api: {class: "classify_api:ClassifyAPI"}` trong YAML (file `classify_api.py` nằm cạnh YAML). Lớp
-trong `api.class` phải kế thừa `SkillAPI` (không thì lệnh thoát mã 2). Thử API trên máy với bản đang mang alias:
+Đóng gói skill thành API (route, body, response) là **việc của người deploy**, khai báo theo từng project
+([Đóng gói API cho từng project](ship-len-prod.md#3-đóng-gói-skill-thành-api-cho-từng-project)). Người phát triển
+không viết hay khai báo API. Muốn gọi thử bản đang mang alias qua HTTP, dùng API gốc của skillops (agent trong
+`skillops.yaml`, route `POST /v1/invoke`):
 
 ```bash
 skillops serve --port 8000
-curl localhost:8000/health
-curl -X POST localhost:8000/v1/classify -H 'Content-Type: application/json' \
+curl -X POST localhost:8000/v1/invoke -H 'Content-Type: application/json' \
   -d '{"text":"Báo cáo sự cố phần mềm eOffice không gửi được văn bản"}'
+# {"output": {"don_vi": ..., "ly_do": ...}, "raw": "...", "valid_json": true, "skill_version": 3}
 ```
 
-Mỗi lần eval đã ghi `api/spec.json` và `api/openapi.json` vào run ([Những gì được ghi lên MLflow](#4-những-gì-được-ghi-lên-mlflow)), nên
-người deploy xem được API của version sẽ ship trông thế nào trước khi deploy. Văn bản người dùng gửi lên chỉ được
-ghi độ dài ở mức INFO (`text_len`), nội dung rút gọn chỉ có ở DEBUG.
+Việc cần thống nhất với người deploy chỉ là **định dạng đầu ra của skill** (ở ví dụ: JSON có `don_vi`, `ly_do`,
+mô tả trong `assets/output-schema.json`): lớp API của người deploy đọc `output` này để trả lời client.
 
 ## 6. Python API
 
 ```python
 from skillops import ConfigLoader, SkillOps
 
-cfg = ConfigLoader().load("examples/phan-loai-van-ban/skillops.yaml")
+cfg = ConfigLoader().load("examples/phan-loai-van-ban/phat-trien-skill/skillops.yaml")
 ops = SkillOps(cfg)
 
 run_id = ops.eval_local("skills/v3/phan-loai-van-ban")   # đường dẫn tương đối theo thư mục của YAML
@@ -344,40 +331,44 @@ ANTHROPIC_API_KEY=<key>
 ```
 
 Tên model là tên model LangChain dạng `<provider>:<model>`, được chuyển nguyên cho deepagents
-(`ModelFactory().create(name)`). Param `model` của mỗi run cho biết lần eval đó dùng model nào. Máy chạy API ở
-luồng ship cũng cần đúng `SKILL_MODEL` và API key đó.
+(`ModelFactory().create(name)`). Param `model` của mỗi run cho biết lần eval đó dùng model nào. Model (cùng cả
+agent) được ghi vào tag `agent` của version khi `eval --version`, nên prod chạy đúng model đã eval; người deploy
+chỉ cần API key của provider đó (hoặc chủ động thay model ở file project, xem
+[Đóng gói API cho từng project](ship-len-prod.md#3-đóng-gói-skill-thành-api-cho-từng-project)).
 
 ## 8. Bàn giao cho người deploy
 
-Trước khi bàn giao version `n`:
+Bàn giao chỉ là **tên skill + version** trong Skill Registry. Không gửi file nào: người deploy không cần
+`skillops.yaml`, goldset, scorer hay thư mục `skills/`. Trước khi bàn giao version `n`:
 
-- [ ] `skillops eval --version n` đã chạy, đạt gate (log `eval.done ... gate_passed=true`).
-- [ ] Thay đổi của `skillops.yaml` (scorer, gate, `api:`) và module đi kèm (`classify_api.py`,
-      `phan_loai_scorers.py`, goldset) đã được commit: người deploy chạy với **đúng file config đó**.
-- [ ] Đổi API (route, body) thì báo trước cho bên gọi API; xem `api/openapi.json` trong run.
-- [ ] Gửi số version `n` (và link run `eval_run_id` trên MLflow nếu cần).
+- [ ] `skillops eval --version n` đã chạy (version có tag metric, `eval_run_id`, `agent`), và
+      `skillops promote --version n` đã đưa `n` lên `@prod`. Version thiếu tag `agent` thì `deploy` từ chối.
+- [ ] Thay đổi của skill, goldset, scorer, `skillops.yaml` đã được commit (để eval lại được về sau).
+- [ ] Đổi **định dạng đầu ra** của skill (trường JSON, ví dụ `don_vi`, `ly_do`) thì báo người deploy: lớp API của
+      các project đọc các trường này.
+- [ ] Gửi tên skill và số version `n` (và link run `eval_run_id` trên MLflow nếu cần).
 - [ ] `skill.name` dùng được làm đường dẫn trên gateway (chữ thường, số, `-`, `_`): client sẽ gọi
       `/<skill.name>/...` trên gateway của project.
 
-Người deploy chọn **project** để deploy skill vào (mỗi project một gateway riêng); người phát triển không cần
-biết hạ tầng đó. Người deploy **không cần** thư mục `skills/`: API tải skill từ kho theo version.
+Người deploy chọn **project** để deploy skill vào và **cách đóng gói API** cho từng project; người phát triển
+không cần biết hạ tầng đó.
 
 ## 9. File config của skill (skillops.yaml)
 
-Mỗi skill có một file YAML (`skillops.yaml`) do người phát triển giữ. Người deploy dùng lại đúng file này khi
-deploy skill vào một project (cấu hình của project là file riêng, xem
-[Ship lên prod](ship-len-prod.md#2-project-file-config-và-gateway-riêng)). Đường dẫn tương đối tính theo **thư
-mục chứa file YAML**. Giá trị `${VAR}` / `${VAR:-mặc định}` được nội suy từ biến môi trường; trước đó skillops
-nạp `.env` (không ghi đè biến đã có): `.env` cạnh file YAML, không có thì tìm từ thư mục hiện tại đi lên.
+Mỗi skill có một file YAML (`skillops.yaml`) do **người phát triển** giữ, ở thư mục làm việc của mình (ví dụ:
+`examples/phan-loai-van-ban/phat-trien-skill/`). Người deploy **không dùng** file này: họ có file project riêng
+([Ship lên prod](ship-len-prod.md#2-project-file-config-và-gateway-riêng)), skill lấy từ kho theo tên + version.
+Đường dẫn tương đối tính theo **thư mục chứa file YAML**. Giá trị `${VAR}` / `${VAR:-mặc định}` được nội suy từ
+biến môi trường; trước đó skillops nạp `.env` (không ghi đè biến đã có): `.env` cạnh file YAML, không có thì tìm
+từ thư mục hiện tại đi lên.
 
-| Mục | Ai dùng | Nội dung | Chi tiết |
-|---|---|---|---|
-| `mlflow` | cả hai (API khi deploy tải skill từ đây) | Tracking server, experiment, biến môi trường cho mlflow/boto | dưới đây |
-| `skill` | cả hai | Tên skill trong kho (cũng là tiền tố đường dẫn trên gateway), alias được phục vụ | dưới đây |
-| `agent` | phát triển | Model, system prompt, timeout script, kiểu output | [Vòng lặp phát triển](phat-trien-skill.md#2-vòng-lặp-phát-triển), [Dùng model thật](phat-trien-skill.md#7-dùng-model-thật) |
-| `eval` | phát triển (ship đọc lại khi promote, smoke test) | Goldset, scorer, gate, compare_metric | [Eval](phat-trien-skill.md#3-eval) |
-| `api` | phát triển viết lớp, ship chạy | Lớp API kế thừa `SkillAPI`, host, port (chế độ một tiến trình) | [Viết API cho skill](phat-trien-skill.md#5-viết-api-cho-skill) |
-| `log` | cả hai | Mức log, định dạng | [Chuẩn log](chuan-log.md) |
+| Mục | Nội dung | Chi tiết |
+|---|---|---|
+| `mlflow` | Tracking server, experiment, biến môi trường cho mlflow/boto | dưới đây |
+| `skill` | Tên skill trong kho (người deploy dùng đúng tên này, cũng là tiền tố đường dẫn trên gateway), alias mà promote gắn | dưới đây |
+| `agent` | Model, system prompt, timeout script, kiểu output; `eval --version` ghi vào tag `agent` của version | [Dùng model thật](#7-dùng-model-thật) |
+| `eval` | Goldset, scorer, gate, compare_metric | [Eval](#3-eval) |
+| `log` | Mức log, định dạng | [Chuẩn log](chuan-log.md) |
 
 ```yaml
 mlflow:
@@ -388,9 +379,9 @@ mlflow:
 
 skill:
   name: phan-loai-van-ban                # tên trong Skill Registry (bắt buộc)
-  alias: prod                            # alias được promote / serve / deploy (mặc định prod)
+  alias: prod                            # alias mà promote gắn khi đạt gate (mặc định prod)
 
-agent:
+agent:                                   # agent dùng khi eval; prod chạy đúng agent này (tag `agent`)
   model: ${SKILL_MODEL:-offline}         # offline hoặc "<provider>:<model>" của LangChain
   system_prompt: "Bạn là trợ lý văn thư. ..."
   script_timeout_s: 30
@@ -398,7 +389,7 @@ agent:
 
 eval:
   dataset: data/eval.jsonl               # goldset (bắt buộc): .jsonl | .json | .csv | .parquet
-  input_field: text                      # cột đưa cho agent (cũng là trường body mặc định của API)
+  input_field: text                      # cột đưa cho agent
   expected_field: label                  # cột đáp án (null: goldset không có đáp án)
   scorers:                               # bỏ trống: valid_json + exact_match
     - valid_json
@@ -410,12 +401,7 @@ eval:
     valid_json_rate: 1.0
   compare_metric: accuracy               # bản mới thấp hơn bản đang mang alias thì giữ bản cũ
   log_source: true                       # eval local: lưu thư mục skill đã eval vào run (skill_src/)
-  log_dataset: true                      # lưu goldset vào run (eval/dataset/ + mục Datasets)
-
-api:
-  class: "classify_api:ClassifyAPI"      # bỏ trống: SkillAPI gốc
-  host: 0.0.0.0                          # host / port của `skillops serve` (chế độ một tiến trình)
-  port: 8000
+  log_dataset: true                      # lưu goldset vào run (eval/dataset/); deploy lấy vài câu smoke test
 
 log:
   level: ${LOG_LEVEL:-INFO}
@@ -423,9 +409,10 @@ log:
 ```
 
 Config được kiểm ngay lúc nạp, lỗi báo rõ ràng: thiếu `skill.name` / `eval.dataset`, mục hoặc khóa lạ, scorer
-`type` lạ, tên scorer trùng, `gate` hoặc `compare_metric` tham chiếu metric không có scorer nào sinh ra. Config của skill
-không có mục `deploy`: deploy vào đâu, theo chiến lược nào là việc của file project.
+`type` lạ, tên scorer trùng, `gate` hoặc `compare_metric` tham chiếu metric không có scorer nào sinh ra. Config của
+skill **không có** mục `api` hay `deploy` (có thì báo lỗi chỉ sang file project): đóng gói API, deploy vào đâu,
+theo chiến lược nào là việc của người deploy.
 
 `.env` chỉ giữ thông tin kết nối và secret (`MLFLOW_TRACKING_URI`, `MLFLOW_S3_ENDPOINT_URL`,
-`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SKILL_MODEL`, API key của model, `LOG_LEVEL`, `LOG_FORMAT`; luồng
-ship thêm `REDIS_URL`, `ROLLOUT_STRATEGY`), xem `.env.example`. Mọi thứ khác nằm trong YAML.
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `SKILL_MODEL`, API key của model, `LOG_LEVEL`, `LOG_FORMAT`), xem
+`.env.example`. Mọi thứ khác nằm trong YAML.

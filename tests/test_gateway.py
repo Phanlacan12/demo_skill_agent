@@ -41,9 +41,9 @@ def upstreams():
 
 
 @pytest.fixture(autouse=True)
-def registered(cfg, project_store):
+def registered(project_store):
     """Skill ví dụ đã được deploy vào project (gateway nhận /<skill>/...)."""
-    project_store.register(cfg)
+    project_store.register(SKILL)
 
 
 @pytest.fixture
@@ -157,12 +157,9 @@ def test_gateway_health(make_client, store):
     assert body["skills"][SKILL]["stable"]["deploy_id"] == "v1-a"
 
 
-def test_two_skills_in_one_project(make_client, store, project_store, cfg):
+def test_two_skills_in_one_project(make_client, store, project_store):
     """Hai skill cùng project: mỗi tiền tố đi tới API của skill đó."""
-    from dataclasses import replace
-
-    other = replace(cfg, skill=replace(cfg.skill, name="tom-tat"))
-    project_store.register(other)
+    project_store.register("tom-tat")
     store.set_stable(*STABLE)
     project_store.skill("tom-tat").set_stable("v7-c", "http://127.0.0.1:8103", 7)
     client = make_client()

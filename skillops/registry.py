@@ -10,7 +10,7 @@ from mlflow import MlflowClient
 from mlflow.entities.skill_version import SkillVersion
 from mlflow.exceptions import MlflowException
 
-from skillops.config import SkillOpsConfig
+from skillops.config import ServeConfig, SkillOpsConfig
 from skillops.utils import ConfigSingleton, LogManager
 
 log = LogManager().get_logger(__name__)
@@ -19,8 +19,11 @@ log = LogManager().get_logger(__name__)
 class SkillRegistry(metaclass=ConfigSingleton):
     """Singleton: một MlflowClient dùng chung cho mọi thao tác với kho của skill."""
 
-    def __init__(self, cfg: SkillOpsConfig):
-        """Đặt tracking URI, biến môi trường MLflow theo cfg.mlflow rồi tạo client."""
+    def __init__(self, cfg: SkillOpsConfig | ServeConfig):
+        """Đặt tracking URI, biến môi trường MLflow theo cfg.mlflow rồi tạo client.
+
+        Chỉ dùng cfg.mlflow và cfg.skill: nhận cả config dev lẫn config serve.
+        """
         cfg.mlflow.apply()
         self.cfg = cfg
         self.name = cfg.skill.name

@@ -10,7 +10,7 @@ TEST_FOLDER    := tests
 IGNORE_FOLDERS := .venv mlruns data logs __pycache__ build dist
 # mỗi bản skill là một gói độc lập (các bản trùng tên module, cố ý giống nhau):
 # mypy / pylint chạy riêng từng bản; black / isort / flake8 chạy chung
-SKILL_SCRIPTS  := $(wildcard examples/*/skills/*/*/scripts)
+SKILL_SCRIPTS  := $(wildcard examples/*/*/skills/*/*/scripts)
 comma          := ,
 empty          :=
 space          := $(empty) $(empty)
@@ -18,7 +18,7 @@ IGNORE_BLACK   := /($(subst $(space),|,$(IGNORE_FOLDERS)))/
 IGNORE_FLAKE8  := $(subst $(space),$(comma),$(IGNORE_FOLDERS))
 IGNORE_ISORT   := $(foreach d,$(IGNORE_FOLDERS),--skip $(d))
 IGNORE_PYTEST  := $(foreach d,$(IGNORE_FOLDERS),--ignore=$(d))
-EXAMPLE_PY     := $(wildcard examples/*/*.py)
+EXAMPLE_PY     := $(wildcard examples/*/*/*.py)
 IGNORE_PYLINT  := skillops setup.py $(EXAMPLE_PY) $(TEST_FOLDER) --ignore=$(subst $(space),$(comma),$(IGNORE_FOLDERS))
 
 .DEFAULT_GOAL := help

@@ -2,7 +2,7 @@
 
 import fakeredis
 import pytest
-from conftest import CONFIG, PROJECTS, SKILL
+from conftest import PROJECTS, SKILL
 
 from skillops.deploy.project import ProjectLoader
 from skillops.deploy.state import (
@@ -23,13 +23,14 @@ def test_store_is_config_singleton(project, project_store, store):
     assert project_store.ping()
 
 
-def test_register_skill(cfg, project_store):
-    """deploy ghi skill vào project; undeploy gỡ ra."""
+def test_register_skill(project_store):
+    """deploy ghi skill vào project (theo tên, không có gì của người dev)."""
     assert not project_store.skills()
-    project_store.register(cfg)
+    project_store.register(SKILL)
     info = project_store.skills()[SKILL]
-    assert info["config"] == str(CONFIG)
+    assert "config" not in info
     assert info["uri"] == "skills:/phan-loai-van-ban@prod"
+    assert info["api"] == "classify_api:ClassifyAPI"
     project_store.unregister(SKILL)
     assert not project_store.skills()
 
@@ -48,9 +49,9 @@ def test_two_projects_share_one_redis():
     assert sb.get_routing().stable.version == 2
 
 
-def test_used_ports_cover_all_skills(project_store, cfg):
+def test_used_ports_cover_all_skills(project_store):
     """Cổng đang dùng tính trên mọi skill của project."""
-    project_store.register(cfg)
+    project_store.register(SKILL)
     project_store.skill(SKILL).put_deploy("v1-a", port=8101, status="live")
     project_store.skill(SKILL).put_deploy("v0-z", port=8100, status="stopped")
     assert project_store.used_ports() == {8101}

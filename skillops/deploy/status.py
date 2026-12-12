@@ -9,9 +9,9 @@ from typing import Any
 
 from mlflow.exceptions import MlflowException
 
-from skillops.config import SkillOpsConfig
 from skillops.deploy.checks import RolloutChecks
 from skillops.deploy.deps import DeployDeps
+from skillops.deploy.project import ProjectConfig
 from skillops.deploy.state import ACTIVE_STATUSES, DeployStatus, Routing, SkillState
 from skillops.utils import LogManager
 
@@ -24,20 +24,20 @@ PAST_FIELDS = ("id", "version", "status", "stopped_at", "error")
 class StatusReport:
     """Đọc Redis + hỏi /health từng API đang chạy của một skill (thuộc về Deployer).
 
-    skill: config của skill (None nếu không đọc được file config đã đăng ký: vẫn
-    xem được trạng thái, chỉ thiếu phần so với alias trên MLflow).
+    Chỉ cần config của project: alias và lớp API lấy từ `skills.<tên>`.
     """
 
     def __init__(
         self,
+        cfg: ProjectConfig,
         name: str,
-        skill: SkillOpsConfig | None,
         deps: DeployDeps,
         state: SkillState,
     ) -> None:
         """Dùng chung phụ thuộc của Deployer."""
         self.name = name
-        self.skill = skill
+        self.skill = cfg.skill_config(name)
+        self.api = cfg.packaging(name).api.cls or "skillops.api:SkillAPI"
         self.deps = deps
         self.state = state
 
@@ -54,7 +54,8 @@ class StatusReport:
                 past.append({k: d.get(k) for k in PAST_FIELDS if d.get(k)})
         prod_version = self._prod_version()
         return {
-            "skill": self.skill.skill.uri() if self.skill else None,
+            "skill": self.skill.uri(),
+            "api": self.api,
             "prod_version": prod_version,
             "routing": routing.as_dict(),
             "rollout": state.get_rollout() or None,
@@ -65,10 +66,8 @@ class StatusReport:
 
     def _prod_version(self) -> int | None:
         """Version đang mang alias; MLflow tắt vẫn xem được trạng thái service."""
-        if self.skill is None:
-            return None
         try:
-            prod = self.deps.registry.resolve(self.skill)
+            prod = self.deps.registry.resolve(self.name)
         except (MlflowException, OSError):
             log.warning("status.registry.unreachable", "Không hỏi được Skill Registry")
             return None
@@ -94,11 +93,9 @@ class StatusReport:
         prod_version: int | None,
     ) -> list[str]:
         """Các bất thường cần người vận hành xử lý."""
-        alias = self.skill.skill.alias if self.skill else "?"
+        alias = self.skill.alias
         warnings = []
         by_id = {d["id"]: d for d in deploys}
-        if self.skill is None:
-            warnings.append("Không đọc được skillops.yaml đã đăng ký của skill")
         if routing.stable is None:
             warnings.append("Chưa có bản nào nhận traffic: chạy `skillops deploy`")
         elif not by_id.get(routing.stable.deploy_id, {}).get("health", {}).get("ok"):

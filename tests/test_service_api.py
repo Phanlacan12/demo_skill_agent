@@ -1,14 +1,16 @@
-"""SkillService, SkillAPI base, ClassifyAPI của ví dụ và CLI.
+"""SkillService, SkillAPI base, ClassifyAPI (người deploy đóng gói) và CLI.
 
-Registry giả trả về thư mục skill v3 trên máy, không gọi MLflow.
+Registry giả trả về thư mục skill v3 trên máy, không gọi MLflow. API phục vụ skill
+theo ServeConfig: của project (người deploy) hoặc cfg.serving() (dev thử).
 """
 
 import textwrap
 import time
+from dataclasses import replace
 
 import pytest
 from classify_api import ClassifyAPI
-from conftest import CONFIG
+from conftest import CONFIG, PROJECT, SKILL
 from fakes import FakeEvaluator, FakeRegistry, VersionFactory
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
@@ -16,7 +18,7 @@ from pydantic import BaseModel
 
 from skillops.api import SkillAPI, SkillAPIFactory
 from skillops.cli import SkillOpsCLI
-from skillops.config import ConfigLoader
+from skillops.config import AGENT_TAG, AgentConfig, ApiConfig, ConfigLoader, SkillConfig
 from skillops.deploy.runtime import DeployRuntime
 from skillops.evaluation import Gate
 from skillops.pipeline import SkillOps
@@ -24,6 +26,8 @@ from skillops.service import SkillService
 
 TEXT = "Báo cáo sự cố phần mềm eOffice không gửi được văn bản"
 UNIT = "Phòng Kỹ thuật - CNTT"
+# agent đã eval, ghi trên version (tag `agent`)
+EVALUATED = {AGENT_TAG: AgentConfig(system_prompt="đã eval").to_tag()}
 
 
 class Question(BaseModel):
@@ -70,21 +74,49 @@ class MyAPI(SkillAPI):
 @pytest.fixture
 def registry(skill_dir):
     """Registry giả có version 3 đang mang @prod."""
-    v3 = VersionFactory.make(3, {"skill_version": "3"}, status="active")
+    v3 = VersionFactory.make(3, {"skill_version": "3", **EVALUATED}, status="active")
     return FakeRegistry([v3], alias_version=3, pull_dir=skill_dir)
 
 
 @pytest.fixture
-def service(cfg, registry):
-    """SkillService dùng registry giả."""
-    return SkillService(cfg, registry=registry)
+def service(serve_cfg, registry):
+    """SkillService của skill trong project van-thu, registry giả."""
+    return SkillService(serve_cfg, registry=registry)
 
 
 # ---------- SkillService ----------
-def test_reload_without_prod_alias_fails(cfg):
+def test_reload_without_prod_alias_fails(serve_cfg):
     """Chưa có version nào mang alias -> RuntimeError."""
     with pytest.raises(RuntimeError, match="Chưa có version nào"):
-        SkillService(cfg, registry=FakeRegistry()).reload()
+        SkillService(serve_cfg, registry=FakeRegistry()).reload()
+
+
+def test_agent_comes_from_evaluated_version(service):
+    """Deploy (agent=None): agent lấy từ tag `agent` của version đã eval."""
+    loaded = service.reload()
+    assert loaded.agent.config.system_prompt == "đã eval" and loaded.model == "offline"
+
+
+def test_model_override_by_deployer(serve_cfg, registry):
+    """Người deploy thay model: chỉ model đổi, phần còn lại giữ như lúc eval."""
+    sv = registry.get(3)
+    cfg = replace(serve_cfg, model_override="anthropic:claude-x")
+    agent = SkillService(cfg, registry=registry).agent_config(sv)
+    assert agent.model == "anthropic:claude-x" and agent.system_prompt == "đã eval"
+
+
+def test_version_without_eval_cannot_be_served(serve_cfg, registry):
+    """Version chưa eval chính thức (thiếu tag agent) -> RuntimeError rõ ràng."""
+    registry.versions[3].tags.pop(AGENT_TAG)
+    with pytest.raises(RuntimeError, match="chưa eval chính thức"):
+        SkillService(serve_cfg, registry=registry).reload()
+
+
+def test_dev_trial_uses_dev_agent(cfg, registry):
+    """Dev thử (cfg.serving()): dùng agent trong skillops.yaml, không cần tag."""
+    registry.versions[3].tags.pop(AGENT_TAG)
+    loaded = SkillService(cfg.serving(), registry=registry).reload()
+    assert loaded.agent.config == cfg.agent
 
 
 def test_reload_and_info(service, registry):
@@ -98,19 +130,20 @@ def test_reload_and_info(service, registry):
         "version": 3,
         "skill_version": "3",
         "digest": "abc123def4567890",
+        "model": "offline",
         "pinned": False,
         "deployment_id": None,
     }
 
 
 @pytest.fixture
-def pinned_service(cfg, registry, project, store):
+def pinned_service(serve_cfg, registry, project, store):
     """Tiến trình do `skillops deploy` dựng: ghim v2, alias @prod vẫn trỏ v3.
 
     Heartbeat gửi vào Redis của project (giả) theo tiền tố của skill.
     """
     registry.versions[2] = VersionFactory.make(
-        2, {"skill_version": "2"}, status="deprecated"
+        2, {"skill_version": "2", **EVALUATED}, status="deprecated"
     )
     runtime = DeployRuntime(
         pin_version=2,
@@ -118,7 +151,7 @@ def pinned_service(cfg, registry, project, store):
         state_url=project.redis_url,
         state_prefix=store.prefix,
     )
-    return SkillService(cfg, registry=registry, runtime=runtime)
+    return SkillService(serve_cfg, registry=registry, runtime=runtime)
 
 
 def test_runtime_from_env():
@@ -146,9 +179,11 @@ def test_pinned_version_ignores_alias(pinned_service, registry):
     assert info["pinned"] is True and info["deployment_id"] == "v2-abc"
 
 
-def test_pinned_api_refuses_reload_and_sends_heartbeat(cfg, pinned_service, store):
+def test_pinned_api_refuses_reload_and_sends_heartbeat(
+    serve_cfg, pinned_service, store
+):
     """API ghim version: /admin/reload trả 409, heartbeat vào Redis khi khởi động."""
-    with TestClient(ClassifyAPI(cfg, pinned_service).build()) as c:
+    with TestClient(ClassifyAPI(serve_cfg, pinned_service).build()) as c:
         assert c.post("/admin/reload").status_code == 409
         health = c.get("/health").json()
         assert health["version"] == 2 and health["deployment_id"] == "v2-abc"
@@ -159,9 +194,11 @@ def test_pinned_api_refuses_reload_and_sends_heartbeat(cfg, pinned_service, stor
         assert store.traffic.last_heartbeat("v2-abc")
 
 
-def test_smoke_request_uses_input_field(cfg):
-    """Body smoke test mặc định: {eval.input_field: text}."""
-    assert ClassifyAPI.smoke_request(cfg, "x") == {"text": "x"}
+def test_smoke_request_uses_input_field(serve_cfg):
+    """Body smoke test mặc định: {api.input_field: text}."""
+    assert ClassifyAPI.smoke_request(serve_cfg, "x") == {"text": "x"}
+    other = replace(serve_cfg, api=ApiConfig(input_field="noi_dung"))
+    assert SkillAPI.smoke_request(other, "x") == {"noi_dung": "x"}
 
 
 def test_current_loads_lazily_once(service, registry):
@@ -179,9 +216,9 @@ def test_invoke(service):
 
 
 # ---------- SkillAPI gốc ----------
-def test_base_api_routes(cfg, service, registry):
+def test_base_api_routes(serve_cfg, service, registry):
     """/health, /v1/invoke, /admin/reload và header X-Request-ID."""
-    base_cfg = cfg.with_overrides(api={"cls": None})
+    base_cfg = replace(serve_cfg, api=ApiConfig())
     assert SkillAPIFactory().load_class(base_cfg) is SkillAPI
     service.cfg = base_cfg
     with TestClient(SkillAPI(base_cfg, service).build()) as c:  # lifespan -> reload
@@ -196,19 +233,19 @@ def test_base_api_routes(cfg, service, registry):
     assert registry.calls.count(("pull", 3)) == 2  # lifespan + reload
 
 
-def test_request_field_follows_input_field(cfg, service):
-    """Body mặc định có đúng một trường tên eval.input_field."""
-    api = SkillAPI(cfg.with_overrides(eval={"input_field": "noi_dung"}), service)
+def test_request_field_follows_input_field(serve_cfg, service):
+    """Body mặc định có đúng một trường tên api.input_field."""
+    api = SkillAPI(replace(serve_cfg, api=ApiConfig(input_field="noi_dung")), service)
     with TestClient(api.build()) as c:
         assert c.post("/v1/invoke", json={"text": TEXT}).status_code == 422
         assert c.post("/v1/invoke", json={"noi_dung": TEXT}).status_code == 200
 
 
 # ---------- mở rộng SkillAPI ----------
-def test_subclass_hooks(cfg, service):
+def test_subclass_hooks(serve_cfg, service):
     """Các hook đổi route, body, response, thêm route, chạy khi start/stop."""
     MyAPI.events = []
-    with TestClient(MyAPI(cfg, service).build()) as c:
+    with TestClient(MyAPI(serve_cfg, service).build()) as c:
         r = c.post("/v2/hoi", json={"cau_hoi": TEXT})
         assert r.json() == {"tra_loi": UNIT}
         assert c.get("/ping").json() == {"ok": True}
@@ -218,7 +255,7 @@ def test_subclass_hooks(cfg, service):
 
 
 @pytest.mark.parametrize("path", ["/health", "/admin/reload", "/v1/invoke"])
-def test_extra_routes_cannot_shadow_base(cfg, service, path):
+def test_extra_routes_cannot_shadow_base(serve_cfg, service, path):
     """Route riêng trùng route base -> ValueError khi build."""
 
     def extra_routes(_self, router):
@@ -227,14 +264,14 @@ def test_extra_routes_cannot_shadow_base(cfg, service, path):
 
     bad = type("Shadow", (SkillAPI,), {"extra_routes": extra_routes})
     with pytest.raises(ValueError, match="trùng route base"):
-        bad(cfg, service).build()
+        bad(serve_cfg, service).build()
 
 
-def test_invoke_path_cannot_be_base_route(cfg, service):
+def test_invoke_path_cannot_be_base_route(serve_cfg, service):
     """invoke_path trùng route base -> ValueError."""
     bad = type("BadPath", (SkillAPI,), {"invoke_path": "/health"})
     with pytest.raises(ValueError, match="invoke_path"):
-        bad(cfg, service).build()
+        bad(serve_cfg, service).build()
 
 
 @pytest.mark.parametrize("name", ["build", "_lifespan", "_health", "_base_routes"])
@@ -244,33 +281,35 @@ def test_cannot_override_base(name):
         type("Override", (SkillAPI,), {name: lambda self: None})
 
 
-def test_request_model_must_have_input_field(cfg, service):
+def test_request_model_must_have_input_field(serve_cfg, service):
     """request_model thiếu trường input của config -> ValueError."""
     bad = type("BadBody", (SkillAPI,), {"request_model": OtherField})
     with pytest.raises(ValueError, match="thiếu trường 'text'"):
-        bad(cfg, service).build()
+        bad(serve_cfg, service).build()
 
 
-def test_api_is_singleton_per_class(cfg, service):
+def test_api_is_singleton_per_class(serve_cfg, service):
     """Mỗi lớp API một instance theo config."""
-    api = SkillAPI(cfg, service)
+    api = SkillAPI(serve_cfg, service)
     assert SkillAPI() is api
     with pytest.raises(RuntimeError, match="config khác"):
-        SkillAPI(cfg.with_overrides(skill={"alias": "staging"}))
+        SkillAPI(replace(serve_cfg, skill=SkillConfig(SKILL, "staging")))
 
 
-# ---------- ClassifyAPI của ví dụ ----------
+# ---------- ClassifyAPI: người deploy đóng gói trong project van-thu ----------
 @pytest.fixture
-def client(cfg, service):
-    """Client của API lớp trong api.class của ví dụ."""
-    api_cls = SkillAPIFactory().load_class(cfg)
-    with TestClient(api_cls(cfg, service).build()) as c:
+def client(serve_cfg, service):
+    """Client của API lớp trong skills.<tên>.api.class của project."""
+    api_cls = SkillAPIFactory().load_class(serve_cfg)
+    with TestClient(api_cls(serve_cfg, service).build()) as c:
         yield c
 
 
-def test_example_api_class(cfg):
-    """api.class của ví dụ là ClassifyAPI."""
-    assert SkillAPIFactory().load_class(cfg) is ClassifyAPI
+def test_example_api_class(serve_cfg, project):
+    """Project van-thu đóng gói skill bằng ClassifyAPI; thu-nghiem dùng API gốc."""
+    assert SkillAPIFactory().load_class(serve_cfg) is ClassifyAPI
+    other = replace(project, skills={})
+    assert SkillAPIFactory().load_class(other.serve_config(SKILL)) is SkillAPI
 
 
 def test_classify_endpoint(client):
@@ -292,45 +331,73 @@ def test_classify_keeps_base_routes(client):
 
 
 # ---------- chỉ chạy qua lệnh của skillops ----------
-def test_create_app_uses_config_class(cfg, service):
+def test_create_app_uses_config_class(serve_cfg, service):
     """create_app dựng app bằng lớp trong api.class, dùng SkillService singleton."""
-    app = SkillAPIFactory().create_app(cfg)
+    app = SkillAPIFactory().create_app(serve_cfg)
     assert isinstance(app.state.skill_api, ClassifyAPI)
     assert app.state.service is service
 
 
+def test_from_env_project_or_dev(monkeypatch, serve_cfg, cfg):
+    """uvicorn --factory: SKILLOPS_PROJECT + SKILLOPS_SKILL, hoặc SKILLOPS_CONFIG."""
+    monkeypatch.setenv("SKILLOPS_PROJECT", str(PROJECT))
+    monkeypatch.setenv("SKILLOPS_SKILL", SKILL)
+    assert SkillAPIFactory.from_env() == serve_cfg
+    monkeypatch.delenv("SKILLOPS_SKILL")
+    monkeypatch.setenv("SKILLOPS_CONFIG", str(CONFIG))
+    assert SkillAPIFactory.from_env() == cfg.serving()
+
+
+@pytest.mark.parametrize(
+    "argv, role",
+    [
+        (["--project", str(PROJECT), "serve", "--skill", SKILL], "project"),
+        (["--config", str(CONFIG), "serve"], "skill"),
+        (["--project", str(PROJECT), "status"], "project"),
+        (["--config", str(CONFIG), "eval", "--version", "1"], "skill"),
+    ],
+)
+def test_cli_loads_one_config_per_role(argv, role):
+    """Lệnh của người deploy chỉ nạp project; của người viết skill chỉ nạp skill."""
+    cli = SkillOpsCLI()
+    project, cfg = cli.load_configs(cli.parser.parse_args(argv))
+    assert (project is not None, cfg is not None) == (
+        role == "project",
+        role == "skill",
+    )
+
+
 @pytest.fixture
-def bad_api_config(tmp_path):
-    """Config có api.class không kế thừa SkillAPI."""
+def bad_api_project(tmp_path):
+    """Project khai báo api.class không kế thừa SkillAPI."""
     (tmp_path / "khong_phai_api.py").write_text(
         "class NotAPI:\n    pass\n", encoding="utf-8"
     )
-    (tmp_path / "data.jsonl").write_text(
-        '{"text": "a", "label": "b"}\n', encoding="utf-8"
-    )
-    path = tmp_path / "skillops.yaml"
+    path = tmp_path / "project.yaml"
     path.write_text(
         textwrap.dedent("""\
-            skill: {name: phan-loai-van-ban}
-            eval: {dataset: data.jsonl}
-            api: {class: "khong_phai_api:NotAPI"}
+            project: p1
+            skills:
+              phan-loai-van-ban: {api: {class: "khong_phai_api:NotAPI"}}
             """),
         encoding="utf-8",
     )
     return path
 
 
-def test_load_class_rejects_non_skillapi(bad_api_config):
+def test_load_class_rejects_non_skillapi(bad_api_project):
     """api.class không kế thừa SkillAPI -> TypeError."""
-    cfg = ConfigLoader().load(bad_api_config, env_file=False)
+    from skillops.deploy.project import ProjectLoader
+
+    project = ProjectLoader().load(bad_api_project, env_file=False)
     with pytest.raises(TypeError, match="kế thừa skillops.api.SkillAPI"):
-        SkillAPIFactory().load_class(cfg)
+        SkillAPIFactory().load_class(project.serve_config(SKILL))
 
 
-def test_serve_rejects_non_skillapi(bad_api_config):
-    """skillops serve với lớp sai -> exit 2."""
+def test_serve_rejects_non_skillapi(bad_api_project):
+    """skillops --project P serve --skill với lớp sai -> exit 2."""
     with pytest.raises(SystemExit) as e:
-        SkillOpsCLI.main(["--config", str(bad_api_config), "serve"])
+        SkillOpsCLI.main(["--project", str(bad_api_project), "serve", "--skill", SKILL])
     assert e.value.code == 2
 
 

@@ -18,7 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from skillops.config import SkillOpsConfig
+from skillops.config import AGENT_TAG, SkillOpsConfig
 from skillops.evaluation import EvalTarget, Evaluator, Gate, SkillMeta
 from skillops.utils import ConfigSingleton, LogManager
 
@@ -80,7 +80,11 @@ class SkillOps(metaclass=ConfigSingleton):
         return str(self.evaluator.evaluate(skill_dir, target).run_id)
 
     def eval_version(self, version: int) -> str:
-        """Pull một version trong kho rồi chấm, ghi điểm lên version cho promote."""
+        """Pull một version trong kho rồi eval, ghi lên version cho promote / deploy.
+
+        Tag ghi lên version: từng metric, eval_run_id và `agent` (agent đã eval:
+        deploy phục vụ version bằng đúng agent này).
+        """
         version = int(version)
         sv = self.registry.get(version)
         skill_dir = self.registry.pull(version)
@@ -96,7 +100,10 @@ class SkillOps(metaclass=ConfigSingleton):
         )
         outcome = self.evaluator.evaluate(skill_dir, target)
         tags = {k: round(v, 4) for k, v in outcome.metrics.items()}
-        self.registry.set_tags(version, tags | {"eval_run_id": outcome.run_id})
+        self.registry.set_tags(
+            version,
+            tags | {"eval_run_id": outcome.run_id, AGENT_TAG: self.cfg.agent.to_tag()},
+        )
         return str(outcome.run_id)
 
     # ---------- register / promote ----------
@@ -109,8 +116,6 @@ class SkillOps(metaclass=ConfigSingleton):
             "skill_version": meta.version,
             "source_dir": self.cfg.relpath(skill_dir),
             "stage": "candidate",
-            # lớp API sẽ phục vụ version này (xem thêm api/ trong run eval)
-            "api_class": self.cfg.api.cls or "skillops.api:SkillAPI",
         }
         self.registry.set_tags(sv.version, tags)
         return int(sv.version)
@@ -125,7 +130,7 @@ class SkillOps(metaclass=ConfigSingleton):
         """Phần thân của promote, chạy trong context log có skill_uri."""
         reg, gate = self.registry, self.gate
         sv = reg.get(version)
-        required = gate.metrics or ["eval_run_id"]
+        required = [*gate.metrics, "eval_run_id", AGENT_TAG]
         if missing := [k for k in required if k not in sv.tags]:
             log.error(
                 "promote.no_eval",

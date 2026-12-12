@@ -18,11 +18,14 @@ Tùy biến bằng cách kế thừa SkillAPI và chỉ dùng các hook: `title`
         def to_response(self, result):
             return {"don_vi": (result["output"] or {}).get("don_vi")}
 
-Khai báo trong config `api: {class: "classify_api:ClassifyAPI"}` rồi chạy bằng lệnh
-của skillops (deploy bằng uvicorn thì config lấy từ SKILLOPS_CONFIG):
+Lớp API do người deploy viết và khai báo trong file project, theo từng skill:
+`skills: {<tên>: {api: {class: "classify_api:ClassifyAPI"}}}`. Chạy bằng lệnh của
+skillops:
 
-    skillops --config skillops.yaml serve
+    skillops --project van-thu.yaml serve --skill phan-loai-van-ban   # người deploy
+    skillops --config skillops.yaml serve          # người viết skill thử, API gốc
     uvicorn skillops.api:SkillAPIFactory.factory --factory
+      (SKILLOPS_PROJECT + SKILLOPS_SKILL, hoặc SKILLOPS_CONFIG)
 """
 
 # Không dùng `from __future__ import annotations`: FastAPI cần annotation thật
@@ -30,6 +33,7 @@ của skillops (deploy bằng uvicorn thì config lấy từ SKILLOPS_CONFIG):
 
 import asyncio
 import inspect
+import os
 import time
 import uuid
 from contextlib import asynccontextmanager, suppress
@@ -39,7 +43,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
-from skillops.config import ConfigLoader, SkillOpsConfig
+from skillops.config import ConfigLoader, ServeConfig
 from skillops.service import SkillService
 from skillops.utils import ConfigSingleton, LogManager, ObjectImporter, Singleton
 
@@ -62,7 +66,7 @@ class SkillAPI(metaclass=ConfigSingleton):
 
     title: ClassVar[str] = "SkillOps API"
     invoke_path: ClassVar[str] = "/v1/invoke"
-    # None: tự tạo model có một trường chuỗi tên `eval.input_field` (mặc định text)
+    # None: tự tạo model có một trường chuỗi tên `api.input_field` (mặc định text)
     request_model: ClassVar[type[BaseModel] | None] = None
     # None: không kiểm/lọc response
     response_model: ClassVar[type[BaseModel] | None] = InvokeResponse
@@ -89,15 +93,15 @@ class SkillAPI(metaclass=ConfigSingleton):
                 "dùng các hook"
             )
 
-    def __init__(self, cfg: SkillOpsConfig, service: SkillService | None = None):
+    def __init__(self, cfg: ServeConfig, service: SkillService | None = None):
         """service bỏ trống: SkillService(cfg) (singleton)."""
         self.cfg = cfg
         self.service = service if service is not None else SkillService(cfg)
 
     # ---------- hook cho user ----------
     def to_input(self, req: BaseModel) -> str:
-        """Body của request -> văn bản cho agent; mặc định trường eval.input_field."""
-        return str(getattr(req, self.cfg.eval.input_field))
+        """Body của request -> văn bản cho agent; mặc định trường api.input_field."""
+        return str(getattr(req, self.cfg.api.input_field))
 
     def to_response(self, result: dict[str, Any]) -> Any:
         """Kết quả SkillService.invoke -> body trả về (khớp response_model nếu có)."""
@@ -113,17 +117,17 @@ class SkillAPI(metaclass=ConfigSingleton):
         """Chạy khi API dừng."""
 
     @classmethod
-    def smoke_request(cls, cfg: SkillOpsConfig, text: str) -> dict[str, Any]:
+    def smoke_request(cls, cfg: ServeConfig, text: str) -> dict[str, Any]:
         """Body gửi tới invoke_path khi `skillops deploy` smoke test bản mới.
 
-        Mặc định {eval.input_field: text}; ghi đè khi request_model khác.
+        Mặc định {api.input_field: text}; ghi đè khi request_model khác.
         """
-        return {cfg.eval.input_field: text}
+        return {cfg.api.input_field: text}
 
     # ---------- phần base ----------
     def _build_request_model(self) -> type[BaseModel]:
-        """request_model của lớp; bỏ trống thì model một trường eval.input_field."""
-        field = self.cfg.eval.input_field
+        """request_model của lớp; bỏ trống thì model một trường api.input_field."""
+        field = self.cfg.api.input_field
         if self.request_model is None:
             namespace = {"__annotations__": {field: str}, "__module__": __name__}
             return cast(type[BaseModel], type("InvokeRequest", (BaseModel,), namespace))
@@ -131,7 +135,7 @@ class SkillAPI(metaclass=ConfigSingleton):
         if uses_default_input and field not in self.request_model.model_fields:
             raise ValueError(
                 f"{type(self).__name__}.request_model thiếu trường {field!r} "
-                "(eval.input_field); thêm trường đó hoặc cài to_input()"
+                "(api.input_field); thêm trường đó hoặc cài to_input()"
             )
         return self.request_model
 
@@ -289,9 +293,9 @@ class SkillAPI(metaclass=ConfigSingleton):
 
 
 class SkillAPIFactory(metaclass=Singleton):
-    """Singleton: nơi duy nhất dựng app API từ config (lớp trong api.class)."""
+    """Singleton: nơi duy nhất dựng app API từ ServeConfig (lớp trong api.cls)."""
 
-    def load_class(self, cfg: SkillOpsConfig) -> type[SkillAPI]:
+    def load_class(self, cfg: ServeConfig) -> type[SkillAPI]:
         """Lớp API trong `api.class` (bỏ trống: SkillAPI); phải kế thừa SkillAPI."""
         if not cfg.api.cls:
             return SkillAPI
@@ -302,13 +306,27 @@ class SkillAPIFactory(metaclass=Singleton):
             )
         return cls
 
-    def create_app(self, cfg: SkillOpsConfig | None = None) -> FastAPI:
-        """Cấu hình log, nạp lớp API, build. cfg bỏ trống: đọc SKILLOPS_CONFIG."""
-        cfg = cfg or ConfigLoader().load()
+    def create_app(self, cfg: ServeConfig | None = None) -> FastAPI:
+        """Cấu hình log, nạp lớp API, build. cfg bỏ trống: self.from_env()."""
+        cfg = cfg or self.from_env()
         LogManager().setup(cfg.log.level, cfg.log.format)
         return self.load_class(cfg)(cfg).build()
 
-    def describe(self, cfg: SkillOpsConfig) -> dict[str, Any]:
+    @staticmethod
+    def from_env() -> ServeConfig:
+        """ServeConfig theo môi trường.
+
+        Có SKILLOPS_PROJECT và SKILLOPS_SKILL: skill trong project (người deploy).
+        Không thì SKILLOPS_CONFIG (người viết skill thử, API gốc).
+        """
+        skill = os.getenv("SKILLOPS_SKILL")
+        if skill and os.getenv("SKILLOPS_PROJECT"):
+            from skillops.deploy.project import ProjectLoader
+
+            return ProjectLoader().load().serve_config(skill)
+        return ConfigLoader().load().serving()
+
+    def describe(self, cfg: ServeConfig) -> dict[str, Any]:
         """Mô tả API dựng từ config (dựng app, không chạy server, không nạp skill).
 
         Gồm lớp API, lớp base, file nguồn (nếu tự viết), invoke_path, các route và

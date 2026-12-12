@@ -33,6 +33,8 @@ class FakeRegistry:
         self.versions = {v.version: v for v in versions}
         self.alias_version = alias_version
         self.pull_dir = pull_dir
+        # câu đầu của goldset trong run eval (ProjectRegistry.eval_inputs)
+        self.eval_texts = []
         self.calls = []
 
     def uri(self, ref=None):
@@ -56,10 +58,15 @@ class FakeRegistry:
             return None
         return self.versions.get(self.alias_version)
 
-    def resolve(self, cfg, version=None):
+    def resolve(self, name, version=None):
         """Như ProjectRegistry.resolve: version nếu có, không thì version mang alias."""
-        self.calls.append(("resolve", cfg.skill.name, version))
+        self.calls.append(("resolve", name, version))
         return self.get(version) if version is not None else self.get_by_alias()
+
+    def eval_inputs(self, sv, limit):
+        """Như ProjectRegistry.eval_inputs: câu đầu của goldset trong run eval."""
+        self.calls.append(("eval_inputs", sv.version, limit))
+        return list(self.eval_texts[:limit])
 
     def pull(self, version):
         """Trả về pull_dir, ghi lại lời gọi."""
@@ -121,7 +128,7 @@ class FakeCluster:
             port += 1
         return port
 
-    def start(self, skill, version, deploy_id, port, prefix):
+    def start(self, name, version, deploy_id, port, prefix):
         """Bật tiến trình giả; "crash" thì thoát ngay."""
         self._next_pid += 1
         self.procs[self._next_pid] = {
@@ -130,7 +137,7 @@ class FakeCluster:
             "port": port,
             "running": self.behavior.get(version) != "crash",
         }
-        self.calls.append(("start", skill.skill.name, version, port, prefix))
+        self.calls.append(("start", name, version, port, prefix))
         return self._next_pid
 
     @staticmethod

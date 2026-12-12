@@ -11,7 +11,7 @@ nên deploy thêm skill hay đổi bản không cần khởi động lại gatew
 request đang chạy (để drain bản cũ trước khi tắt) và số lỗi theo từng bản (để
 đánh giá canary).
 
-    skillops --project projects/van-thu.yaml gateway
+    skillops --project van-thu.yaml gateway
 """
 
 # Không dùng `from __future__ import annotations`: FastAPI cần annotation thật.

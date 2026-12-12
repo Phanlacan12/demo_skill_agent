@@ -1,16 +1,15 @@
-"""Ghi "công thức" của một lần chấm lên run MLflow: chấm thế nào, API dựng thế nào.
+"""Ghi "công thức" của một lần eval lên run MLflow: eval thế nào, trên dữ liệu nào.
 
 Mỗi run eval có thêm (ngoài params / metrics / eval/results.json / logs/eval.log):
 
     eval/recipe.json      goldset, agent, từng scorer (lớp + tham số), gate
     eval/scorers/*.py     mã nguồn scorer tự viết (custom / callable)
-    eval/dataset/<file>   bản sao goldset + mục Datasets của run (eval.log_dataset)
-    api/spec.json         lớp API, route, invoke_path, schema request / response
-    api/openapi.json      OpenAPI đầy đủ của app (dựng app, không chạy server)
-    api/src/*.py          mã nguồn lớp API tùy biến (api.class)
+    eval/dataset/<file>   bản sao goldset + mục Datasets của run (eval.log_dataset);
+                          `skillops deploy` lấy vài câu đầu để smoke test
 
-Nhờ đó xem lại được một run đã chấm theo cách nào, trên bộ dữ liệu nào, và skill
-được phục vụ qua API ra sao, kể cả khi config / code đã đổi sau đó.
+Nhờ đó xem lại được một run đã eval theo cách nào, trên bộ dữ liệu nào, kể cả khi
+config / code đã đổi sau đó. API không nằm ở đây: đóng gói API là việc của người
+deploy (file project), không thuộc lần eval.
 """
 
 from __future__ import annotations
@@ -32,18 +31,10 @@ log = LogManager().get_logger(__name__)
 
 
 class RunRecipe(metaclass=Singleton):
-    """Singleton: dựng và ghi công thức chấm + mô tả API lên run MLflow đang mở."""
+    """Singleton: dựng và ghi công thức eval lên run MLflow đang mở."""
 
     # mã nguồn của các module này đã có trong gói cài đặt, không cần lưu kèm
     SKIP_MODULES: ClassVar[tuple[str, ...]] = ("skillops", "mlflow")
-    # lỗi khi dựng mô tả API chỉ bỏ qua phần API, không làm hỏng lần chấm
-    API_ERRORS: ClassVar[tuple[type[Exception], ...]] = (
-        ImportError,
-        AttributeError,
-        LookupError,
-        TypeError,
-        ValueError,
-    )
 
     # ---------- dựng dữ liệu (không cần MLflow) ----------
     def eval_recipe(
@@ -89,21 +80,6 @@ class RunRecipe(metaclass=Singleton):
         """File nguồn của các scorer tự viết, không trùng."""
         found = [self.source_of(s) for s in scorers]
         return sorted({p for p in found if p is not None})
-
-    def api_spec(self, cfg: SkillOpsConfig) -> dict[str, Any] | None:
-        """Mô tả API từ config; thiếu extra [api] hoặc api.class lỗi -> None."""
-        try:
-            from skillops.api import SkillAPIFactory
-
-            return SkillAPIFactory().describe(cfg)
-        except self.API_ERRORS as e:
-            log.warning(
-                "eval.api_spec.skipped",
-                "Không mô tả được API, run không có phần api/",
-                api_class=cfg.api.cls,
-                error=str(e),
-            )
-            return None
 
     @classmethod
     def source_of(cls, scorer: Scorer) -> Path | None:
@@ -162,21 +138,8 @@ class RunRecipe(metaclass=Singleton):
             "compare_metric": str(cfg.eval.compare_metric),
             "agent_output": cfg.agent.output,
         }
-        api = self.api_spec(cfg)
-        if api is not None:
-            openapi = api.pop("openapi")
-            mlflow.log_dict(api, "api/spec.json")
-            mlflow.log_dict(openapi, "api/openapi.json")
-            if api["source"]:
-                mlflow.log_artifact(api["source"], "api/src")
-            params |= {"api_class": api["class"], "api_invoke_path": api["invoke_path"]}
         mlflow.log_params(params)
-        log.debug(
-            "eval.recipe.logged",
-            "Đã ghi công thức chấm và mô tả API",
-            scorers=len(scorers),
-            api=api is not None,
-        )
+        log.debug("eval.recipe.logged", "Đã ghi công thức eval", scorers=len(scorers))
 
     @staticmethod
     def log_dataset(cfg: SkillOpsConfig) -> None:

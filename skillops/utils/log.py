@@ -1,6 +1,6 @@
 """Chuẩn log của hệ thống.
 
-Quy ước (chi tiết ở README, mục "Chuẩn log"):
+Quy ước (chi tiết ở docs/chuan-log.md):
 
 - Lấy logger bằng `LogManager().get_logger(__name__)`, không dùng `print` hay
   `logging.getLogger` trực tiếp.

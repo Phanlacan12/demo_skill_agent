@@ -8,10 +8,8 @@ from conftest import CONFIG, EXAMPLE
 from skillops.config import (
     OFFLINE_MODEL,
     ConfigLoader,
-    DeployConfig,
     EvalConfig,
     MlflowConfig,
-    RolloutStrategy,
     SkillConfig,
     SkillOpsConfig,
 )
@@ -165,67 +163,8 @@ def test_log_fields_have_no_secrets(cfg):
     assert "AWS" not in repr(cfg)
 
 
-def test_deploy_defaults():
-    """Không có mục deploy: giá trị mặc định."""
-    cfg = ConfigLoader().from_dict(MINIMAL)
-    assert cfg.deploy == DeployConfig()
-    assert cfg.config_file is None
-
-
-def test_deploy_from_strings():
-    """Giá trị nội suy từ ${VAR} là chuỗi: được chuyển kiểu."""
-    data = {
-        **MINIMAL,
-        "deploy": {
-            "strategy": "CANARY",
-            "gateway_port": "9000",
-            "api_port_range": "9101-9109",
-            "canary": {"steps": "5, 25", "step_interval_s": "2", "min_requests": "3"},
-            "smoke_samples": "1",
-        },
-    }
-    dep = ConfigLoader().from_dict(data).deploy
-    assert dep.strategy == RolloutStrategy.CANARY and dep.gateway_port == 9000
-    assert dep.api_port_range == (9101, 9109)
-    assert dep.canary.steps == (5, 25, 100) and dep.canary.min_requests == 3
-    assert dep.canary.step_interval_s == 2.0 and dep.smoke_samples == 1
-
-
-@pytest.mark.parametrize(
-    "raw, steps",
-    [("10,50,100", (10, 50, 100)), (" 5, 25 ", (5, 25, 100)), ([100], (100,))],
-)
-def test_canary_steps(raw, steps):
-    """canary.steps tăng dần, bước cuối luôn là 100."""
-    assert ConfigLoader.canary_steps(raw) == steps
-
-
-@pytest.mark.parametrize("raw", ["", "50,10", "0,50", "10,150", "10,10,100"])
-def test_canary_steps_invalid(raw):
-    """Bước không tăng dần / ngoài (0, 100] -> ValueError."""
-    with pytest.raises(ValueError, match="canary.steps"):
-        ConfigLoader.canary_steps(raw)
-
-
-@pytest.mark.parametrize(
-    "raw, ports",
-    [("8101-8199", (8101, 8199)), ([9000, 9001], (9000, 9001)), (8101, (8101, 8101))],
-)
-def test_port_range(raw, ports):
-    """api_port_range dạng `đầu-cuối`, list, hoặc một cổng."""
-    assert ConfigLoader.port_range(raw) == ports
-
-
-@pytest.mark.parametrize(
-    "deploy, match",
-    [
-        ({"strategy": "rolling"}, "deploy.strategy"),
-        ({"api_port_range": "9000-8000"}, "api_port_range"),
-        ({"khong_co": 1}, "khóa không hỗ trợ"),
-        ({"canary": {"buoc": [10]}}, "deploy.canary"),
-    ],
-)
-def test_invalid_deploy(deploy, match):
-    """Lỗi trong mục deploy được báo lúc nạp config."""
-    with pytest.raises(ValueError, match=match):
-        ConfigLoader().from_dict({**MINIMAL, "deploy": deploy})
+def test_no_deploy_section():
+    """Config của skill không còn mục deploy: deploy vào đâu là việc của project."""
+    with pytest.raises(ValueError, match="mục không hỗ trợ"):
+        ConfigLoader().from_dict({**MINIMAL, "deploy": {"strategy": "canary"}})
+    assert ConfigLoader().from_dict(MINIMAL).config_file is None

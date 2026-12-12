@@ -10,8 +10,11 @@ Python:
         skill=SkillConfig("x"), eval=EvalConfig(dataset="data/eval.jsonl")
     )
 
-Đường dẫn tương đối (goldset, skill dir, log_dir) tính theo `root`: thư mục chứa
-file YAML, hoặc thư mục hiện tại khi tạo config bằng Python.
+Đường dẫn tương đối (goldset, skill dir) tính theo `root`: thư mục chứa file YAML,
+hoặc thư mục hiện tại khi tạo config bằng Python.
+
+Đây là config của luồng phát triển skill. Luồng ship lên prod dùng thêm config của
+project (skillops/deploy/project.py): skill được deploy vào project nào.
 """
 
 from __future__ import annotations
@@ -20,7 +23,6 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
-from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -43,23 +45,6 @@ DEFAULT_SYSTEM_PROMPT = (
     "Bạn là trợ lý AI. Luôn dùng skill phù hợp và trả lời đúng định dạng skill yêu cầu."
 )
 DEFAULT_CONFIG_FILE = "skillops.yaml"
-
-
-class RolloutStrategy(StrEnum):
-    """Cách chuyển traffic sang bản mới khi `skillops deploy` (deploy.strategy)."""
-
-    BLUEGREEN = "bluegreen"  # bản mới khỏe -> chuyển 100% traffic một lần
-    CANARY = "canary"  # chuyển dần theo canary.steps (%), theo dõi tỉ lệ lỗi
-
-    @classmethod
-    def parse(cls, value: str, where: str) -> RolloutStrategy:
-        """Chuỗi -> RolloutStrategy; giá trị lạ -> ValueError nêu rõ chỗ sai."""
-        value = str(value).lower()
-        if value not in tuple(cls):
-            raise ValueError(
-                f"{where}={value!r}, chỉ nhận: {', '.join(s.value for s in cls)}"
-            )
-        return cls(value)
 
 
 # ---------- các phần của config ----------
@@ -158,49 +143,6 @@ class ApiConfig:
 
 
 @dataclass(frozen=True)
-class CanaryConfig:
-    """Chiến lược canary (mục `deploy.canary`).
-
-    steps:           các mức % traffic qua bản mới, tăng dần, bước cuối luôn là 100.
-    step_interval_s: mỗi bước chờ bao lâu.
-    max_error_rate:  tỉ lệ lỗi của bản mới vượt ngưỡng thì rút lại...
-    min_requests:    ...khi đã có ít nhất chừng này request qua bản mới.
-    """
-
-    steps: tuple[int, ...] = (10, 50, 100)
-    step_interval_s: float = 30.0
-    max_error_rate: float = 0.05
-    min_requests: int = 5
-
-
-@dataclass(frozen=True)
-class DeployConfig:
-    """Triển khai qua gateway (`skillops gateway` / `deploy` / `status` / `rollback`).
-
-    redis_url:        trạng thái service (routing, tiến trình API, heartbeat, khóa).
-    strategy:         bluegreen | canary (lệnh deploy ghi đè được bằng --strategy).
-    gateway_host/port: điểm vào cố định cho client.
-    api_port_range:   cổng cho từng tiến trình API (chỉ mở 127.0.0.1).
-    canary:           CanaryConfig (các bước %, thời gian mỗi bước, ngưỡng lỗi).
-    health_timeout_s: chờ API mới trả /health đúng version + digest.
-    smoke_samples:    số câu đầu của goldset gọi thử API mới trước khi chuyển traffic.
-    drain_timeout_s:  chờ request đang chạy trên bản cũ xong rồi mới tắt.
-    log_dir:          log của từng tiến trình API (<log_dir>/<deploy_id>.log).
-    """
-
-    redis_url: str = "redis://localhost:6379/0"
-    strategy: str = RolloutStrategy.BLUEGREEN.value
-    gateway_host: str = "0.0.0.0"
-    gateway_port: int = 8000
-    api_port_range: tuple[int, int] = (8101, 8199)
-    canary: CanaryConfig = field(default_factory=CanaryConfig)
-    health_timeout_s: float = 120.0
-    smoke_samples: int = 3
-    drain_timeout_s: float = 30.0
-    log_dir: str = "logs"
-
-
-@dataclass(frozen=True)
 class LogConfig:
     """Bỏ trống thì lấy LOG_LEVEL / LOG_FORMAT trong môi trường (mặc định INFO/text)."""
 
@@ -233,7 +175,7 @@ class RootedPaths:
 
 @dataclass(frozen=True)
 class SkillOpsConfig(RootedPaths):
-    """Toàn bộ config của một skill: kho, agent, cách chấm, API, triển khai, log.
+    """Config của một skill (luồng phát triển): kho, agent, cách chấm, API, log.
 
     root: thư mục gốc để tính đường dẫn tương đối (thư mục chứa YAML).
     config_file: file YAML đã nạp (None khi tạo bằng Python); `skillops deploy`
@@ -245,7 +187,6 @@ class SkillOpsConfig(RootedPaths):
     mlflow: MlflowConfig = field(default_factory=MlflowConfig)
     agent: AgentConfig = field(default_factory=AgentConfig)
     api: ApiConfig = field(default_factory=ApiConfig)
-    deploy: DeployConfig = field(default_factory=DeployConfig)
     log: LogConfig = field(default_factory=LogConfig)
     root: Path = field(default_factory=Path.cwd)
     config_file: Path | None = None
@@ -289,7 +230,7 @@ class ConfigLoader(metaclass=Singleton):
     """
 
     VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*?))?\}")
-    SECTIONS = ("mlflow", "skill", "agent", "eval", "api", "deploy", "log")
+    SECTIONS = ("mlflow", "skill", "agent", "eval", "api", "log")
 
     def __init__(self) -> None:
         """Chưa nạp file .env nào."""
@@ -427,7 +368,6 @@ class ConfigLoader(metaclass=Singleton):
             ),
             agent=self._agent(data.get("agent")),
             api=self._api(data.get("api")),
-            deploy=self._deploy(data.get("deploy")),
             log=LogConfig(**self.section(LogConfig, data.get("log"), "log")),
             root=Path(root or Path.cwd()).resolve(),
         )
@@ -462,72 +402,12 @@ class ConfigLoader(metaclass=Singleton):
             api["port"] = int(api["port"])
         return ApiConfig(**api)
 
-    def _deploy(self, data: Any) -> DeployConfig:
-        """Dựng DeployConfig từ mục `deploy`; số đọc được cả từ chuỗi (${VAR})."""
-        dep = self.section(DeployConfig, data, "deploy")
-        self.cast_fields(
-            dep,
-            gateway_port=int,
-            smoke_samples=int,
-            health_timeout_s=float,
-            drain_timeout_s=float,
-        )
-        strategy = str(dep.get("strategy", RolloutStrategy.BLUEGREEN)).lower()
-        if strategy not in tuple(RolloutStrategy):
-            raise ValueError(
-                f"deploy.strategy={strategy!r}, chỉ nhận: "
-                f"{', '.join(s.value for s in RolloutStrategy)}"
-            )
-        dep["strategy"] = strategy
-        if "api_port_range" in dep:
-            dep["api_port_range"] = self.port_range(dep["api_port_range"])
-        dep["canary"] = self._canary(dep.get("canary"))
-        return DeployConfig(**dep)
-
-    def _canary(self, data: Any) -> CanaryConfig:
-        """Dựng CanaryConfig từ mục `deploy.canary`."""
-        canary = self.section(CanaryConfig, data, "deploy.canary")
-        self.cast_fields(
-            canary, step_interval_s=float, max_error_rate=float, min_requests=int
-        )
-        if "steps" in canary:
-            canary["steps"] = self.canary_steps(canary["steps"])
-        return CanaryConfig(**canary)
-
     @staticmethod
     def cast_fields(data: dict[str, Any], **types: type) -> None:
         """Chuyển kiểu các khóa có trong data (giá trị từ ${VAR} là chuỗi)."""
         for key, cast in types.items():
             if key in data:
                 data[key] = cast(data[key])
-
-    @staticmethod
-    def port_range(raw: Any) -> tuple[int, int]:
-        """`8101-8199` hoặc [8101, 8199] -> (8101, 8199); một số -> (n, n)."""
-        if isinstance(raw, int):
-            raw = [raw]
-        parts = raw.split("-") if isinstance(raw, str) else list(raw)
-        ports = [int(p) for p in parts if str(p).strip()]
-        if len(ports) == 1:
-            ports *= 2
-        if len(ports) != 2 or not 0 < ports[0] <= ports[1] < 65536:
-            raise ValueError(
-                f"deploy.api_port_range={raw!r} phải là `đầu-cuối`, vd 8101-8199"
-            )
-        return ports[0], ports[1]
-
-    @staticmethod
-    def canary_steps(raw: Any) -> tuple[int, ...]:
-        """`10,50,100` hoặc [10, 50] -> tăng dần trong (0, 100], bước cuối là 100."""
-        parts = raw.replace(" ", "").split(",") if isinstance(raw, str) else raw
-        steps = [int(s) for s in parts if str(s) != ""]
-        valid = all(0 < s <= 100 for s in steps) and steps == sorted(set(steps))
-        if not steps or not valid:
-            raise ValueError(
-                f"deploy.canary.steps={raw!r} phải là các số tăng dần trong "
-                "(0, 100], vd 10,50,100"
-            )
-        return tuple(steps if steps[-1] == 100 else [*steps, 100])
 
     @staticmethod
     def validate(cfg: SkillOpsConfig) -> None:

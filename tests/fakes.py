@@ -1,6 +1,11 @@
-"""Bản giả của SkillRegistry (MLflow) và Evaluator, giữ trạng thái trong bộ nhớ."""
+"""Bản giả giữ trạng thái trong bộ nhớ.
+
+SkillRegistry (MLflow), Evaluator, các tiến trình API (launcher + HTTP) và đồng hồ.
+"""
 
 from types import SimpleNamespace
+
+import httpx
 
 from skillops.config import SkillConfig
 from skillops.evaluation import EvalOutcome
@@ -84,3 +89,107 @@ class FakeEvaluator:
         self.calls.append((skill_dir, target))
         failed = self.gate.failures(self.metrics)
         return EvalOutcome("run-1", dict(self.metrics), [], failed)
+
+
+class FakeCluster:
+    """Các "tiến trình API" giả: thay ProcessLauncher, `client()` trả lời HTTP.
+
+    behavior[version] chỉnh cách một version trả lời: "ok" (mặc định), "down"
+    (không mở cổng), "crash" (thoát ngay sau khi bật), "wrong_digest",
+    "smoke_500".
+    """
+
+    def __init__(self, digest="abc123def4567890"):
+        """Chưa có tiến trình nào; pid giả bắt đầu từ 1001."""
+        self.digest = digest
+        self.behavior = {}
+        self.procs = {}  # pid -> {deploy_id, version, port, running}
+        self.calls = []
+        self._next_pid = 1000
+
+    # ---------- launcher ----------
+    def free_port(self, used):
+        """Cổng đầu tiên từ 8101 chưa dùng."""
+        port = 8101
+        busy = {p["port"] for p in self.procs.values() if p["running"]}
+        while port in used or port in busy:
+            port += 1
+        return port
+
+    def start(self, version, deploy_id, port):
+        """Bật tiến trình giả; "crash" thì thoát ngay."""
+        self._next_pid += 1
+        self.procs[self._next_pid] = {
+            "deploy_id": deploy_id,
+            "version": version,
+            "port": port,
+            "running": self.behavior.get(version) != "crash",
+        }
+        self.calls.append(("start", version, port))
+        return self._next_pid
+
+    def is_running(self, pid):
+        """Tiến trình giả còn chạy không."""
+        return bool(pid) and pid in self.procs and self.procs[pid]["running"]
+
+    def stop(self, pid, port, grace_s=10):
+        """Tắt tiến trình giả."""
+        self.calls.append(("stop", pid, port, grace_s))
+        if pid in self.procs:
+            self.procs[pid]["running"] = False
+        return True
+
+    def running_versions(self):
+        """Các version đang chạy (sắp xếp)."""
+        return sorted(p["version"] for p in self.procs.values() if p["running"])
+
+    # ---------- HTTP ----------
+    def _proc_at(self, port):
+        """Tiến trình đang chạy ở cổng, None nếu không có."""
+        procs = self.procs.values()
+        return next((p for p in procs if p["port"] == port and p["running"]), None)
+
+    def handler(self, request):
+        """Trả lời /health và /v1/classify thay cho tiến trình ở cổng đích."""
+        proc = self._proc_at(request.url.port)
+        if proc is None or self.behavior.get(proc["version"]) == "down":
+            raise httpx.ConnectError("connection refused", request=request)
+        how = self.behavior.get(proc["version"], "ok")
+        if request.url.path == "/health":
+            return httpx.Response(
+                200,
+                json={
+                    "version": proc["version"],
+                    "digest": "ffff" if how == "wrong_digest" else self.digest,
+                    "deployment_id": proc["deploy_id"],
+                },
+            )
+        if request.url.path == "/v1/classify":
+            if how == "smoke_500":
+                return httpx.Response(500, json={"detail": "boom"})
+            body = {"don_vi": "Phòng X", "ly_do": "", "skill_version": proc["version"]}
+            return httpx.Response(200, json=body)
+        return httpx.Response(404)
+
+    def client(self):
+        """httpx.Client đi qua handler giả."""
+        return httpx.Client(transport=httpx.MockTransport(self.handler))
+
+
+class FakeClock:
+    """Đồng hồ giả: sleep() chỉ cộng thời gian, gọi on_sleep để giả lập traffic."""
+
+    def __init__(self):
+        """Bắt đầu ở 0, chưa có hook."""
+        self.t = 0.0
+        self.on_sleep = None
+
+    def __call__(self):
+        """Thời điểm hiện tại (như time.monotonic)."""
+        return self.t
+
+    def sleep(self, s):
+        """Cộng thời gian (tối thiểu 0.01s), gọi hook nếu có."""
+        self.t += max(s, 0.01)
+        if self.on_sleep:
+            self.on_sleep()

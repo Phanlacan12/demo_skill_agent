@@ -1,8 +1,9 @@
 """Đóng gói thư viện skillops.
 
 pip install -e .            # lõi: config, agent, eval, registry, CLI
-pip install -e ".[api]"     # thêm SkillAPI (fastapi, uvicorn)
-pip install -e ".[api,dev]" # thêm công cụ dev (make style / make test)
+pip install -e ".[api]"     # thêm SkillAPI (fastapi, uvicorn): serve
+pip install -e ".[api,deploy]"      # thêm gateway, deploy blue-green / canary (redis)
+pip install -e ".[api,deploy,dev]"  # thêm công cụ dev (make style / make test)
 """
 
 import re
@@ -47,7 +48,7 @@ setup(
     version=PackageInfo.version(),
     description=(
         "Quản lý phiên bản skill của AI agent trên MLflow Skill Registry: "
-        "eval, gate, promote, serve"
+        "eval, gate, promote, serve, deploy blue-green / canary qua gateway"
     ),
     long_description=PackageInfo.readme(),
     long_description_content_type="text/markdown",
@@ -57,6 +58,7 @@ setup(
     install_requires=PackageInfo.requirements("requirements.txt"),
     extras_require={
         "api": PackageInfo.requirements("requirements-api.txt"),
+        "deploy": PackageInfo.requirements("requirements-deploy.txt"),
         "dev": PackageInfo.requirements("requirements-dev.txt"),
     },
     entry_points={

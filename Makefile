@@ -3,10 +3,11 @@ PY_VERSION     := 3.11
 VENV           := .venv
 PYTHON         := $(VENV)/bin/python
 STAMP          := $(VENV)/.installed
+EXTRAS         := api,deploy,dev
 
 MAIN_FOLDER    := .
 TEST_FOLDER    := tests
-IGNORE_FOLDERS := .venv mlruns data __pycache__ build dist
+IGNORE_FOLDERS := .venv mlruns data logs __pycache__ build dist
 # mỗi bản skill là một gói độc lập (các bản trùng tên module, cố ý giống nhau):
 # mypy / pylint chạy riêng từng bản; black / isort / flake8 chạy chung
 SKILL_SCRIPTS  := $(wildcard examples/*/skills/*/*/scripts)
@@ -28,10 +29,10 @@ help:  ## Liệt kê các lệnh
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-9s %s\n", $$1, $$2}'
 
 # luôn cài lại từ đầu: uv venv --clear xóa sạch .venv cũ rồi tạo mới
-venv: check-uv  ## Tạo lại .venv từ đầu (Python 3.11, qua uv) và cài skillops: -e ".[api,dev]"
+venv: check-uv  ## Tạo lại .venv từ đầu (Python 3.11, qua uv), cài -e ".[api,deploy,dev]"
 	@echo "--- Tạo lại $(VENV) từ đầu bằng Python $(PY_VERSION) ---"
 	uv venv --clear --python $(PY_VERSION) $(VENV)
-	uv pip install --python $(PYTHON) -e ".[api,dev]"
+	uv pip install --python $(PYTHON) -e ".[$(EXTRAS)]"
 	@touch $(STAMP)
 	@if git rev-parse --git-dir >/dev/null 2>&1; then $(VENV)/bin/pre-commit install; fi
 	@echo "--- .venv sẵn sàng: $$($(PYTHON) -V) tại $(CURDIR)/$(VENV) (bật: source $(VENV)/bin/activate) ---"
@@ -54,9 +55,9 @@ check-python: check-uv
 		uv venv --clear --python $(PY_VERSION) $(VENV); rm -f $(STAMP); fi
 
 # chỉ cài lại khi setup.py hoặc file requirements thay đổi
-$(STAMP): setup.py requirements.txt requirements-api.txt requirements-dev.txt
+$(STAMP): setup.py requirements.txt requirements-api.txt requirements-deploy.txt requirements-dev.txt
 	@test -x $(PYTHON) || uv venv --python $(PY_VERSION) $(VENV)
-	uv pip install --python $(PYTHON) -e ".[api,dev]"
+	uv pip install --python $(PYTHON) -e ".[$(EXTRAS)]"
 	@touch $@
 
 style: ensure-venv  ## Format code: black + flake8 + isort

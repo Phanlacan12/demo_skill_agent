@@ -1,4 +1,8 @@
-"""Phục vụ bản skill đang mang alias (mặc định @prod): nền của API."""
+"""Phục vụ bản skill đang mang alias (mặc định @prod): nền của API.
+
+Tiến trình do `skillops deploy` dựng được ghim một version (DeployRuntime): không
+đi theo alias, không reload tại chỗ; đổi bản bằng cách dựng tiến trình mới.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +12,7 @@ from typing import Any
 
 from skillops.agent import SkillAgent
 from skillops.config import SkillOpsConfig
+from skillops.deploy.runtime import DeployRuntime
 from skillops.utils import ConfigSingleton, LogManager, StructLogger
 
 log = LogManager().get_logger(__name__)
@@ -30,9 +35,18 @@ class SkillService(metaclass=ConfigSingleton):
     vẫn dùng bản cũ cho tới khi xong và không request nào thấy trạng thái dở dang.
     """
 
-    def __init__(self, cfg: SkillOpsConfig, registry: Any = None):
-        """registry bỏ trống: SkillRegistry(cfg); truyền bản giả khi test."""
+    def __init__(
+        self,
+        cfg: SkillOpsConfig,
+        registry: Any = None,
+        runtime: DeployRuntime | None = None,
+    ):
+        """registry bỏ trống: SkillRegistry(cfg); truyền bản giả khi test.
+
+        runtime bỏ trống: đọc từ biến môi trường (DeployRuntime.from_env).
+        """
         self.cfg = cfg
+        self.runtime = runtime if runtime is not None else DeployRuntime.from_env()
         if registry is None:
             from skillops.registry import SkillRegistry
 
@@ -41,14 +55,24 @@ class SkillService(metaclass=ConfigSingleton):
         self._current: LoadedSkill | None = None
         self._reload_lock = threading.Lock()
 
+    @property
+    def pinned_version(self) -> int | None:
+        """Version được ghim (tiến trình do deploy dựng), None nếu đi theo alias."""
+        return self.runtime.pin_version
+
     def reload(self) -> LoadedSkill:
-        """Phân giải alias -> version, pull đúng version đó, dựng agent rồi tráo vào."""
-        skill = self.registry.uri()
+        """Phân giải alias (hoặc version ghim), pull đúng version đó, tráo agent vào."""
+        pinned = self.pinned_version
+        skill = self.registry.uri(pinned)
         with (
             self._reload_lock,
             log.duration("service.reload", "Đã nạp bản skill", skill=skill) as f,
         ):
-            sv = self.registry.get_by_alias()
+            sv = (
+                self.registry.get(pinned)
+                if pinned is not None
+                else self.registry.get_by_alias()
+            )
             if sv is None:
                 raise RuntimeError(
                     f"Chưa có version nào mang {skill}; chạy promote trước"
@@ -100,12 +124,14 @@ class SkillService(metaclass=ConfigSingleton):
         }
 
     def info(self) -> dict:
-        """Thông tin bản đang phục vụ (cho /health)."""
+        """Thông tin bản đang phục vụ (cho /health; deploy kiểm version + digest)."""
         loaded = self.current
         return {
-            "skill": self.registry.uri(),
+            "skill": self.registry.uri(self.pinned_version),
             "tracking_uri": self.cfg.mlflow.tracking_uri,
             "version": loaded.version,
             "skill_version": loaded.skill_version,
             "digest": loaded.digest,
+            "pinned": self.runtime.pinned,
+            "deployment_id": self.runtime.deployment_id,
         }

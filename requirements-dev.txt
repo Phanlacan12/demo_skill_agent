@@ -1,6 +1,8 @@
 # extra [dev] của skillops (setup.py: extras_require["dev"]); cài bằng: pip install -e ".[api,dev]"
 # black / isort ghim trùng rev trong .pre-commit-config.yaml
 black==26.12.0
+# Redis giả trong bộ nhớ cho test của skillops.deploy
+fakeredis
 flake8
 httpx
 isort==9.0.2

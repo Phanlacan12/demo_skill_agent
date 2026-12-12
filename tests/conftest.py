@@ -26,6 +26,10 @@ os.environ.update(
         "SKILL_MODEL": "offline",
         # cổng không có gì: test nào lỡ gọi MLflow thật sẽ lỗi ngay
         "MLFLOW_TRACKING_URI": "http://127.0.0.1:9",
+        # Redis thật không bao giờ được gọi: test dùng fakeredis (fixture store)
+        "REDIS_URL": "redis://127.0.0.1:9/0",
+        "ROLLOUT_STRATEGY": "bluegreen",
+        "CANARY_STEP_INTERVAL_S": "30",
         "MLFLOW_DISABLE_AGENT_HINT": "1",
         "LOG_LEVEL": "DEBUG",
         "LOG_FORMAT": "text",
@@ -58,3 +62,16 @@ def eval_rows():
     """Các dòng của goldset ví dụ."""
     lines = (EXAMPLE / "data" / "eval.jsonl").read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines if line.strip()]
+
+
+@pytest.fixture
+def store(cfg):
+    """StateStore trên Redis giả trong bộ nhớ (fakeredis).
+
+    StateStore(cfg) ở mọi nơi (gateway, heartbeat của API) nhận đúng bản này.
+    """
+    import fakeredis
+
+    from skillops.deploy.state import StateStore
+
+    return StateStore(cfg, client=fakeredis.FakeRedis(decode_responses=True))

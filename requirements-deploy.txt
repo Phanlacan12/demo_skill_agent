@@ -1,0 +1,5 @@
+# extra [deploy] của skillops: gateway, deploy blue-green / canary (setup.py: extras_require["deploy"])
+# trạng thái service (routing, tiến trình API, heartbeat, khóa rollout)
+redis>=5
+# deployer / gateway gọi HTTP tới các tiến trình API
+httpx

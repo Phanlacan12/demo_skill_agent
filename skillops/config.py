@@ -51,6 +51,16 @@ class RolloutStrategy(StrEnum):
     BLUEGREEN = "bluegreen"  # bản mới khỏe -> chuyển 100% traffic một lần
     CANARY = "canary"  # chuyển dần theo canary.steps (%), theo dõi tỉ lệ lỗi
 
+    @classmethod
+    def parse(cls, value: str, where: str) -> RolloutStrategy:
+        """Chuỗi -> RolloutStrategy; giá trị lạ -> ValueError nêu rõ chỗ sai."""
+        value = str(value).lower()
+        if value not in tuple(cls):
+            raise ValueError(
+                f"{where}={value!r}, chỉ nhận: {', '.join(s.value for s in cls)}"
+            )
+        return cls(value)
+
 
 # ---------- các phần của config ----------
 @dataclass(frozen=True)
@@ -198,8 +208,31 @@ class LogConfig:
     format: str | None = None
 
 
+class RootedPaths:
+    """Đường dẫn tương đối tính theo `root` (thư mục chứa file YAML).
+
+    Dùng chung cho config của skill (SkillOpsConfig) và của project (ProjectConfig).
+    """
+
+    root: Path
+
+    def resolve(self, path: str | Path) -> Path:
+        """Đường dẫn tương đối tính theo root (thư mục chứa file YAML)."""
+        p = Path(path)
+        return p if p.is_absolute() else (self.root / p).resolve()
+
+    def relpath(self, path: str | Path) -> str:
+        """Đường dẫn để ghi log/tag: tương đối với root nếu nằm trong root."""
+        p = Path(path).resolve()
+        return (
+            p.relative_to(self.root).as_posix()
+            if p.is_relative_to(self.root)
+            else str(p)
+        )
+
+
 @dataclass(frozen=True)
-class SkillOpsConfig:
+class SkillOpsConfig(RootedPaths):
     """Toàn bộ config của một skill: kho, agent, cách chấm, API, triển khai, log.
 
     root: thư mục gốc để tính đường dẫn tương đối (thư mục chứa YAML).
@@ -216,20 +249,6 @@ class SkillOpsConfig:
     log: LogConfig = field(default_factory=LogConfig)
     root: Path = field(default_factory=Path.cwd)
     config_file: Path | None = None
-
-    def resolve(self, path: str | Path) -> Path:
-        """Đường dẫn tương đối tính theo root (thư mục chứa file YAML)."""
-        p = Path(path)
-        return p if p.is_absolute() else (self.root / p).resolve()
-
-    def relpath(self, path: str | Path) -> str:
-        """Đường dẫn để ghi log/tag: tương đối với root nếu nằm trong root."""
-        p = Path(path).resolve()
-        return (
-            p.relative_to(self.root).as_posix()
-            if p.is_relative_to(self.root)
-            else str(p)
-        )
 
     @property
     def dataset_path(self) -> Path:
@@ -294,6 +313,19 @@ class ConfigLoader(metaclass=Singleton):
         path = Path(
             path or os.getenv("SKILLOPS_CONFIG") or DEFAULT_CONFIG_FILE
         ).resolve()
+        cfg = self.from_dict(self.read(path, overrides, env_file), root=path.parent)
+        return replace(cfg, config_file=path)
+
+    def read(
+        self,
+        path: Path,
+        overrides: Mapping[str, Any] | None = None,
+        env_file: str | Path | bool | None = None,
+    ) -> dict[str, Any]:
+        """Đọc file YAML: nạp .env, gộp overrides, nội suy ${VAR} -> dict.
+
+        Dùng chung cho config của skill và của project.
+        """
         if not path.is_file():
             raise FileNotFoundError(f"Không thấy file config {path}")
         if env_file is None or env_file is True:
@@ -307,10 +339,7 @@ class ConfigLoader(metaclass=Singleton):
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         if not isinstance(raw, dict):
             raise ValueError(f"{path}: config phải là mapping YAML")
-        cfg = self.from_dict(
-            self.interpolate(self.merge(raw, overrides or {})), root=path.parent
-        )
-        return replace(cfg, config_file=path)
+        return self.interpolate(self.merge(raw, overrides or {}))
 
     def load_env(self, env_file: str) -> None:
         """Nạp file .env một lần (không ghi đè biến đã đặt sẵn trong shell)."""
@@ -353,7 +382,7 @@ class ConfigLoader(metaclass=Singleton):
         return out
 
     @staticmethod
-    def _section(
+    def section(
         section_cls: type, data: Any, name: str, rename: Mapping[str, str] | None = None
     ) -> dict:
         """Kiểm một mục của YAML là mapping chỉ chứa trường của section_cls.
@@ -385,7 +414,7 @@ class ConfigLoader(metaclass=Singleton):
                 f"Config có mục không hỗ trợ: {unknown} "
                 f"(hỗ trợ: {sorted(self.SECTIONS)})"
             )
-        skill = self._section(SkillConfig, data.get("skill"), "skill")
+        skill = self.section(SkillConfig, data.get("skill"), "skill")
         if not skill.get("name"):
             raise ValueError(
                 "Config thiếu skill.name (tên skill trong MLflow Skill Registry)"
@@ -394,12 +423,12 @@ class ConfigLoader(metaclass=Singleton):
             skill=SkillConfig(**skill),
             eval=self._eval(data.get("eval")),
             mlflow=MlflowConfig(
-                **self._section(MlflowConfig, data.get("mlflow"), "mlflow")
+                **self.section(MlflowConfig, data.get("mlflow"), "mlflow")
             ),
             agent=self._agent(data.get("agent")),
             api=self._api(data.get("api")),
             deploy=self._deploy(data.get("deploy")),
-            log=LogConfig(**self._section(LogConfig, data.get("log"), "log")),
+            log=LogConfig(**self.section(LogConfig, data.get("log"), "log")),
             root=Path(root or Path.cwd()).resolve(),
         )
         self.validate(cfg)
@@ -407,7 +436,7 @@ class ConfigLoader(metaclass=Singleton):
 
     def _eval(self, data: Any) -> EvalConfig:
         """Dựng EvalConfig từ mục `eval`; bắt buộc có dataset."""
-        ev = self._section(EvalConfig, data, "eval")
+        ev = self.section(EvalConfig, data, "eval")
         if not ev.get("dataset"):
             raise ValueError("Config thiếu eval.dataset (đường dẫn goldset)")
         for flag in ("log_source", "log_dataset"):
@@ -419,7 +448,7 @@ class ConfigLoader(metaclass=Singleton):
 
     def _agent(self, data: Any) -> AgentConfig:
         """Dựng AgentConfig từ mục `agent`; output chỉ nhận json / text."""
-        agent = self._section(AgentConfig, data, "agent")
+        agent = self.section(AgentConfig, data, "agent")
         if "script_timeout_s" in agent:
             agent["script_timeout_s"] = int(agent["script_timeout_s"])
         if agent.get("output", "json") not in ("json", "text"):
@@ -428,15 +457,15 @@ class ConfigLoader(metaclass=Singleton):
 
     def _api(self, data: Any) -> ApiConfig:
         """Dựng ApiConfig từ mục `api` (khóa `class` thành trường `cls`)."""
-        api = self._section(ApiConfig, data, "api", rename={"class": "cls"})
+        api = self.section(ApiConfig, data, "api", rename={"class": "cls"})
         if "port" in api:
             api["port"] = int(api["port"])
         return ApiConfig(**api)
 
     def _deploy(self, data: Any) -> DeployConfig:
         """Dựng DeployConfig từ mục `deploy`; số đọc được cả từ chuỗi (${VAR})."""
-        dep = self._section(DeployConfig, data, "deploy")
-        self._cast(
+        dep = self.section(DeployConfig, data, "deploy")
+        self.cast_fields(
             dep,
             gateway_port=int,
             smoke_samples=int,
@@ -457,8 +486,8 @@ class ConfigLoader(metaclass=Singleton):
 
     def _canary(self, data: Any) -> CanaryConfig:
         """Dựng CanaryConfig từ mục `deploy.canary`."""
-        canary = self._section(CanaryConfig, data, "deploy.canary")
-        self._cast(
+        canary = self.section(CanaryConfig, data, "deploy.canary")
+        self.cast_fields(
             canary, step_interval_s=float, max_error_rate=float, min_requests=int
         )
         if "steps" in canary:
@@ -466,7 +495,7 @@ class ConfigLoader(metaclass=Singleton):
         return CanaryConfig(**canary)
 
     @staticmethod
-    def _cast(data: dict[str, Any], **types: type) -> None:
+    def cast_fields(data: dict[str, Any], **types: type) -> None:
         """Chuyển kiểu các khóa có trong data (giá trị từ ${VAR} là chuỗi)."""
         for key, cast in types.items():
             if key in data:

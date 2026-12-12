@@ -1,0 +1,24 @@
+# Project "thu-nghiem": môi trường thử, gateway riêng ở cổng 8001.
+# Dùng chung Redis với project van-thu (khác tên project nên không đụng nhau);
+# cổng gateway và dải cổng API khác van-thu để chạy được cùng một máy.
+#   skillops --config ../phan-loai-van-ban/skillops.yaml --project thu-nghiem.yaml deploy
+
+project: thu-nghiem
+redis_url: ${REDIS_URL:-redis://localhost:6379/0}
+
+gateway:
+  host: 0.0.0.0
+  port: 8001
+
+api_port_range: 8201-8299
+log_dir: logs
+
+rollout:
+  strategy: bluegreen
+  health_timeout_s: 120
+  smoke_samples: 1
+  drain_timeout_s: 10
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}

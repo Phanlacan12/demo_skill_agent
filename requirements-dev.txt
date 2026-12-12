@@ -1,9 +1,11 @@
 # extra [dev] của skillops (setup.py: extras_require["dev"]); cài bằng: pip install -e ".[api,dev]"
-black
+# black / isort ghim trùng rev trong .pre-commit-config.yaml
+black==26.12.0
 flake8
 httpx
-isort
+isort==9.0.2
 mypy
+pre-commit
 pylint
 pytest
 # setup.py import setuptools; uv venv không cài sẵn, pylint / mypy cần để kiểm setup.py

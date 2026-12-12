@@ -1,4 +1,4 @@
-# make venv | make style | make test   (cần uv: https://docs.astral.sh/uv/)
+# make venv | make style | make test | make precommit   (cần uv: https://docs.astral.sh/uv/)
 PY_VERSION     := 3.11
 VENV           := .venv
 PYTHON         := $(VENV)/bin/python
@@ -21,10 +21,11 @@ EXAMPLE_PY     := $(wildcard examples/*/*.py)
 IGNORE_PYLINT  := skillops setup.py $(EXAMPLE_PY) $(TEST_FOLDER) --ignore=$(subst $(space),$(comma),$(IGNORE_FOLDERS))
 
 .DEFAULT_GOAL := help
-.PHONY: help venv check-uv check-python ensure-venv style test clean
+.PHONY: help venv check-uv check-python ensure-venv style test flake8 mypy pytest pylint \
+	precommit hooks clean
 
 help:  ## Liệt kê các lệnh
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-6s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-9s %s\n", $$1, $$2}'
 
 # luôn cài lại từ đầu: uv venv --clear xóa sạch .venv cũ rồi tạo mới
 venv: check-uv  ## Tạo lại .venv từ đầu (Python 3.11, qua uv) và cài skillops: -e ".[api,dev]"
@@ -32,6 +33,7 @@ venv: check-uv  ## Tạo lại .venv từ đầu (Python 3.11, qua uv) và cài 
 	uv venv --clear --python $(PY_VERSION) $(VENV)
 	uv pip install --python $(PYTHON) -e ".[api,dev]"
 	@touch $(STAMP)
+	@if git rev-parse --git-dir >/dev/null 2>&1; then $(VENV)/bin/pre-commit install; fi
 	@echo "--- .venv sẵn sàng: $$($(PYTHON) -V) tại $(CURDIR)/$(VENV) (bật: source $(VENV)/bin/activate) ---"
 
 check-uv:
@@ -63,13 +65,30 @@ style: ensure-venv  ## Format code: black + flake8 + isort
 	$(PYTHON) -m flake8 $(MAIN_FOLDER) --exclude=$(IGNORE_FLAKE8)
 	$(PYTHON) -m isort $(MAIN_FOLDER) $(IGNORE_ISORT)
 
-test: ensure-venv  ## flake8 + mypy + pytest + pylint (không cần MLflow server hay API key)
+test: flake8 mypy pytest pylint  ## flake8 + mypy + pytest + pylint (không cần MLflow server hay API key)
+
+# các bước của make test (gọi riêng được: make flake8 / mypy / pytest / pylint)
+flake8: ensure-venv
 	$(PYTHON) -m flake8 $(MAIN_FOLDER) --exclude=$(IGNORE_FLAKE8)
+
+mypy: ensure-venv
 	$(PYTHON) -m mypy $(foreach d,$(IGNORE_FOLDERS) skills,--exclude '(^|/)$(d)/') $(MAIN_FOLDER)
 	@for d in $(SKILL_SCRIPTS); do echo "mypy $$d"; $(PYTHON) -m mypy $$d || exit 1; done
+
+pytest: ensure-venv
 	$(PYTHON) -m pytest -s --durations=0 --disable-warnings $(TEST_FOLDER)/ $(IGNORE_PYTEST)
+
+pylint: ensure-venv
 	$(PYTHON) -m pylint $(IGNORE_PYLINT)
 	@for d in $(SKILL_SCRIPTS); do echo "pylint $$d"; $(PYTHON) -m pylint $$d/*.py || exit 1; done
+
+# --all-files của pre-commit bỏ qua file mới chưa `git add`: đưa cả file đó vào (trừ file bị ignore)
+precommit: ensure-venv hooks  ## Chạy mọi hook pre-commit trên toàn bộ file (như lúc git commit)
+	git ls-files -co --exclude-standard -z | xargs -0 $(VENV)/bin/pre-commit run --files
+
+# cài git hook pre-commit (bỏ qua khi không phải git repo)
+hooks: ensure-venv
+	@if git rev-parse --git-dir >/dev/null 2>&1; then $(VENV)/bin/pre-commit install; fi
 
 clean:  ## Xóa cache (giữ .venv)
 	find . -path ./$(VENV) -prune -o -type d \( -name __pycache__ -o -name .pytest_cache -o -name .mypy_cache \) -print | xargs rm -rf

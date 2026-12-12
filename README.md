@@ -369,6 +369,21 @@ Lệnh `set-alias` chuyển thẳng `@prod`, không qua bước kiểm điểm.
 > cũng gọi được endpoint này. Cần chặn nó lại (đặt sau mạng nội bộ hoặc thêm khóa bảo vệ) trước khi mở API
 > ra ngoài. Các lời gọi `/v1/classify` hiện không được ghi lên MLflow.
 
+### Luồng C: đưa lên nền tảng Agent Review (agent A2A)
+
+Nền tảng Agent Review không gọi `/v1/classify`. Nó chỉ tích hợp agent theo hợp đồng A2A `agent-a2a/v1` 1.8.0
+(extension `urn:agent-review:review:v1`). Bản `@prod` vì vậy được **đóng gói thành image agent A2A**. Agent gọi LLM
+theo cách 2 (`direct`): tự gọi Anthropic API bằng khoá của kết nối AI người chạy, không qua LLM gateway.
+
+```bash
+python pipeline.py all --skill skills/v3/phan-loai-van-ban   # register → eval → promote → package, in 1.<N>.0
+make agent-image V=<N>                                       # package + docker build agent-phan-loai-van-ban:1.<N>.0
+```
+
+Khác Luồng B: skill **đóng cứng vào image** (`agent/build/`), image không gọi MLflow và không có `/admin/reload`.
+Mỗi bản skill N là một phiên bản agent `1.N.0` riêng, đăng ký và phê duyệt riêng trên nền tảng. Chi tiết (biến
+môi trường, khoá RSA, triển khai, đăng ký, đối chiếu từng API của hợp đồng): [agent/README.md](agent/README.md).
+
 ---
 
 ## 5. Chuẩn bị máy

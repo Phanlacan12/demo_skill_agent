@@ -151,3 +151,6 @@ warnings.txt
 
 # pycache
 *.pyc
+# agent A2A: thư mục build do `python pipeline.py package` sinh; khoá RSA của agent không bao giờ commit
+agent/build/
+*.pem

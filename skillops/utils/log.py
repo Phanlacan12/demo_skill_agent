@@ -43,10 +43,15 @@ _NOISY_LIBS = (
     "s3transfer",
     "httpx",
     "httpcore",
+    "httpx2",  # anthropic / starlette ≥ bản 2026 dùng httpx2: INFO ghi URL từng request (vd URL ký sẵn)
+    "httpcore2",
     "alembic",
     "langchain",
     "langchain_core",
+    "langchain_anthropic",
     "langgraph",
+    "deepagents",
+    "anthropic",  # DEBUG của SDK ghi cả thân request (văn bản gửi AI): không bao giờ để lọt vào log
     "git",
     "asyncio",
     "multipart",

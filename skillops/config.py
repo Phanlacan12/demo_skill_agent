@@ -16,6 +16,19 @@ OFFLINE_MODEL = "offline"
 # Dùng khi .env không đặt SKILL_MODEL
 DEFAULT_SKILL_MODEL = OFFLINE_MODEL
 
+# ===== Agent A2A trên nền tảng Agent Review (agent/, skillops/a2a/) =====
+# agentCode của card (cố định qua các phiên bản) và mã agent nghiệp vụ trên nền tảng (integration.code)
+AGENT_CODE = "agent-phan-loai-van-ban"
+INTEGRATION_CODE = "PLVB"
+
+
+def agent_version_for(registry_version: int, patch: int = 0) -> str:
+    """agentVersion (= tag image) của bản skill `skills:/<name>/<N>` trong Skill Registry: 1.<N>.<patch>.
+
+    Đổi code agent hoặc khoá RSA mà không đổi skill thì tăng patch (card đổi → agentVersion phải đổi).
+    """
+    return f"1.{int(registry_version)}.{int(patch)}"
+
 
 class Settings(metaclass=Singleton):
     """Singleton: nạp .env đúng một lần, mọi nơi dùng chung `Settings()`."""

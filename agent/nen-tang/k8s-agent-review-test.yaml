@@ -1,0 +1,72 @@
+# agent-phan-loai-van-ban 1.N.0 trên cụm thử nghiệm (namespace agent-review-test) — mẫu cho một phiên bản.
+# Mỗi phiên bản agent một Deployment + Service riêng, tên <agent>-<x>-<y>-<z>; bản cũ chạy tới khi bản mới được kích hoạt.
+# Thay 1-3-0 / 1.3.0 bằng phiên bản thật (make agent-image V=3 → 1.3.0).
+#
+# Gọi LLM cách 2 (direct, API B5), KHÔNG dùng LLM gateway (không có LLM_GATEWAY_URL):
+#   - nền tảng bật AR_A2A_DIRECT_LLM=1 (configmap platform-env), nếu không mọi lượt báo invalid_command / AGT-004;
+#   - agent cần khoá RSA riêng (≥ 3072 bit) trong Secret agent-phan-loai-van-ban-llm, thiếu thì không khởi động:
+#       python -c "from skillops.a2a.llm_envelope import generate_keypair as g; open('agent-llm.pem','wb').write(g(3072)[0])"
+#       kubectl -n agent-review-test create secret generic agent-phan-loai-van-ban-llm \
+#         --from-file=agent-llm.pem=agent-llm.pem --dry-run=client -o yaml | kubectl apply -f -
+#     (đổi khoá = đổi card → phải tăng agentVersion, vd 1.3.1)
+#   - khoá X-API-Key riêng của phiên bản (32 byte ngẫu nhiên, base64url 43 ký tự):
+#       python -c 'import secrets;print(secrets.token_urlsafe(32))'
+#       kubectl -n agent-review-test create secret generic agent-phan-loai-van-ban-1-3-0 --from-literal=AR_API_KEY=<khoá>
+#     rồi nhập đúng khoá đó ở Quản trị agent › Kết nối agent khi đăng ký phiên bản;
+#   - pod phải ra được mạng tới api.anthropic.com (hoặc baseUrl của kết nối AI);
+#   - đặt hạn mức chi tiêu ở tài khoản Anthropic: cách direct không có trần chi phí của gateway.
+# Đẩy image:
+#   skopeo copy … docker-daemon:localhost:5000/agent-review/agent-phan-loai-van-ban:1.3.0 \
+#     docker://10.171.132.151:30815/agent-review/agent-phan-loai-van-ban:1.3.0
+#   kubectl -n agent-review-test apply -f agent/nen-tang/k8s-agent-review-test.yaml
+# Đăng ký trên web: Quản trị agent › Kết nối agent, địa chỉ http://agent-phan-loai-van-ban-1-3-0:8080
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-phan-loai-van-ban-1-3-0
+  namespace: agent-review-test
+  labels: {app: agent-phan-loai-van-ban, version: "1.3.0"}
+spec:
+  replicas: 1                                  # task A2A giữ trong bộ nhớ của pod: đúng 1 bản
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: agent-phan-loai-van-ban, version: "1.3.0"}}
+  template:
+    metadata:
+      labels: {app: agent-phan-loai-van-ban, version: "1.3.0"}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001,
+                        seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: agent
+          image: localhost:30815/agent-review/agent-phan-loai-van-ban:1.3.0
+          imagePullPolicy: Always
+          ports: [{containerPort: 8080, name: http}]
+          env:
+            - name: AR_API_KEY
+              valueFrom: {secretKeyRef: {name: agent-phan-loai-van-ban-1-3-0, key: AR_API_KEY}}
+            - {name: AGENT_PUBLIC_URL, value: "http://agent-phan-loai-van-ban-1-3-0:8080"}
+            - {name: AGENT_LLM_PRIVATE_KEY_FILE, value: /run/secrets/agent-llm.pem}   # mở directLlm.credential
+            - {name: AI_TIMEOUT_S, value: "120"}
+            - {name: AI_MAX_INPUT_CHARS, value: "8000"}
+            # bảng giá USD / triệu token để agent tự giữ limits.costCapUsd (tuỳ chọn)
+            # - {name: AI_PRICES_JSON, value: '{"claude-sonnet-5-5": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75}}'}
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 20}
+          securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {cpu: "1", memory: 1Gi}}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: llm-key, mountPath: /run/secrets/agent-llm.pem, subPath: agent-llm.pem, readOnly: true}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 1Gi}}
+        - {name: llm-key, secret: {secretName: agent-phan-loai-van-ban-llm, defaultMode: 0440}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-phan-loai-van-ban-1-3-0
+  namespace: agent-review-test
+spec:
+  selector: {app: agent-phan-loai-van-ban, version: "1.3.0"}
+  ports: [{name: http, port: 8080, targetPort: http}]

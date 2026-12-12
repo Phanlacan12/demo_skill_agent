@@ -1,0 +1,17 @@
+# Danh sách cho phép (BuildKit dùng tệp này khi build bằng -f agent/Dockerfile): chỉ những gì image cần.
+# Không đưa vào: .env, *.pem, mlruns, data, skills/ (bản dev), agent_template/, registry.py / service.py (cần mlflow).
+*
+!agent/requirements.txt
+!agent/app.py
+!agent/build/**
+!skillops/__init__.py
+!skillops/agent.py
+!skillops/offline_model.py
+!skillops/config.py
+!skillops/usage.py
+!skillops/masking.py
+!skillops/utils/**
+!skillops/a2a/**
+**/__pycache__
+**/*.pyc
+**/*.pem

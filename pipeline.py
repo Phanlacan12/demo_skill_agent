@@ -4,8 +4,12 @@
     python pipeline.py register --skill skills/v3/phan-loai-van-ban   # in version (draft)
     python pipeline.py eval     --version <n>                         # pull skills:/<name>/<n> rồi chấm
     python pipeline.py promote  --version <n>                         # exit 1 nếu không lên prod
-    python pipeline.py all      --skill skills/v3/phan-loai-van-ban   # register + eval + promote
-    python pipeline.py serve
+    python pipeline.py package  --version <n>                         # đóng gói agent A2A (agent/build/), in 1.<n>.0
+    python pipeline.py all      --skill skills/v3/phan-loai-van-ban   # register + eval + promote + package
+    python pipeline.py serve                                          # API dev /v1/classify (không phải đường prod)
+
+Prod trên nền tảng Agent Review: bản @prod được đóng gói thành image agent A2A (hợp đồng agent-a2a/v1,
+cách gọi LLM direct) — `make agent-image V=<n>`; xem agent/README.md.
 
 Log ra stderr theo chuẩn trong skillops/utils/log.py; stdout chỉ in kết quả của lệnh
 (số version với register, run_id với eval) để script/CI lấy được: V=$(python pipeline.py register ...)
@@ -17,6 +21,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 # pylint: disable=wrong-import-order,ungrouped-imports
 from skillops.config import Settings  # nạp .env trước khi import mlflow  # isort: skip
@@ -25,6 +30,8 @@ import mlflow
 import pandas as pd
 import yaml
 
+from skillops import packaging
+from skillops.config import AGENT_CODE, agent_version_for
 from skillops.registry import SkillRegistry
 from skillops.utils import Singleton, bind_context, capture_logs, get_logger, setup_logging
 
@@ -35,8 +42,12 @@ log = get_logger("pipeline")
 GATE = {"accuracy": 0.85, "valid_json_rate": 1.0}
 
 
+def skill_front(skill_dir: Path) -> dict:
+    return yaml.safe_load((skill_dir / "SKILL.md").read_text(encoding="utf-8").split("---")[1])
+
+
 def skill_meta(skill_dir: Path) -> dict:
-    front = yaml.safe_load((skill_dir / "SKILL.md").read_text(encoding="utf-8").split("---")[1])
+    front = skill_front(skill_dir)
     return {"skill_name": front["name"], "skill_version": str(front.get("metadata", {}).get("version", "0"))}
 
 
@@ -227,17 +238,70 @@ class SkillPipeline(metaclass=Singleton):
         )
         return True
 
-    def all(self, skill: str) -> bool:
+    # ---------- package: bản prod → agent A2A ----------
+    def package(self, version: int, build_dir: Path = packaging.BUILD_DIR) -> str | None:
+        """Đóng gói version đang ở prod thành agent/build/ (skill + skill.lock.json + agent-card.yaml đã kiểm schema).
+
+        Trả agentVersion (1.<version>.0); None nếu version chưa lên prod. Gắn tag agent_version / agent_image lên
+        version để truy ngược từ Skill Registry sang image.
+        """
+        reg, version = self.registry, int(version)
+        with bind_context(skill_uri=reg.uri(version)):
+            sv = reg.get(version)
+            cur = reg.get_by_alias()
+            if not (cur and int(cur.version) == version) and sv.tags.get("stage") != "prod":
+                log.error(
+                    "package.not_prod",
+                    f"Chỉ đóng gói bản đã promote; chạy: python pipeline.py promote --version {version}",
+                    stage=sv.tags.get("stage"),
+                )
+                return None
+            skill_dir = reg.pull(version)
+            meta = skill_meta(skill_dir)
+            agent_version = agent_version_for(version)
+            card = packaging.render_card(
+                packaging.load_template(),
+                agent_version=agent_version,
+                changelog=str(skill_front(skill_dir).get("metadata", {}).get("changelog", "")),
+                eval_config=packaging.eval_config(reg.uri(version), sv.digest or "", dict(sv.tags)),
+            )
+            packaging.validate_card(card)
+            lock: dict[str, Any] = {
+                "name": meta["skill_name"],
+                "registryVersion": version,
+                "skillVersion": meta["skill_version"],
+                "skillUri": reg.uri(version),
+                "digest": sv.digest or "",
+                "agentCode": AGENT_CODE,
+                "agentVersion": agent_version,
+                **{k: sv.tags[k] for k in ("accuracy", "valid_json_rate", "eval_run_id") if k in sv.tags},
+            }
+            out = packaging.write_bundle(skill_dir, lock, card, build_dir)
+            reg.set_tags(version, {"agent_version": agent_version, "agent_image": f"{AGENT_CODE}:{agent_version}"})
+            log.info("package.done", "Đã đóng gói agent A2A", agent_version=agent_version, build_dir=str(out))
+            return agent_version
+
+    def all(self, skill: str, package: bool = True) -> bool:
         version = self.register(skill)
         self.eval_version(version)
-        return self.promote(version)
+        if not self.promote(version):
+            return False
+        if package:
+            agent_version = self.package(version)
+            if agent_version is None:
+                return False
+            print(agent_version)
+        return True
 
 
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("register", "all"):
-        sub.add_parser(name).add_argument("--skill", required=True)
+    sub.add_parser("register").add_argument("--skill", required=True)
+    all_ = sub.add_parser("all")
+    all_.add_argument("--skill", required=True)
+    all_.add_argument("--no-package", action="store_true", help="không đóng gói agent A2A sau khi promote")
+    sub.add_parser("package").add_argument("--version", type=int, required=True)
     ev = sub.add_parser("eval").add_mutually_exclusive_group(required=True)
     ev.add_argument("--skill", help="thư mục skill trên máy (luồng dev, chưa đăng ký)")
     ev.add_argument("--version", type=int, help="version trong Skill Registry")
@@ -255,8 +319,13 @@ def main():
             print(p.eval_local(a.skill) if a.skill else p.eval_version(a.version))
         elif a.cmd == "promote":
             sys.exit(0 if p.promote(a.version) else 1)
+        elif a.cmd == "package":
+            agent_version = p.package(a.version)
+            if agent_version is None:
+                sys.exit(1)
+            print(agent_version)
         elif a.cmd == "all":
-            sys.exit(0 if p.all(a.skill) else 1)
+            sys.exit(0 if p.all(a.skill, package=not a.no_package) else 1)
         elif a.cmd == "serve":
             import uvicorn
 

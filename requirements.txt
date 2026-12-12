@@ -7,3 +7,8 @@ fastapi
 uvicorn
 pandas
 pyyaml
+# agent A2A (skillops/a2a, agent/): gọi thẳng Anthropic (direct, B5), mở phong bì khoá AI, URL ký sẵn, kiểm card
+langchain-anthropic
+cryptography
+httpx
+jsonschema

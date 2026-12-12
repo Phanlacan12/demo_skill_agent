@@ -1,0 +1,80 @@
+# Agent Card (A2A 1.0) của agent-phan-loai-van-ban — hợp đồng Agent Review agent-a2a/v1 1.8.0,
+# extension urn:agent-review:review:v1. Schema: agent/contract/a2a.schema.json ($defs/AgentCard).
+#
+# Đây là KHUÔN. `python pipeline.py package --version N` ghi agent/build/agent-card.yaml, trong đó:
+#   - version, params.agentVersion, declaration.agentVersion = 1.N.0 (N = version skill trong MLflow Skill Registry);
+#   - declaration.integration.changelog = metadata.changelog của SKILL.md;
+#   - declaration.eval.config = skills:/<name>/<N>, digest, điểm eval.
+# Lúc chạy, agent chỉ điền supportedInterfaces[].url (= AGENT_PUBLIC_URL/a2a) và khoá công khai
+# (llmAccess.direct.credentialEncryption.keyId / publicKeyJwk) từ AGENT_LLM_PRIVATE_KEY_FILE.
+# Đổi BẤT KỲ trường nào (kể cả khoá RSA) → card đổi → phải tăng agentVersion.
+#
+# Gọi LLM: cách 2 (direct, API B5) — agent tự gọi Anthropic Messages API bằng khoá của kết nối AI người chạy, nền tảng
+# mã hoá giao trong directLlm.credential. KHÔNG dùng LLM gateway (B4), nên KHÔNG khai wires.
+name: Phân loại văn bản đến
+description: >-
+  Gợi ý đơn vị xử lý cho văn bản đến (công văn, tờ trình, thông báo...) bằng skill phan-loai-van-ban quản lý trên
+  MLflow Skill Registry; agent tự gọi Anthropic API bằng kết nối AI của người chạy và tự kiểm từ khoá định tuyến.
+version: 0.0.0
+supportedInterfaces:
+  - {url: "", protocolBinding: JSONRPC}
+securitySchemes:
+  arKey: {apiKeySecurityScheme: {location: header, name: X-API-Key}}
+security: [{arKey: []}]
+defaultInputModes: [application/json]
+defaultOutputModes: [application/json]
+skills:
+  - {id: score, name: Phân loại văn bản đến, description: Gợi ý đơn vị xử lý văn bản đến, tags: [classify, van-thu]}
+capabilities:
+  streaming: false
+  pushNotifications: true
+  extensions:
+    - uri: urn:agent-review:review:v1
+      required: true
+      params:
+        apiVersion: v1
+        agentCode: agent-phan-loai-van-ban
+        agentVersion: 0.0.0
+        providerFeatures: [tool_use]
+        llmAccess:
+          modes: [direct]
+          direct:
+            providerTypes: [anthropic_api]
+            needs: [apiKey, model, baseUrl]
+            credentialEncryption: {alg: RSA-OAEP-256+A256GCM}   # keyId + publicKeyJwk điền lúc khởi động
+        operations:
+          - name: score
+            outputSlots:
+              - {name: result, mediaType: application/json, maxBytes: 4194304, required: true,
+                 label: Đơn vị xử lý, display: table}
+              - {name: artifact-1, mediaType: text/markdown, maxBytes: 1048576, required: false,
+                 label: Báo cáo phân loại, display: markdown, fileName: phan-loai.md}
+        limits: {maxActiveTasks: 2, maxRequestBytes: 262144}     # 1 bản chạy (task giữ trong bộ nhớ)
+        declaration:
+          declarationSchemaVersion: 1
+          agentCode: agent-phan-loai-van-ban
+          agentVersion: 0.0.0
+          displayName: Phân loại văn bản đến
+          integration:
+            mode: dynamic
+            code: PLVB
+            description: Gợi ý đơn vị xử lý văn bản đến theo bảng định tuyến của skill phan-loai-van-ban.
+            changelog: ""
+          jobTypes:
+            - {code: PLVB_CLASSIFY, name: Phân loại văn bản đến, documentType: VAN_BAN_DEN, modes: [review, self_check]}
+          inputs:
+            - {key: van-ban, label: Văn bản đến, kind: file, purpose: subject, requirement: recommended,
+               formats: [docx, md, txt], maxFiles: 20, maxMb: 10, docType: VAN_BAN_DEN,
+               description: "Văn bản đến cần phân loại (.docx, .md, .txt); mỗi tệp một kết luận"}
+          options:
+            - {key: trich-yeu, label: Trích yếu (nhập tay), type: string, required: false, maxLength: 4000,
+               description: Nhập trích yếu thay cho hoặc cùng với tệp văn bản}
+          masking: {by: agent, kinds: [EMAIL, PHONE], description: "Che email, số điện thoại trước khi gửi AI và trong trích dẫn; văn bản có dấu độ mật không được gửi AI"}
+          outputs:
+            checklist: {criteriaSetId: phan-loai-van-ban}
+            artifacts: [{kind: report, formats: [md], releaseDefault: true}]
+          criteriaSets: [{setId: phan-loai-van-ban, kind: template, bundled: true}]
+          ai: {askGranularity: criterion, needsTools: true, maxToolSteps: 12}
+          capabilities: {repoRead: false, rescore: false, publishChecklist: false, quotaResume: false, selfCheck: true,
+                         egress: [api.anthropic.com]}
+          eval: {config: ""}

@@ -1,0 +1,41 @@
+"""Các phụ thuộc của Deployer: truyền bản giả được khi test.
+
+Redis giả (fakeredis), launcher giả, HTTP giả (httpx.MockTransport), đồng hồ giả.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from skillops.config import SkillOpsConfig
+from skillops.deploy.launcher import ProcessLauncher
+from skillops.deploy.state import StateStore
+
+
+@dataclass
+class DeployDeps:
+    """state, registry, launcher, http, sleep, clock của một Deployer."""
+
+    state: StateStore
+    registry: Any
+    launcher: Any
+    http: httpx.Client
+    sleep: Callable[[float], None] = time.sleep
+    clock: Callable[[], float] = time.monotonic
+
+    @classmethod
+    def default(cls, cfg: SkillOpsConfig) -> DeployDeps:
+        """Phụ thuộc thật: Redis, MLflow Skill Registry, tiến trình trên máy này."""
+        from skillops.registry import SkillRegistry
+
+        return cls(
+            state=StateStore(cfg),
+            registry=SkillRegistry(cfg),
+            launcher=ProcessLauncher(cfg),
+            http=httpx.Client(timeout=httpx.Timeout(30, connect=2)),
+        )

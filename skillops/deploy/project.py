@@ -95,6 +95,9 @@ class RolloutConfig:
     health_timeout_s: chờ API mới trả /health đúng version + digest.
     smoke_samples:    số câu đầu của goldset gọi thử API mới trước khi chuyển traffic.
     drain_timeout_s:  chờ request đang chạy trên bản cũ xong rồi mới tắt.
+    request_timeout_s: timeout mỗi request HTTP mà deploy gửi tới API (smoke test);
+                      agent gọi model chậm (vd Claude CLI, vài lượt mỗi request) cần
+                      tăng lên.
     """
 
     strategy: RolloutStrategy = RolloutStrategy.BLUEGREEN
@@ -102,6 +105,7 @@ class RolloutConfig:
     health_timeout_s: float = 120.0
     smoke_samples: int = 3
     drain_timeout_s: float = 30.0
+    request_timeout_s: float = 30.0
 
 
 @dataclass(frozen=True)
@@ -309,7 +313,11 @@ class ProjectLoader(metaclass=Singleton):
         loader = ConfigLoader()
         ro = loader.section(RolloutConfig, data, "rollout")
         loader.cast_fields(
-            ro, smoke_samples=int, health_timeout_s=float, drain_timeout_s=float
+            ro,
+            smoke_samples=int,
+            health_timeout_s=float,
+            drain_timeout_s=float,
+            request_timeout_s=float,
         )
         if "strategy" in ro:
             ro["strategy"] = RolloutStrategy.parse(ro["strategy"], "rollout.strategy")

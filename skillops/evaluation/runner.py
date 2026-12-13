@@ -224,11 +224,20 @@ class Evaluator(metaclass=ConfigSingleton):
             model=cfg.agent.model,
             scorers=[s.name for s in self.scorers],
         )
-        rows, metrics = self.score_cases(
-            AgentFactory().build(skill_dir, cfg.agent, cfg.root),
-            self.load_cases(),
-            skill_dir,
-        )
+        if cfg.eval.trace:
+            # mỗi lần agent.invoke là một trace, gắn vào run đang mở (tab Traces)
+            import mlflow.langchain
+
+            mlflow.langchain.autolog(log_traces=True, silent=True)
+        try:
+            rows, metrics = self.score_cases(
+                AgentFactory().build(skill_dir, cfg.agent, cfg.root),
+                self.load_cases(),
+                skill_dir,
+            )
+        finally:
+            if cfg.eval.trace:
+                mlflow.langchain.autolog(disable=True, silent=True)
         mlflow.log_params(
             {
                 **meta.as_params(),

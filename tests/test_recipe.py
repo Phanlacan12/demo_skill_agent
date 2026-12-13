@@ -72,7 +72,7 @@ def test_eval_recipe(cfg):
     assert by_name["co_ly_do"]["source"] == "phan_loai_scorers.py"
     assert by_name["valid_json_rate"]["source"] is None
     assert recipe["gate"] == {
-        "accuracy": {"min": 0.85},
+        "accuracy": {"min": 0.70},
         "valid_json_rate": {"min": 1.0},
     }
     assert recipe["compare_metric"] == "accuracy"

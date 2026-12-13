@@ -31,6 +31,7 @@ rollout:
   health_timeout_s: 120        # chờ /health đúng version + digest
   smoke_samples: 3             # số câu gọi thử trước khi chuyển traffic
   drain_timeout_s: 30          # chờ request đang chạy trên bản cũ xong rồi tắt
+  request_timeout_s: 120       # timeout mỗi request smoke test; agent Claude CLI mất vài lượt claude -p
 
 # Cách đóng gói từng skill thành API trong project này. Skill không khai báo: API gốc /v1/invoke.
 skills:

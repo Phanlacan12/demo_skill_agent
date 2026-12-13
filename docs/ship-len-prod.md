@@ -75,6 +75,7 @@ rollout:
   health_timeout_s: 120
   smoke_samples: 3
   drain_timeout_s: 30
+  request_timeout_s: 120               # timeout mỗi request smoke test (agent Claude CLI chậm)
 skills:                                # cách đóng gói từng skill (mục 3)
   phan-loai-van-ban:
     api: {class: "classify_api:ClassifyAPI", input_field: text}
@@ -97,6 +98,7 @@ log: {level: "${LOG_LEVEL:-INFO}", format: "${LOG_FORMAT:-text}", dir: logs}   #
 | `rollout.health_timeout_s` | `120` | Chờ API mới sẵn sàng |
 | `rollout.smoke_samples` | `3` | Số câu smoke test tối đa (`skills.<tên>.smoke_texts`, không có thì goldset trong run eval) |
 | `rollout.drain_timeout_s` | `30` | Chờ request đang chạy trên bản cũ |
+| `rollout.request_timeout_s` | `30` | Timeout mỗi request smoke test gửi tới API mới; agent Claude CLI (mỗi request vài lượt `claude -p`) nên đặt `120` |
 
 `${VAR}` / `${VAR:-mặc định}` được nội suy từ biến môi trường; trước đó skillops nạp `.env` (cạnh file project,
 không có thì tìm từ thư mục hiện tại đi lên). Config được kiểm ngay lúc nạp: thiếu / sai tên project, mục hoặc

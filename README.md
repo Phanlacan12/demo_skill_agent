@@ -78,7 +78,7 @@ Khái niệm của MLflow (experiment, run, skill version, alias, tag, digest) �
 | **Skill** | Thư mục theo chuẩn Agent Skills: `SKILL.md`, `scripts/`, `assets/`... | `skills/v3/phan-loai-van-ban` |
 | **Goldset** | Tập câu mẫu có đáp án đúng, dùng để eval | `data/eval.jsonl` |
 | **Scorer** | Cách eval một câu trả lời, sinh ra một metric | `exact_match` → `accuracy` |
-| **Gate** | Ngưỡng điểm tối thiểu để được lên alias | `accuracy >= 0.85` |
+| **Gate** | Ngưỡng điểm tối thiểu để được lên alias | `accuracy >= 0.70` |
 | **Promote** | Xét duyệt: đạt gate (và không kém bản đang chạy) thì chuyển alias `@prod` sang version mới | `skillops promote --version 3` |
 | **Project** | Nhóm skill phục vụ chung sau một gateway; mỗi project một file config, tên riêng trong Redis | `van-thu` (`:8000`), `thu-nghiem` (`:8001`) |
 | **Đóng gói API** | Lớp API (kế thừa `SkillAPI`) mà project dùng để phục vụ một skill; khai báo ở `skills.<tên>.api` của project | `van-thu`: `ClassifyAPI` (`/v1/classify`); `thu-nghiem`: API gốc (`/v1/invoke`) |
@@ -124,30 +124,27 @@ thư mục khác. Build gói: `python setup.py sdist bdist_wheel` (wheel chỉ c
 ```bash
 docker compose up -d          # MLflow 3.18.1 (http://localhost:5001) + Postgres + MinIO + Redis
 curl localhost:5001/health    # in OK là xong (lần đầu mất vài phút)
-cp .env.example .env          # thông tin kết nối và secret; thường không cần sửa
-bash examples/phan-loai-van-ban/run_demo.sh
+cp .env.example .env          # thông tin kết nối và secret; SKILL_MODEL=claude-cli:sonnet (cần `claude` đã đăng nhập)
+bash examples/phan-loai-van-ban/run_demo.sh chuan-bi   # kiểm tra máy
+bash examples/phan-loai-van-ban/run_demo.sh tat-ca     # chạy hết các màn theo thứ tự rồi dọn dẹp
 ```
 
-`run_demo.sh` đóng cả hai vai, mỗi vai chạy trong thư mục của mình (phần deploy không đọc gì trong
-`phat-trien-skill/`):
+Kịch bản demo đầy đủ (từng màn: lệnh, lời dẫn, màn hình MLflow UI cần mở, cách kiểm tra):
+[examples/phan-loai-van-ban/KICH-BAN-DEMO.md](examples/phan-loai-van-ban/KICH-BAN-DEMO.md). `run_demo.sh` đóng cả
+hai vai, mỗi vai chạy trong thư mục của mình (phần deploy không đọc gì trong `phat-trien-skill/`):
 
-| Bước | Vai | Lệnh | Kết quả |
-|---|---|---|---|
-| 1 | phát triển | `skillops all --skill skills/v1/...` | v1 **trượt gate** (accuracy 0.54, mã thoát 1) |
-| 2 | phát triển | `register` → `eval --version` → `promote` v2 | v2 **lên @prod** (0.92), bàn giao `phan-loai-van-ban@prod` |
-| 3 | deploy | `skillops --project van-thu.yaml gateway &`, `... deploy --skill phan-loai-van-ban` | API ghim v2 sau gateway của `van-thu` (:8000) |
-| 4 | phát triển | `eval --skill skills/v3/...`, rồi release v3 | v3 (1.0) thay v2 trên `@prod` |
-| 5 | deploy | `deploy --skill ...` trong lúc có traffic | API v3 nhận traffic, API v2 tắt; client không gặp lỗi |
-| 6 | deploy | `skillops --project van-thu.yaml status` | Trạng thái project (JSON) |
-
-```bash
-ROLLOUT_STRATEGY=canary CANARY_STEP_INTERVAL_S=5 bash examples/phan-loai-van-ban/run_demo.sh   # chạy canary
-DEMO_SECOND_PROJECT=1 bash examples/phan-loai-van-ban/run_demo.sh   # thêm thu-nghiem (:8001, API gốc /v1/invoke)
-```
+| Màn | Vai | Kết quả |
+|---|---|---|
+| a2 | phát triển | v1 **trượt gate** (accuracy 0.47, mã thoát 1) |
+| a3 | phát triển | v2 **lên @prod** (0.76), bàn giao `phan-loai-van-ban@prod` |
+| b1 | deploy | API ghim v2 sau gateway của `van-thu` (:8000) |
+| a4, b2 | cả hai | v3 (0.82) lên `@prod`, deploy blue-green trong lúc có traffic: client không gặp lỗi |
+| a5, a6 | phát triển | Phân tích lỗi trên MLflow UI; v4 chỉ sửa `SKILL.md` (1.0) lên `@prod` |
+| b3 .. b6 | deploy | Canary v4, nghiệm thu, rollback, từ chối version chưa eval |
 
 Chi tiết từng file của ví dụ: [examples/phan-loai-van-ban/README.md](examples/phan-loai-van-ban/README.md).
 
-Chạy lại script sẽ được version 4, 5...; từ lần hai, v2 bị giữ lại (`promote.kept_current`) vì `@prod` đang là
-bản tốt hơn. Đó là đúng thiết kế. Xem kết quả trên http://localhost:5001 (cách đọc giao diện:
+Muốn số version bắt đầu từ 1: làm sạch kho trước ([Kịch bản, mục 1.3](examples/phan-loai-van-ban/KICH-BAN-DEMO.md#13-làm-sạch-kho-trước-buổi-demo)).
+Xem kết quả trên http://localhost:5001 (cách đọc giao diện:
 [MLflow là gì, mục 7](docs/mlflow.md#7-xem-trên-giao-diện-web)). Tắt và dọn dẹp:
 [Xử lý sự cố](docs/xu-ly-su-co.md#tắt-và-dọn-dẹp).

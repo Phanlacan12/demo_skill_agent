@@ -30,7 +30,7 @@ def test_example_config_loads(cfg):
     assert "văn thư" in cfg.agent.system_prompt
     assert cfg.root == DEV
     assert cfg.dataset_path == DEV / "data" / "eval.jsonl"
-    assert cfg.eval.gate == {"accuracy": 0.85, "valid_json_rate": 1.0}
+    assert cfg.eval.gate == {"accuracy": 0.70, "valid_json_rate": 1.0}
     assert cfg.eval.compare_metric == "accuracy"
     assert not hasattr(cfg, "api")  # đóng gói API là việc của người deploy
     assert cfg.config_file == CONFIG
@@ -195,3 +195,15 @@ def test_no_deploy_section():
     with pytest.raises(ValueError, match="mục không hỗ trợ"):
         ConfigLoader().from_dict({**MINIMAL, "deploy": {"strategy": "canary"}})
     assert ConfigLoader().from_dict(MINIMAL).config_file is None
+
+
+def test_eval_trace_flag(cfg):
+    """eval.trace của ví dụ bật; chuỗi "false" từ ${VAR} đọc thành False."""
+    assert cfg.eval.trace is True
+    off = ConfigLoader().from_dict(
+        {
+            "skill": {"name": "x"},
+            "eval": {"dataset": "data/eval.jsonl", "trace": "false"},
+        }
+    )
+    assert off.eval.trace is False

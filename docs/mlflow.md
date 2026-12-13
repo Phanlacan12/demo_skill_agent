@@ -50,9 +50,9 @@ skillops không tự làm kho hay sổ ghi chép mà dùng MLflow cho cả hai v
 
 ```mermaid
 flowchart LR
-    E["Experiment<br/>skill-phan-loai-van-ban"] --> R1["Run: eval v1<br/>accuracy 0.54"]
-    E --> R2["Run: eval v2<br/>accuracy 0.92"]
-    E --> R3["Run: eval v3<br/>accuracy 1.0"]
+    E["Experiment<br/>skill-phan-loai-van-ban"] --> R1["Run: eval v1<br/>accuracy 0.47"]
+    E --> R2["Run: eval v2<br/>accuracy 0.76"]
+    E --> R3["Run: eval v4<br/>accuracy 1.0"]
     R3 --> P["Params<br/>skill_uri, model, gate..."]
     R3 --> M["Metrics<br/>accuracy, valid_json_rate..."]
     R3 --> A["Artifacts<br/>eval/results.json, logs/eval.log..."]

@@ -3,11 +3,14 @@
 [← README](../../README.md)
 
 Agent **văn thư** đọc một văn bản đến (tờ trình, báo cáo, đề nghị...) và cho biết văn bản cần chuyển về **phòng
-ban nào**, kèm lý do. Ví dụ chia theo **hai vai**, mỗi vai một thư mục, không vai nào cần file của vai kia:
+ban nào**, kèm lý do. Agent là deepagent chạy bằng **Claude qua Claude Code CLI** (`claude -p`, không cần API key).
+Ví dụ chia theo **hai vai**, mỗi vai một thư mục, không vai nào cần file của vai kia:
+
+**Kịch bản demo đầy đủ, từng màn, kèm ảnh giao diện MLflow: [KICH-BAN-DEMO.md](KICH-BAN-DEMO.md).**
 
 | Thư mục | Vai | Lo gì |
 |---|---|---|
-| [phat-trien-skill/](phat-trien-skill) | Người phát triển skill | **Skill** (ba bản v1 → v3) và **eval** (goldset, scorer, gate) |
+| [phat-trien-skill/](phat-trien-skill) | Người phát triển skill | **Skill** (bốn bản v1 → v4) và **eval** (goldset, scorer, gate) |
 | [trien-khai/](trien-khai) | Người deploy | **Config project** (gateway, Redis, rollout) và **đóng gói skill thành API** cho từng project |
 
 Bàn giao giữa hai vai chỉ là **tên skill + version** trong MLflow (`phan-loai-van-ban@prod`).
@@ -24,15 +27,18 @@ POST :8001/phan-loai-van-ban/v1/invoke     {"text": "..."}
 
 ```
 phan-loai-van-ban/
-├── run_demo.sh                  # đóng cả hai vai, mỗi vai chạy trong thư mục của mình
+├── KICH-BAN-DEMO.md             # kịch bản demo end-to-end, ảnh trong hinh/
+├── run_demo.sh                  # chạy demo từng màn (a1..a7, b1..b7) hoặc tat-ca
 ├── phat-trien-skill/            # NGƯỜI PHÁT TRIỂN SKILL
-│   ├── skillops.yaml            #   mlflow, skill, agent, eval (không có API)
-│   ├── data/eval.jsonl          #   goldset: 13 văn bản có đáp án (text, label)
+│   ├── skillops.yaml            #   mlflow, skill, agent (claude-cli:sonnet), eval (không có API)
+│   ├── data/eval.jsonl          #   goldset duy nhất: 17 văn bản (text, label, nhom)
 │   ├── phan_loai_scorers.py     #   scorer tự viết CoLyDo: câu trả lời có nêu lý do không
-│   └── skills/
-│       ├── v1/phan-loai-van-ban/    # 3 phòng ban                      → accuracy 0.54 (trượt gate)
-│       ├── v2/phan-loai-van-ban/    # + Phòng Kỹ thuật - CNTT, từ khóa → accuracy 0.92 (đạt)
-│       └── v3/phan-loai-van-ban/    # + chuẩn hóa Unicode, khoảng trắng → accuracy 1.0  (đạt)
+│   └── skills/                  #   accuracy trên goldset, gate accuracy >= 0.70:
+│       ├── v1/phan-loai-van-ban/    # 3 phòng ban                              → 0.47 (trượt gate)
+│       ├── v2/phan-loai-van-ban/    # + Phòng Kỹ thuật - CNTT, từ khóa         → 0.76 (đạt)
+│       ├── v3/phan-loai-van-ban/    # + chuẩn hóa Unicode, khoảng trắng         → 0.82 (đạt)
+│       └── v4/phan-loai-van-ban/    # chỉ sửa SKILL.md + references: không khớp
+│                                    # từ khóa thì Claude suy luận theo chức năng → 1.0  (đạt)
 │           ├── SKILL.md                         # hướng dẫn cho agent: khi nào dùng, chạy script nào
 │           ├── scripts/phan_loai.py             # --text "..." → in một dòng JSON {don_vi, ly_do}
 │           ├── scripts/chuan_hoa.py             # chuẩn hóa văn bản trước khi so từ khóa
@@ -45,8 +51,13 @@ phan-loai-van-ban/
     └── classify_api.py          #   lớp API của van-thu: kế thừa SkillAPI, route /v1/classify
 ```
 
-Mặc định agent dùng **model giả lập** (`agent.model: offline`, không cần API key): nó làm đúng các bước của agent
-thật (đọc `SKILL.md`, chạy script mà `SKILL.md` chỉ tới), nên sửa skill thì điểm đổi thật.
+Agent mặc định là `claude-cli:sonnet` (`SKILL_MODEL` trong `.env`): máy chạy cần `claude` đã đăng nhập; mỗi lời gọi
+được cache trong `.llm_cache/`. Không có `claude` (CI): `SKILL_MODEL=offline`, model giả lập làm đúng các bước của
+agent (đọc `SKILL.md`, chạy script) nhưng không suy luận được, nên v4 có điểm như v3.
+
+Goldset `data/eval.jsonl` có cột `nhom`: `co-tu-khoa` (13 câu có từ khóa của đơn vị), `khong-tu-khoa` (3 câu diễn đạt
+khác, chỉ v4 với model thật làm đúng), `doi-chung` (1 câu đúng là Văn phòng, chặn bản mới đẩy nhầm). Mọi bản eval
+trên cùng goldset nên so sánh được trên MLflow.
 
 ## Người phát triển skill: `phat-trien-skill/`
 
@@ -59,10 +70,11 @@ Mục `eval:` trong `skillops.yaml`:
 | `valid_json` | `valid_json_rate` | Câu trả lời là JSON hợp lệ |
 | `exact_match` (`output_key: don_vi`) | `accuracy` | `don_vi` đúng bằng đáp án `label` |
 | `json_schema` (`assets/output-schema.json`) | `schema_valid` | Kết quả khớp schema đi kèm skill |
-| `custom` (`phan_loai_scorers:CoLyDo`) | `co_ly_do` | Có nêu từ khóa đã khớp (không rơi vào phòng mặc định) |
+| `custom` (`phan_loai_scorers:CoLyDo`) | `co_ly_do` | Có nêu căn cứ (từ khóa đã khớp hoặc "suy luận: ..."), không rơi vào phòng mặc định |
 
-Gate để lên `@prod`: `accuracy >= 0.85` và `valid_json_rate = 1.0`; bản mới có `accuracy` thấp hơn bản đang chạy
-thì bị giữ lại (`compare_metric: accuracy`).
+Gate để lên `@prod`: `accuracy >= 0.70` và `valid_json_rate = 1.0`; bản mới có `accuracy` thấp hơn bản đang chạy
+thì bị giữ lại (`compare_metric: accuracy`). `trace: true`: mỗi câu của goldset một trace trên tab **Traces** của run
+(agent đọc file nào, chạy script nào, trả gì).
 
 ### Lệnh
 
@@ -72,8 +84,8 @@ Chạy trong `phat-trien-skill/` (cần MLflow, xem [Chạy thử ví dụ](../.
 cd examples/phan-loai-van-ban/phat-trien-skill
 export SKILLOPS_CONFIG=skillops.yaml
 
-skillops eval --skill skills/v3/phan-loai-van-ban            # eval thư mục trên máy, in run_id
-V=$(skillops register --skill skills/v3/phan-loai-van-ban)   # đăng ký → version mới (draft)
+skillops eval --skill skills/v4/phan-loai-van-ban            # eval thư mục trên máy, in run_id
+V=$(skillops register --skill skills/v4/phan-loai-van-ban)   # đăng ký → version mới (draft)
 skillops eval --version "$V"                                 # eval chính thức: ghi điểm + agent lên version
 skillops promote --version "$V"                              # đạt gate → @prod (bàn giao)
 
@@ -82,8 +94,8 @@ curl -X POST localhost:8000/v1/invoke -H 'Content-Type: application/json' \
   -d '{"text":"Đề nghị thanh toán kinh phí tổ chức hội thảo quý IV"}'
 ```
 
-Muốn thử một thay đổi: `cp -r skills/v3 skills/v4`, sửa `assets/bang-dinh-tuyen.json` (thêm phòng / từ khóa) hoặc
-`scripts/*.py`, rồi `skillops eval --skill skills/v4/phan-loai-van-ban`. Chi tiết:
+Muốn thử một thay đổi: `cp -r skills/v4 skills/v5`, sửa `SKILL.md`, `references/`, `assets/bang-dinh-tuyen.json`
+hoặc `scripts/*.py`, rồi `skillops eval --skill skills/v5/phan-loai-van-ban` và xem run mới trên MLflow. Chi tiết:
 [Luồng phát triển skill](../../docs/phat-trien-skill.md).
 
 ## Người deploy: `trien-khai/`
@@ -119,23 +131,31 @@ skillops --project van-thu.yaml undeploy                               # tắt A
 Log của các tiến trình API nằm trong `trien-khai/logs/` (`log.dir`). Chi tiết:
 [Luồng ship lên prod](../../docs/ship-len-prod.md).
 
-## Chạy cả hai vai một lần
+## Chạy demo
 
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh                                    # blue-green, project van-thu
-ROLLOUT_STRATEGY=canary CANARY_STEP_INTERVAL_S=5 bash examples/phan-loai-van-ban/run_demo.sh
-DEMO_SECOND_PROJECT=1 bash examples/phan-loai-van-ban/run_demo.sh             # thêm project thu-nghiem
+bash examples/phan-loai-van-ban/run_demo.sh chuan-bi    # kiểm tra máy
+bash examples/phan-loai-van-ban/run_demo.sh a1          # từng màn: a1..a7 (phát triển), b1..b7 (deploy)
+bash examples/phan-loai-van-ban/run_demo.sh tat-ca      # chạy hết theo thứ tự rồi dọn dẹp (tổng duyệt)
+bash examples/phan-loai-van-ban/run_demo.sh don-dep     # undeploy, tắt gateway
 ```
 
-| Bước | Vai | Kết quả |
+| Màn | Vai | Kết quả |
 |---|---|---|
-| 1 | phát triển | v1 trượt gate (accuracy 0.54), mã thoát 1 |
-| 2 | phát triển | v2 lên `@prod` (0.92): bàn giao `phan-loai-van-ban` |
-| 3 | deploy | Bật gateway của `van-thu`, `deploy --skill phan-loai-van-ban` → API v2 (`/v1/classify`) |
-| 4 | phát triển | v3 (1.0) thay v2 trên `@prod` |
-| 5 | deploy | Deploy v3 vào `van-thu` trong lúc có traffic: client không gặp lỗi, API v2 tắt |
-| 5b | deploy | (`DEMO_SECOND_PROJECT=1`) deploy v3 vào `thu-nghiem`, gateway `:8001`, API gốc `/v1/invoke` |
-| 6 | deploy | `status` của `van-thu` |
+| a1 | phát triển | Cấu trúc skill theo chuẩn |
+| a2 | phát triển | v1 trượt gate (accuracy 0.47), mã thoát 1 |
+| a3 | phát triển | v2 (0.76) lên `@prod`: bàn giao `phan-loai-van-ban` |
+| b1 | deploy | Bật gateway `van-thu`, deploy `@prod` → API v2 (`/v1/classify`), kiểm tra `status` |
+| a4 | phát triển | v3 (0.82) thay v2 trên `@prod` |
+| b2 | deploy | Deploy v3 (blue-green) trong lúc có traffic: client không lỗi |
+| a5 | phát triển | Đọc kết quả từng mẫu của `@prod` trên MLflow UI: nhóm lỗi là văn bản không khớp từ khóa |
+| a6 | phát triển | v4 (chỉ sửa SKILL.md, 1.0) thay v3 trên `@prod` |
+| a7 | phát triển | (tùy chọn) cùng v4, model haiku |
+| b3 | deploy | Deploy v4 bằng canary trong lúc có traffic: câu trả lời đổi theo version |
+| b4 | deploy | Nghiệm thu: `status`, header `X-Upstream-Version` |
+| b5 | deploy | Rollback rồi deploy lại |
+| b6 | deploy | Version chưa eval bị từ chối deploy |
+| b7 | deploy | (tùy chọn) cùng skill vào `thu-nghiem` (:8001, API gốc `/v1/invoke`) |
 
-Script tự `undeploy` và tắt gateway khi kết thúc. Chạy lại sẽ được version 4, 5...; từ lần hai, v2 bị giữ lại
-(`promote.kept_current`) vì `@prod` đang là bản tốt hơn. Đó là đúng thiết kế.
+Muốn số version bắt đầu từ 1 và `@prod` chưa trỏ đi đâu: làm sạch kho trước
+([Kịch bản, mục 1.3](KICH-BAN-DEMO.md#13-làm-sạch-kho-trước-buổi-demo)). Phần deploy cần Linux, macOS hoặc WSL2.

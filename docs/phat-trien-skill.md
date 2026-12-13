@@ -64,13 +64,14 @@ shell** (`;`, `|`, `$( )` chỉ là chữ). Mọi lệnh khác bị từ chối.
 thấy biến của `.env`), có timeout (`agent.script_timeout_s`, mặc định 30 giây). Dù vậy script vẫn là code chạy trên
 máy chủ: **ai đăng ký được skill vào kho thì coi như có quyền deploy code**.
 
-Ba bản skill của ví dụ:
+Bốn bản skill của ví dụ (agent `claude-cli:sonnet`, cùng goldset 17 câu, gate `accuracy >= 0.70`):
 
-| Bản | Thay đổi | Điểm trên goldset 13 câu |
+| Bản | Thay đổi | accuracy |
 |---|---|---|
-| `skills/v1` | 3 phòng: Tài chính - Kế toán, Tổ chức - Nhân sự, Văn phòng | 0.54 (trượt gate) |
-| `skills/v2` | Thêm Phòng Kỹ thuật - CNTT và một số từ khóa | 0.92 (đạt) |
-| `skills/v3` | `chuan_hoa.py` chuẩn hóa Unicode và gộp khoảng trắng | 1.0 (đạt) |
+| `skills/v1` | 3 phòng: Tài chính - Kế toán, Tổ chức - Nhân sự, Văn phòng | 0.47 (trượt gate) |
+| `skills/v2` | Thêm Phòng Kỹ thuật - CNTT và một số từ khóa | 0.76 (đạt) |
+| `skills/v3` | `chuan_hoa.py` chuẩn hóa Unicode và gộp khoảng trắng | 0.82 (đạt) |
+| `skills/v4` | Chỉ sửa `SKILL.md` + `references/`: script không khớp từ khóa thì agent suy luận theo chức năng | 1.0 (đạt; với `offline` bằng v3) |
 
 ## 2. Vòng lặp phát triển
 
@@ -321,12 +322,15 @@ khi test): `SkillOps(cfg, registry=..., evaluator=...)`.
 
 ## 7. Dùng model thật
 
-Mặc định `agent.model: offline` dùng **model giả lập** (`skillops/offline_model.py`), không cần API key: nó làm
-đúng các bước của agent thật (đọc `SKILL.md`, gọi `execute` chạy script mà SKILL.md chỉ tới, trả kết quả), nên
-sửa SKILL.md, script hay `assets/` thì điểm đổi thật. Dùng model thật:
+Ví dụ dùng `agent.model: ${SKILL_MODEL:-claude-cli:sonnet}`: Claude qua Claude Code CLI, không cần API key
+(xem [Hai nhánh của deepagent](#hai-nhánh-của-deepagent-api-key-hoặc-claude-cli)). `SKILL_MODEL=offline` dùng
+**model giả lập** (`skillops/offline_model.py`, mặc định của thư viện khi không khai báo): không cần gì, làm đúng các
+bước của agent thật (đọc `SKILL.md`, gọi `execute` chạy script mà SKILL.md chỉ tới, trả kết quả), nên sửa script hay
+`assets/` thì điểm đổi thật; nhưng nó không suy luận, nên sửa *hướng dẫn* trong SKILL.md (như v4 của ví dụ) không
+đổi điểm. Dùng model qua API key:
 
 ```bash
-SKILL_MODEL=anthropic:claude-sonnet-4-5     # trong .env; YAML đọc qua ${SKILL_MODEL:-offline}
+SKILL_MODEL=anthropic:claude-sonnet-4-5     # trong .env; YAML đọc qua ${SKILL_MODEL:-claude-cli:sonnet}
 ANTHROPIC_API_KEY=<key>
 ```
 
@@ -454,12 +458,14 @@ skill:
   alias: prod                            # alias mà promote gắn khi đạt gate (mặc định prod)
 
 agent:                                   # agent dùng khi eval; prod chạy đúng agent này (tag `agent`)
-  model: ${SKILL_MODEL:-offline}         # offline hoặc "<provider>:<model>" của LangChain
+  model: ${SKILL_MODEL:-claude-cli:sonnet}   # claude-cli:<model> | offline | "<provider>:<model>" của LangChain
   system_prompt: "Bạn là trợ lý văn thư. ..."
   script_timeout_s: 30
   output: json                           # json: tách JSON trong câu trả lời; text: giữ nguyên
   # class: scripts/agent.py:Lop          # tùy chọn: agent riêng kế thừa skillops.BaseAgent (mục 7)
-  # options: {}                          # tùy chọn: tham số cho agent riêng
+  options:                               # tham số tự do, ghi vào tag `agent` cùng model
+    cache_dir: .llm_cache                # nhánh claude-cli: cache lời gọi claude -p
+    cli_timeout_s: 180
 
 eval:
   dataset: data/eval.jsonl               # goldset (bắt buộc): .jsonl | .json | .csv | .parquet
@@ -471,11 +477,12 @@ eval:
     - {type: json_schema, schema: assets/output-schema.json}
     - {type: custom, target: "phan_loai_scorers:CoLyDo"}
   gate:                                  # số = tối thiểu, hoặc {min: .., max: ..}
-    accuracy: 0.85
+    accuracy: 0.70
     valid_json_rate: 1.0
   compare_metric: accuracy               # bản mới thấp hơn bản đang mang alias thì giữ bản cũ
   log_source: true                       # eval local: lưu thư mục skill đã eval vào run (skill_src/)
   log_dataset: true                      # lưu goldset vào run (eval/dataset/); deploy lấy vài câu smoke test
+  trace: false                           # true: mỗi mẫu một trace (MLflow Tracing, tab Traces của run)
 
 log:
   level: ${LOG_LEVEL:-INFO}

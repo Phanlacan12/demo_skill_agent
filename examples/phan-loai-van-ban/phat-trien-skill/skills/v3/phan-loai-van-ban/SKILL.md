@@ -6,7 +6,7 @@ compatibility: Cần tool execute để chạy script Python 3.10+ (chỉ dùng 
 allowed-tools: read_file execute
 metadata:
   version: "3"
-  changelog: "Đóng gói đầy đủ: script phân loại, bảng định tuyến dạng dữ liệu, tài liệu tham khảo, schema đầu ra; chuẩn hóa khoảng trắng và Unicode trước khi so từ khóa"
+  changelog: "Chuẩn hóa Unicode NFC và gộp khoảng trắng trước khi so từ khóa (văn bản dán từ PDF)"
 ---
 # Phân loại văn bản đến
 

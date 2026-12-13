@@ -17,13 +17,26 @@ skill:
   alias: prod                # alias mà promote gắn khi đạt gate
 
 agent:                       # agent dùng khi eval; eval --version ghi nó vào tag `agent`, prod chạy đúng agent này
-  model: ${SKILL_MODEL:-offline}   # offline (không cần API key) hoặc "<provider>:<model>" của LangChain
+  # claude-cli:sonnet  deepagent, mỗi lượt của model là một lời gọi `claude -p` (Claude Code đã đăng nhập, không
+  #                    cần API key); đổi model: claude-cli:haiku, claude-cli:opus
+  # offline            model giả lập, không gọi LLM (CI, máy không có claude): làm đúng các bước như agent thật
+  #                    nhưng không suy luận được, nên v4 cho kết quả như v3
+  # "<provider>:<model>" của LangChain, vd anthropic:claude-sonnet-4-5 (cần API key)
+  model: ${SKILL_MODEL:-claude-cli:sonnet}
   system_prompt: "Bạn là trợ lý văn thư. Luôn dùng skill phù hợp và trả lời đúng định dạng skill yêu cầu."
   script_timeout_s: 30
   output: json
+  options:                   # chỉ nhánh claude-cli dùng; cũng được ghi vào tag `agent`
+    cache_dir: .llm_cache    # cache từng lời gọi claude -p: eval lại cùng skill + goldset không gọi Claude nữa
+                             # (tương đối theo thư mục config; khi deploy: thư mục của file project)
+    cli_timeout_s: 180       # giới hạn mỗi lời gọi claude -p
 
 eval:
-  dataset: data/eval.jsonl   # goldset: .jsonl | .json | .csv | .parquet
+  # goldset duy nhất, mọi version eval trên cùng bộ này nên so sánh được với nhau. Cột `nhom`:
+  #   co-tu-khoa (13)    văn bản có từ khóa của đơn vị
+  #   khong-tu-khoa (3)  diễn đạt khác, không khớp từ khóa nào: chỉ agent suy luận (v4) mới làm đúng
+  #   doi-chung (1)      không khớp từ khóa và đúng là Văn phòng: bản suy luận không được đẩy nhầm đi nơi khác
+  dataset: data/eval.jsonl   # .jsonl | .json | .csv | .parquet
   input_field: text          # cột đưa cho agent
   expected_field: label      # cột đáp án
   scorers:
@@ -34,10 +47,11 @@ eval:
     # LLM judge của MLflow (cần API key của model chấm):
     # - {type: mlflow, scorer: Correctness, output_key: don_vi, args: {model: "openai:/gpt-4o-mini"}}
   gate:                      # ngưỡng để promote: số = tối thiểu, hoặc {min: .., max: ..}
-    accuracy: 0.85
+    accuracy: 0.70           # v1 0.47 trượt; v2 0.76, v3 0.82, v4 1.0 (Claude) đạt
     valid_json_rate: 1.0
   compare_metric: accuracy   # bản mới thấp hơn bản đang mang alias thì giữ nguyên
   log_dataset: true          # lưu goldset vào run (eval/dataset/ + mục Datasets); deploy lấy vài câu để smoke test
+  trace: true                # mỗi mẫu một trace (tab Traces của run): agent đọc gì, chạy script nào, trả gì
 
 log:
   level: ${LOG_LEVEL:-INFO}

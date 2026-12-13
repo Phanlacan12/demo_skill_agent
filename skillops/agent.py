@@ -97,8 +97,19 @@ class SkillScriptBackend(LocalShellBackend):
         timeout = timeout or self._default_timeout
         t0 = time.perf_counter()
         try:
+            # -X utf8: stdout UTF-8 cả trên Windows (-E bỏ qua PYTHONIOENCODING, console
+            # mặc định cp1252 không in được tiếng Việt)
             proc = subprocess.run(
-                [sys.executable, "-B", "-E", "-s", str(script), *argv[2:]],
+                [
+                    sys.executable,
+                    "-B",
+                    "-E",
+                    "-s",
+                    "-X",
+                    "utf8",
+                    str(script),
+                    *argv[2:],
+                ],
                 cwd=script.parent.parent,
                 capture_output=True,
                 text=True,

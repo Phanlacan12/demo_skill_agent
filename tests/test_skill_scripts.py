@@ -40,7 +40,7 @@ class ScriptRunner:
         return sum(hits) / len(rows)
 
 
-@pytest.mark.parametrize("version", ["v1", "v2", "v3"])
+@pytest.mark.parametrize("version", ["v1", "v2", "v3", "v4"])
 def test_skill_structure(version):
     """Mỗi bản có SKILL.md, script; SkillMeta đọc đúng tên và version."""
     d = SKILLS[version]
@@ -52,7 +52,7 @@ def test_skill_structure(version):
     }
 
 
-@pytest.mark.parametrize("version", ["v1", "v2", "v3"])
+@pytest.mark.parametrize("version", ["v1", "v2", "v3", "v4"])
 def test_output_matches_schema(version):
     """Output có đủ trường bắt buộc của schema, mọi giá trị là chuỗi."""
     schema_file = SKILLS[version] / "assets" / "output-schema.json"
@@ -77,14 +77,44 @@ def test_v3_normalizes_unicode_and_spaces(skill_dir):
 
 
 @pytest.mark.parametrize(
-    "version, passes_gate", [("v1", False), ("v2", True), ("v3", True)]
+    "version, passes_gate", [("v1", False), ("v2", True), ("v3", True), ("v4", True)]
 )
 def test_goldset_accuracy_vs_gate(cfg, version, passes_gate, eval_rows):
-    """v1 phải trượt gate trong skillops.yaml (kịch bản demo), v2 và v3 phải đạt."""
+    """v1 phải trượt gate trong skillops.yaml (kịch bản demo), v2 → v4 phải đạt."""
     acc = ScriptRunner.accuracy(SKILLS[version], eval_rows)
     assert (acc >= cfg.eval.gate["accuracy"]) is passes_gate
 
 
-def test_v3_is_perfect_on_goldset(eval_rows):
-    """v3 đúng 100%."""
-    assert ScriptRunner.accuracy(SKILLS["v3"], eval_rows) == 1.0
+def test_v3_misses_only_unmatched_texts(eval_rows):
+    """Script v3 đúng mọi văn bản có từ khóa, sai đúng 3 ca không khớp từ khóa."""
+    wrong = [
+        r["nhom"]
+        for r in eval_rows
+        if ScriptRunner.run(SKILLS["v3"], r["text"])["don_vi"] != r["label"]
+    ]
+    assert wrong == ["khong-tu-khoa"] * 3
+
+
+def test_unmatched_group_needs_the_agent(eval_rows):
+    """Nhóm khong-tu-khoa và doi-chung: script không khớp từ khóa nào (v4 dùng chung
+    script với v3). Chỉ bước suy luận trong SKILL.md v4 (model thật) làm đúng
+    khong-tu-khoa; doi-chung vẫn phải là Văn phòng."""
+    for row in eval_rows:
+        out = ScriptRunner.run(SKILLS["v4"], row["text"])
+        no_match = out["ly_do"].startswith("không khớp")
+        assert no_match is (row["nhom"] != "co-tu-khoa"), row["text"]
+        assert (out["don_vi"] == row["label"]) is (row["nhom"] != "khong-tu-khoa")
+
+
+def test_v4_only_changes_instructions():
+    """v4 chỉ khác v3 ở SKILL.md, tài liệu tham khảo, mô tả schema.
+
+    Script và bảng từ khóa giữ nguyên.
+    """
+    for rel in (
+        "scripts/phan_loai.py",
+        "scripts/chuan_hoa.py",
+        "assets/bang-dinh-tuyen.json",
+    ):
+        v3 = (SKILLS["v3"] / rel).read_bytes()
+        assert (SKILLS["v4"] / rel).read_bytes() == v3, rel

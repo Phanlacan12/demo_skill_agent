@@ -24,7 +24,7 @@ CONFIG = DEV / "skillops.yaml"
 PROJECTS = EXAMPLE / "trien-khai"  # người deploy
 PROJECT = PROJECTS / "van-thu.yaml"
 SKILL = "phan-loai-van-ban"
-SKILLS = {v: DEV / "skills" / v / "phan-loai-van-ban" for v in ("v1", "v2", "v3")}
+SKILLS = {v: DEV / "skills" / v / "phan-loai-van-ban" for v in ("v1", "v2", "v3", "v4")}
 
 os.environ.update(
     {

@@ -162,6 +162,8 @@ class EvalConfig:
              không promote.
     log_source: eval local lưu kèm thư mục skill đã chấm (skill_src/).
     log_dataset: lưu bản sao goldset (eval/dataset/) và mục Datasets của run.
+    trace:  ghi trace của agent cho từng mẫu (MLflow Tracing, tab Traces của run):
+            từng lượt model, tool call, kết quả script. Chỉ deepagent (SkillAgent).
     """
 
     dataset: str | Path
@@ -172,6 +174,7 @@ class EvalConfig:
     compare_metric: str | None = None
     log_source: bool = True
     log_dataset: bool = True
+    trace: bool = False
 
 
 @dataclass(frozen=True)
@@ -472,7 +475,7 @@ class ConfigLoader(metaclass=Singleton):
         ev = self.section(EvalConfig, data, "eval")
         if not ev.get("dataset"):
             raise ValueError("Config thiếu eval.dataset (đường dẫn goldset)")
-        for flag in ("log_source", "log_dataset"):
+        for flag in ("log_source", "log_dataset", "trace"):
             if isinstance(ev.get(flag), str):
                 ev[flag] = ev[flag].lower() in ("1", "true", "yes")
         ev["scorers"] = tuple(ev.get("scorers") or ())

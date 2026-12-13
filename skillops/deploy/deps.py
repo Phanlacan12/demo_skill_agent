@@ -36,5 +36,7 @@ class DeployDeps:
             state=StateStore(cfg),
             registry=ProjectRegistry(cfg),
             launcher=ProcessLauncher(cfg),
-            http=httpx.Client(timeout=httpx.Timeout(30, connect=2)),
+            http=httpx.Client(
+                timeout=httpx.Timeout(cfg.rollout.request_timeout_s, connect=2)
+            ),
         )

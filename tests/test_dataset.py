@@ -27,10 +27,10 @@ class GoldsetWriter:
 
 
 def test_example_goldset(cfg):
-    """Goldset của ví dụ: 13 mẫu, expected lấy từ cột label."""
+    """Goldset của ví dụ: 17 mẫu, expected lấy từ cột label."""
     ev = cfg.eval
     cases = GoldsetLoader().load(cfg.dataset_path, ev.input_field, ev.expected_field)
-    assert len(cases) == 13
+    assert len(cases) == 17
     assert cases[0].inputs and cases[0].expected == cases[0].row["label"]
 
 

@@ -156,6 +156,15 @@ warnings.txt
 # pycache
 *.pyc
 
+# Ví dụ phân loại văn bản: goldset bịa, commit được
+!examples/phan-loai-van-ban/phat-trien-skill/data/
+
+# cache lời gọi `claude -p` (agent.options.cache_dir)
+.llm_cache/
+
+# pid của gateway do run_demo.sh bật nền
+examples/phan-loai-van-ban/trien-khai/.gateway*.pid
+
 # Ví dụ đối soát: goldset/replay chứa trích đoạn SRS + code dự án, không commit
 !examples/doi-soat-yeu-cau/phat-trien-skill/data/
 examples/doi-soat-yeu-cau/phat-trien-skill/data/*

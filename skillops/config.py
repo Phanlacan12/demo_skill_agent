@@ -46,10 +46,18 @@ from skillops.utils import Singleton
 os.environ.setdefault("MLFLOW_SUPPRESS_PRINTING_URL_TO_STDOUT", "true")
 os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 
-# Giá trị đặc biệt của agent.model: model giả lập skillops/offline_model.py, không
-# cần API key. Giá trị khác là tên model LangChain dạng "<provider>:<model>",
-# vd "anthropic:claude-sonnet-4-5".
+# Giá trị của agent.model (deepagent, SkillAgent) chọn một trong hai nhánh:
+# - nhánh API (ApiSkillAgent, cần API key của provider):
+#     "<provider>:<model>"  tên model LangChain, vd "anthropic:claude-sonnet-4-5";
+#     "api"                 lấy `model` trong frontmatter SKILL.md của skill;
+#     "offline"             model giả lập skillops/offline_model.py, không cần key.
+# - nhánh Claude CLI (ClaudeCliSkillAgent, gọi `claude -p` của Claude Code đã đăng
+#   nhập, không cần API key):
+#     "claude-cli:<model>"  vd "claude-cli:sonnet";
+#     "claude-cli"          lấy `model` trong SKILL.md (không có: model mặc định).
 OFFLINE_MODEL = "offline"
+API_MODEL = "api"
+CLAUDE_CLI_MODEL = "claude-cli"
 DEFAULT_SYSTEM_PROMPT = (
     "Bạn là trợ lý AI. Luôn dùng skill phù hợp và trả lời đúng định dạng skill yêu cầu."
 )
@@ -111,7 +119,9 @@ class AgentConfig:
     skill; Lop kế thừa `skillops.agent.BaseAgent`. Dùng khi skill không chạy được
     theo kiểu một câu text qua sandbox (vd skill đọc cả tài liệu và source code).
     File nằm trong skill nên được đánh version và kiểm digest cùng skill. Bỏ trống:
-    deepagent (`SkillAgent`).
+    deepagent (`SkillAgent`), nhánh API hay Claude CLI tùy `model` (xem
+    OFFLINE_MODEL / CLAUDE_CLI_MODEL ở đầu module); tool của deepagent giới hạn theo
+    `allowed-tools` trong SKILL.md.
     `options`: tham số tự do cho agent (đường dẫn dữ liệu, chế độ...), ghi vào tag
     `agent` cùng các trường khác để prod chạy đúng điều kiện đã eval.
     """

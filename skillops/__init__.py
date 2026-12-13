@@ -13,6 +13,8 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 from skillops.config import (
+    API_MODEL,
+    CLAUDE_CLI_MODEL,
     OFFLINE_MODEL,
     AgentConfig,
     ApiConfig,
@@ -32,8 +34,17 @@ from skillops.deploy.project import (
 )
 
 if TYPE_CHECKING:
-    from skillops.agent import AgentResult, BaseAgent, Prediction, SkillAgent
+    from skillops.agent import (
+        AgentResult,
+        ApiSkillAgent,
+        BaseAgent,
+        ClaudeCliSkillAgent,
+        Prediction,
+        SkillAgent,
+        SkillSpec,
+    )
     from skillops.api import SkillAPI, SkillAPIFactory
+    from skillops.claude_cli import ClaudeCli, ClaudeCliChatModel
     from skillops.deploy.deployer import Deployer
     from skillops.deploy.gateway import Gateway, GatewayApp
     from skillops.evaluation import Evaluator
@@ -45,6 +56,11 @@ __version__ = "0.1.0"
 _LAZY = {
     "SkillOps": "skillops.pipeline",
     "SkillAgent": "skillops.agent",
+    "ApiSkillAgent": "skillops.agent",
+    "ClaudeCliSkillAgent": "skillops.agent",
+    "SkillSpec": "skillops.agent",
+    "ClaudeCli": "skillops.claude_cli",
+    "ClaudeCliChatModel": "skillops.claude_cli",
     "BaseAgent": "skillops.agent",
     "Prediction": "skillops.agent",
     "AgentResult": "skillops.agent",
@@ -58,11 +74,17 @@ _LAZY = {
 }
 
 __all__ = [
+    "API_MODEL",
+    "CLAUDE_CLI_MODEL",
     "OFFLINE_MODEL",
     "AgentConfig",
     "AgentResult",
     "ApiConfig",
+    "ApiSkillAgent",
     "BaseAgent",
+    "ClaudeCli",
+    "ClaudeCliChatModel",
+    "ClaudeCliSkillAgent",
     "ConfigLoader",
     "Deployer",
     "EvalConfig",
@@ -84,6 +106,7 @@ __all__ = [
     "SkillOpsConfig",
     "SkillPackaging",
     "SkillService",
+    "SkillSpec",
 ]
 
 

@@ -17,14 +17,23 @@ Mỗi lần gọi, `text` là JSON của một yêu cầu SRS
 Output: {"status", "raw_status", "evidence", "note", "cost_usd"}; status theo bộ
 nhãn của goldset: Khớp, Khớp một phần, Sai lệch, Chưa làm, Cần người kiểm tra.
 
-Ba chế độ, chọn bằng agent.model:
-- "claude-cli:<model>" (vd "claude-cli:sonnet", mặc định của ví dụ): chạy thật
-  bằng scripts/doisoat.py của chính version này, gọi Claude qua lệnh `claude -p`
-  (tài khoản Claude Code đã đăng nhập trên máy, không cần API key).
+Giống skill gốc, CHẠY skill và EVAL là hai bước riêng: chay_skill.py chạy skill một
+lần trên cả goldset (match_code của doisoat.py, nhiều lời gọi song song, như lệnh
+`doisoat.py code` của skill) và ghi srs_code.json; bước eval chỉ PHÁT LẠI kết quả đó,
+không gọi LLM. Các chế độ, chọn bằng agent.model:
+- "replay:<model>" (vd "replay:claude-code:sonnet", mặc định của ví dụ): phát lại
+  srs_code.json mà chay_skill.py đã chạy bằng <model> với đúng skill của version này
+  (options.runs_dir/<model>-<mã băm>/srs_code.json). <model> là:
+    claude-code:<m>  như skill gốc trong Claude Code: subagent đọc SKILL.md, tự lần
+                     theo code bằng Read/Grep (mã băm gồm cả SKILL.md)
+    claude-cli:<m>   chế độ tự động match_code (mã băm: doisoat.py + ds.py)
+- "offline": phát lại nhận định thô có sẵn (options.replay, theo srs_id); dùng cho
+  CI và dữ liệu mẫu.
+- "claude-cli:<model>" (vd "claude-cli:sonnet"): chạy skill bằng Claude qua lệnh
+  `claude -p` (tài khoản Claude Code đã đăng nhập, không cần API key). chay_skill.py
+  dùng chế độ này; eval trực tiếp bằng nó thì mỗi yêu cầu một lời gọi, tuần tự.
 - tên model API (vd "claude-sonnet-5-5"): như trên nhưng gọi Anthropic API bằng lớp
   LLM của doisoat.py (cần ANTHROPIC_API_KEY).
-- "offline": PHÁT LẠI nhận định thô đã có (options.replay, theo srs_id). Không gọi
-  LLM; dùng cho CI và khi không có máy đăng nhập Claude.
 
 Chạy thật cần options.src + options.graph (CodeIndex) và nên có options.srs: file
 srs.json của skill để bổ sung description, keywords cho yêu cầu trong goldset.
@@ -37,8 +46,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +83,8 @@ class ClaudeCliLLM:
         self.timeout = int(options.get("cli_timeout_s", 600))
         self.extra = [str(a) for a in options.get("cli_args", [])]
         self.last_cost_usd = 0.0
+        self.total_cost_usd = 0.0  # cộng dồn, an toàn khi gọi song song
+        self._lock = threading.Lock()
         cache_dir.mkdir(parents=True, exist_ok=True)
 
     def command(self, schema: dict) -> list[str]:
@@ -127,6 +140,8 @@ class ClaudeCliLLM:
                         check=False,
                     )
                 data, self.last_cost_usd = self.parse(proc.stdout)
+                with self._lock:
+                    self.total_cost_usd += self.last_cost_usd
                 cached.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
                 return data
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
@@ -144,13 +159,58 @@ class DoiSoatAgent(BaseAgent):
         self.post = self.load_script(post.name) if post.is_file() else None
         if self.offline:
             self.replay = self._load_rows(self.option_path("replay"))
+        elif self.replay_model:
+            self.replay = self._load_run(self.replay_model)
         else:
             self._init_live()
 
     @property
     def offline(self) -> bool:
-        """agent.model = offline: phát lại, không gọi LLM."""
+        """agent.model = offline: phát lại nhận định có sẵn, không gọi LLM."""
         return self.config.model == "offline"
+
+    @property
+    def replay_model(self) -> str | None:
+        """agent.model = replay:<model> -> <model>; chế độ khác -> None."""
+        model = self.config.model
+        return model.split(":", 1)[1] if model.startswith("replay:") else None
+
+    @property
+    def replaying(self) -> bool:
+        """Đang phát lại (offline hoặc replay:<model>), không gọi LLM."""
+        return self.offline or self.replay_model is not None
+
+    # ---------- kết quả chạy skill ----------
+    def scripts_hash(self, model: str = "") -> str:
+        """Mã băm của phần skill quyết định nhận định thô khi chạy bằng `model`.
+
+        Luôn gồm scripts/doisoat.py + ds.py (tìm code ứng viên, chấm tự động);
+        chế độ claude-code thêm SKILL.md (hướng dẫn mà subagent làm theo). Hai
+        version cùng mã băm cho cùng nhận định thô, dùng chung một lần chạy.
+        """
+        files = [self.skill_dir / "scripts" / n for n in ("doisoat.py", "ds.py")]
+        if model.startswith("claude-code"):
+            files.append(self.skill_dir / "SKILL.md")
+        h = hashlib.sha256()
+        for f in files:
+            h.update(f.read_bytes())
+        return h.hexdigest()[:12]
+
+    def run_file(self, model: str) -> Path:
+        """srs_code.json của lần chạy skill bằng `model` với skill của version này."""
+        slug = re.sub(r"[^A-Za-z0-9.]+", "-", model).strip("-")
+        runs = self.root / str(self.options.get("runs_dir", "data/runs"))
+        return runs / f"{slug}-{self.scripts_hash(model)}" / "srs_code.json"
+
+    def _load_run(self, model: str) -> dict[str, dict]:
+        """Nhận định thô của lần chạy skill; chưa chạy -> báo lệnh cần chạy."""
+        path = self.run_file(model)
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"Chưa chạy skill bằng {model} cho script của version này ({path}). "
+                f"Chạy: python chay_skill.py --skill {self.skill_dir} --model {model}"
+            )
+        return self._load_rows(path)
 
     # ---------- dựng ----------
     @staticmethod
@@ -176,18 +236,45 @@ class DoiSoatAgent(BaseAgent):
             self.llm = ClaudeCliLLM(name, cache, self.ds.SYSTEM, self.options)
         else:  # tên model API, nhận cả "anthropic:<model>"
             self.llm = self.ds.LLM(name, cache)
-        self.index = self.ds.CodeIndex(self.option_path("graph"), self.option_path("src"))
+        self.index = self.ds.CodeIndex(
+            self.option_path("graph"), self.option_path("src")
+        )
         self.glossary = (
             self.option_path("glossary").read_text(encoding="utf-8")
             if self.options.get("glossary")
             else ""
         )
-        self.srs = self._load_rows(self.option_path("srs")) if self.options.get("srs") else {}
+        self.srs = (
+            self._load_rows(self.option_path("srs")) if self.options.get("srs") else {}
+        )
+
+    # ---------- chạy skill ----------
+    def prepare(self, req: dict) -> dict:
+        """Bổ sung title, description, keywords... của yêu cầu từ srs.json."""
+        known = self.srs.get(req["srs_id"], {})
+        req.setdefault("id", req["srs_id"])
+        for key in ("title", "description", "keywords", "ref", "module"):
+            if not req.get(key) and known.get(key):
+                req[key] = known[key]
+        req.setdefault("title", "")
+        if not req.get("description"):
+            req["description"] = req.get("quote") or req["title"]
+        return req
+
+    def run_skill(self, reqs: list[dict], workers: int = 4) -> list[dict]:
+        """Chạy skill trên nhiều yêu cầu như `doisoat.py code`: match_code cả lô,
+        `workers` lời gọi LLM song song, có lượt kiểm tra ngược (pass 2)."""
+        if self.replaying:
+            raise RuntimeError("run_skill cần model chạy thật (claude-cli:<model>)")
+        prepared = [self.prepare(dict(r)) for r in reqs]
+        return self.ds.match_code(
+            self.llm, prepared, self.index, self.glossary, workers
+        )["rows"]
 
     # ---------- chấm ----------
     def judge(self, req: dict) -> dict:
         """Nhận định thô cho một yêu cầu (trạng thái theo nhãn của skill)."""
-        if self.offline:
+        if self.replaying:
             row = self.replay.get(req["srs_id"])
             if row is None:
                 return {
@@ -197,14 +284,9 @@ class DoiSoatAgent(BaseAgent):
                     "note": "Không có nhận định để phát lại cho yêu cầu này",
                 }
             return dict(row)
-        known = self.srs.get(req["srs_id"], {})
-        for key in ("title", "description", "keywords", "ref", "module"):
-            if not req.get(key) and known.get(key):
-                req[key] = known[key]
-        req.setdefault("title", "")
-        if not req.get("description"):
-            req["description"] = req.get("quote") or req["title"]
-        rows = self.ds.match_code(self.llm, [req], self.index, self.glossary, 1)["rows"]
+        rows = self.ds.match_code(
+            self.llm, [self.prepare(req)], self.index, self.glossary, 1
+        )["rows"]
         row = rows[0]
         row["cost_usd"] = getattr(self.llm, "last_cost_usd", None)
         return row

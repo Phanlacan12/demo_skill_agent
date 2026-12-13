@@ -13,16 +13,20 @@ import sys
 import tempfile
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import yaml
 from deepagents import create_deep_agent
 from deepagents.backends import LocalShellBackend
 from deepagents.backends.protocol import ExecuteResponse
+from langchain.agents.middleware import AgentMiddleware
+from langchain_core.messages import ToolMessage
 
-from skillops.config import OFFLINE_MODEL, AgentConfig
+from skillops.config import API_MODEL, CLAUDE_CLI_MODEL, OFFLINE_MODEL, AgentConfig
 from skillops.utils import LogManager, Singleton, StructLogger
 
 log = LogManager().get_logger(__name__)
@@ -145,7 +149,7 @@ class SkillScriptBackend(LocalShellBackend):
 
 
 class ModelFactory(metaclass=Singleton):
-    """Singleton: tạo model cho agent từ tên trong AgentConfig.model."""
+    """Singleton: tạo model của nhánh API từ tên trong AgentConfig.model."""
 
     def create(self, name: str = OFFLINE_MODEL) -> Any:
         """Model giả lập khi name là OFFLINE_MODEL.
@@ -157,6 +161,141 @@ class ModelFactory(metaclass=Singleton):
 
             return OfflineSkillModel()
         return name
+
+
+# Tên tool của Claude Code (allowed-tools viết cho Claude Code) -> tool của deepagent
+CLAUDE_CODE_TOOLS = {
+    "read": "read_file",
+    "write": "write_file",
+    "edit": "edit_file",
+    "multiedit": "edit_file",
+    "glob": "glob",
+    "grep": "grep",
+    "ls": "ls",
+    "bash": "execute",
+    "task": "task",
+    "agent": "task",
+}
+DEEPAGENT_TOOLS = (
+    "ls",
+    "read_file",
+    "write_file",
+    "edit_file",
+    "delete",
+    "glob",
+    "grep",
+    "execute",
+    "task",
+)
+
+
+@dataclass(frozen=True)
+class SkillSpec:
+    """Phần frontmatter của SKILL.md mà agent dùng.
+
+    model: model skill chỉ định (`model:`), dùng khi agent.model chỉ chọn nhánh
+           ("claude-cli" hoặc "api"); None: không chỉ định.
+    tools: tool của deepagent được dùng, từ `allowed-tools` (chuỗi cách nhau bằng
+           khoảng trắng/dấu phẩy, hoặc list). Nhận cả tên của deepagent (read_file,
+           execute...) lẫn của Claude Code (Read, Bash(python:*)...); read_file luôn
+           có (để đọc SKILL.md). None: không khai báo, dùng mọi tool.
+    """
+
+    name: str
+    model: str | None = None
+    tools: tuple[str, ...] | None = None
+
+    @classmethod
+    def load(cls, skill_dir: Path) -> "SkillSpec":
+        """Đọc frontmatter (khối --- ... --- đầu file) của skill_dir/SKILL.md."""
+        text = (Path(skill_dir) / "SKILL.md").read_text(encoding="utf-8")
+        match = re.match(r"\A---\s*\n(.*?)\n---\s*(\n|\Z)", text, re.S)
+        meta = (yaml.safe_load(match.group(1)) if match else None) or {}
+        if not isinstance(meta, dict):
+            raise ValueError(f"Frontmatter của {skill_dir}/SKILL.md không phải mapping")
+        raw = meta.get("allowed-tools")
+        return cls(
+            name=str(meta.get("name") or Path(skill_dir).name),
+            model=str(meta["model"]) if meta.get("model") else None,
+            tools=cls.tool_names(raw) if raw else None,
+        )
+
+    @staticmethod
+    def tool_names(raw: str | list[str]) -> tuple[str, ...]:
+        """allowed-tools -> tên tool của deepagent (bỏ qua tool không có)."""
+        items = (
+            raw if isinstance(raw, list) else re.findall(r"[\w-]+(?:\([^)]*\))?", raw)
+        )
+        names = ["read_file"]
+        for item in items:
+            base = str(item).split("(", 1)[0].strip()
+            name = (
+                base if base in DEEPAGENT_TOOLS else CLAUDE_CODE_TOOLS.get(base.lower())
+            )
+            if name is None:
+                log.warning(
+                    "skill.tools.unknown",
+                    "allowed-tools có tool deepagent không có, bỏ qua",
+                    tool=str(item),
+                )
+            elif name not in names:
+                names.append(name)
+        return tuple(names)
+
+
+class AllowedToolsMiddleware(AgentMiddleware):
+    """Chỉ cho model thấy và gọi các tool trong `allowed` (allowed-tools của skill).
+
+    Lọc danh sách tool gửi cho model; tool call tới tool khác bị trả lỗi thay vì chạy.
+    """
+
+    def __init__(self, allowed: Sequence[str]):
+        """allowed: tên tool của deepagent."""
+        super().__init__()
+        self.allowed = frozenset(allowed)
+
+    def _filter(self, request: Any) -> Any:
+        """Request chỉ còn tool được phép."""
+        tools = [t for t in request.tools if self._name(t) in self.allowed]
+        return request.override(tools=tools)
+
+    @staticmethod
+    def _name(tool: Any) -> str | None:
+        """Tên của tool (BaseTool hoặc dict)."""
+        return (
+            tool.get("name") if isinstance(tool, dict) else getattr(tool, "name", None)
+        )
+
+    def _reject(self, request: Any) -> ToolMessage | None:
+        """ToolMessage lỗi nếu tool call tới tool không được phép."""
+        name = request.tool_call["name"]
+        if name in self.allowed:
+            return None
+        log.warning(
+            "skill.tools.denied", "Tool không nằm trong allowed-tools", tool=name
+        )
+        return ToolMessage(
+            content=f"Error: tool {name} không được skill cho phép (allowed-tools).",
+            tool_call_id=request.tool_call["id"] or "",
+            name=name,
+            status="error",
+        )
+
+    def wrap_model_call(self, request: Any, handler: Callable) -> Any:
+        """Lọc tool trước khi tới model."""
+        return handler(self._filter(request))
+
+    async def awrap_model_call(self, request: Any, handler: Callable) -> Any:
+        """Bản async của wrap_model_call."""
+        return await handler(self._filter(request))
+
+    def wrap_tool_call(self, request: Any, handler: Callable) -> Any:
+        """Từ chối tool call tới tool không được phép."""
+        return self._reject(request) or handler(request)
+
+    async def awrap_tool_call(self, request: Any, handler: Callable) -> Any:
+        """Bản async của wrap_tool_call."""
+        return self._reject(request) or await handler(request)
 
 
 @dataclass(frozen=True)
@@ -241,7 +380,8 @@ class BaseAgent(ABC):
     chạy), `config` (AgentConfig), `root` (thư mục config), `options`,
     `option_path(key)`, `load_script("file.py")` (nạp script CỦA VERSION NÀY).
 
-    Agent có sẵn: SkillAgent (deepagent + sandbox). Agent riêng khai báo trong YAML:
+    Agent có sẵn: SkillAgent (deepagent + sandbox; nhánh ApiSkillAgent /
+    ClaudeCliSkillAgent). Agent riêng khai báo trong YAML:
 
         agent:
           class: scripts/my_agent.py:MyAgent   # file nằm trong thư mục skill
@@ -339,11 +479,40 @@ class BaseAgent(ABC):
 
 
 class SkillAgent(BaseAgent):
-    """Agent mặc định: deepagent dựng từ một thư mục skill (mỗi thư mục một instance).
+    """Lớp gốc của deepagent dựng từ một thư mục skill (mỗi thư mục một instance).
 
-    agent = SkillAgent("skills/v3/phan-loai-van-ban", AgentConfig(model="offline"))
-    agent.invoke("Báo cáo sự cố phần mềm").output   # {"don_vi": ..., "ly_do": ...}
+    Phần chung của hai nhánh: kiểm cấu trúc skill, copy sang thư mục tạm, sandbox
+    `SkillScriptBackend`, đọc frontmatter SKILL.md (`SkillSpec`), giới hạn tool theo
+    `allowed-tools`, dựng `create_deep_agent`, chạy và lấy câu trả lời cuối. Nhánh
+    con chỉ hiện thực `create_model()`:
+
+        ApiSkillAgent        model LangChain gọi API của provider (cần API key),
+                             hoặc model giả lập "offline";
+        ClaudeCliSkillAgent  ClaudeCliChatModel gọi `claude -p` (Claude Code đã đăng
+                             nhập, không cần API key).
+
+    Gọi thẳng SkillAgent(...) sẽ chọn nhánh theo config.model ("claude-cli[:model]"
+    -> ClaudeCliSkillAgent, còn lại -> ApiSkillAgent):
+
+        agent = SkillAgent("skills/v3/phan-loai-van-ban", AgentConfig(model="offline"))
+        agent.invoke("Báo cáo sự cố phần mềm").output   # {"don_vi": ..., "ly_do": ...}
     """
+
+    BRANCH = ""  # tên nhánh, ghi vào log
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> "SkillAgent":
+        """SkillAgent(...) -> instance của nhánh hợp với config.model."""
+        if cls is SkillAgent:
+            config = kwargs.get("config", args[1] if len(args) > 1 else None)
+            cls = SkillAgent.branch_for((config or AgentConfig()).model)
+        return super().__new__(cls)
+
+    @staticmethod
+    def branch_for(model: str) -> type["SkillAgent"]:
+        """Lớp nhánh cho giá trị agent.model."""
+        if model == CLAUDE_CLI_MODEL or model.startswith(f"{CLAUDE_CLI_MODEL}:"):
+            return ClaudeCliSkillAgent
+        return ApiSkillAgent
 
     def __init__(
         self,
@@ -370,22 +539,42 @@ class SkillAgent(BaseAgent):
                 "cần SKILL.md và thư mục scripts/"
             )
         super().__init__(skill_dir, config, root)
+        self.spec = SkillSpec.load(self.skill_dir)
         tmp = Path(tempfile.mkdtemp(prefix="skillroot_"))
         shutil.copytree(self.skill_dir, tmp / "skills" / self.skill_dir.name)
+        self.model = self.create_model()
         self.graph = create_deep_agent(
-            model=ModelFactory().create(self.config.model),
+            model=self.model,
             system_prompt=self.config.system_prompt,
             backend=SkillScriptBackend(
                 root_dir=tmp, timeout=self.config.script_timeout_s
             ),
             skills=["/skills/"],
+            middleware=(
+                [AllowedToolsMiddleware(self.spec.tools)] if self.spec.tools else []
+            ),
         )
         log.debug(
             "agent.build",
             "Đã dựng agent",
             skill_dir=str(self.skill_dir),
-            model=self.config.model,
+            branch=self.BRANCH,
+            model=self.model_name,
+            tools=list(self.spec.tools) if self.spec.tools else "all",
         )
+
+    @property
+    def model_name(self) -> str | None:
+        """Tên model thực dùng: phần sau "<nhánh>:" của agent.model, hoặc `model`
+        trong SKILL.md khi agent.model chỉ chọn nhánh."""
+        prefix, sep, name = self.config.model.partition(":")
+        if prefix in (CLAUDE_CLI_MODEL, API_MODEL):
+            return (name if sep else None) or self.spec.model
+        return self.config.model
+
+    @abstractmethod
+    def create_model(self) -> Any:
+        """Chat model (hoặc tên model LangChain) cho create_deep_agent."""
 
     def predict(self, text: str) -> Prediction:
         """Chạy deepagent, trả câu trả lời cuối cùng và số message."""
@@ -399,10 +588,60 @@ class SkillAgent(BaseAgent):
         return Prediction(content, len(out["messages"]))
 
 
+class ApiSkillAgent(SkillAgent):
+    """Nhánh API: deepagent như thường, model LangChain gọi API (cần API key).
+
+    agent.model: "<provider>:<model>" (vd "anthropic:claude-sonnet-4-5"), "api" (lấy
+    `model` trong SKILL.md, phải là tên LangChain) hoặc "offline" (model giả lập).
+    """
+
+    BRANCH = "api"
+
+    def create_model(self) -> Any:
+        """Model giả lập hoặc tên model LangChain (deepagents tự khởi tạo)."""
+        name = self.model_name
+        if not name:
+            raise ValueError(
+                "agent.model=api nhưng SKILL.md không khai báo `model` "
+                f"({self.skill_dir}); ghi rõ agent.model: <provider>:<model>"
+            )
+        return ModelFactory().create(name)
+
+
+class ClaudeCliSkillAgent(SkillAgent):
+    """Nhánh Claude CLI: deepagent, mỗi lượt của model là một lời gọi `claude -p`.
+
+    agent.model: "claude-cli:<model>" (sonnet, opus, haiku hoặc tên đầy đủ) hoặc
+    "claude-cli" (lấy `model` trong SKILL.md; không có thì model mặc định của tài
+    khoản). Tool vẫn do deepagent chạy (sandbox, allowed-tools của skill); tool có
+    sẵn của Claude Code bị tắt. agent.options dùng: cli_path (mặc định "claude"),
+    cli_timeout_s (600), cli_args (tham số thêm), cache_dir (cache lời gọi, tương
+    đối theo thư mục config).
+    """
+
+    BRANCH = "claude-cli"
+
+    def create_model(self) -> Any:
+        """ClaudeCliChatModel theo model đã chọn và agent.options."""
+        from skillops.claude_cli import ClaudeCliChatModel
+
+        opts = self.options
+        return ClaudeCliChatModel(
+            model=self.model_name,
+            cli_path=str(opts.get("cli_path", "claude")),
+            timeout_s=int(opts.get("cli_timeout_s", 600)),
+            extra_args=[str(a) for a in opts.get("cli_args", [])],
+            cache_dir=(
+                str(self.option_path("cache_dir")) if opts.get("cache_dir") else None
+            ),
+        )
+
+
 class AgentFactory(metaclass=Singleton):
     """Singleton: dựng agent cho một thư mục skill theo AgentConfig.
 
-    agent.class bỏ trống -> SkillAgent (deepagent + sandbox chạy script).
+    agent.class bỏ trống -> SkillAgent (deepagent + sandbox chạy script), nhánh
+    ApiSkillAgent hoặc ClaudeCliSkillAgent theo agent.model.
     agent.class = "scripts/file.py:Lop" -> nạp Lop từ file TRONG thư mục skill (được
     đánh version, kiểm digest cùng skill). Lop phải kế thừa skillops.BaseAgent; được
     gọi Lop(skill_dir, config, root=root). Mỗi thư mục skill nạp thành module riêng,

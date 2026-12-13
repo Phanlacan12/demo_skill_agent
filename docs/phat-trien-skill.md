@@ -336,6 +336,40 @@ agent) được ghi vào tag `agent` của version khi `eval --version`, nên pr
 chỉ cần API key của provider đó (hoặc chủ động thay model ở file project, xem
 [Đóng gói API cho từng project](ship-len-prod.md#3-đóng-gói-skill-thành-api-cho-từng-project)).
 
+### Hai nhánh của deepagent: API key hoặc Claude CLI
+
+`SkillAgent` là lớp gốc chung của deepagent (copy skill vào sandbox, đọc frontmatter SKILL.md, giới hạn tool,
+dựng `create_deep_agent`). `agent.model` chọn một trong hai nhánh con, chỉ khác nhau ở model đưa cho deepagent:
+
+| `agent.model` | Nhánh | Model |
+|---|---|---|
+| `offline` | `ApiSkillAgent` | model giả lập, không cần key |
+| `anthropic:claude-sonnet-4-5` (`<provider>:<model>`) | `ApiSkillAgent` | model LangChain, cần API key của provider |
+| `api` | `ApiSkillAgent` | lấy `model:` trong SKILL.md (phải là tên LangChain) |
+| `claude-cli:sonnet` (`claude-cli:<model>`) | `ClaudeCliSkillAgent` | `claude -p --model sonnet` (Claude Code đã đăng nhập, không cần key) |
+| `claude-cli` | `ClaudeCliSkillAgent` | lấy `model:` trong SKILL.md; không có thì model mặc định của tài khoản |
+
+Nhánh Claude CLI vẫn là deepagent: mỗi lượt của model là một lời gọi `claude -p` với tool của Claude Code bị tắt
+(`--tools ""`) và `--json-schema` ép câu trả lời thành `{"text", "tool_calls"}`; deepagent chạy tool call qua
+sandbox như nhánh API rồi gửi kết quả ở lượt sau (`skillops/claude_cli.py`: `ClaudeCli`, `ClaudeCliChatModel`).
+Tham số trong `agent.options`: `cli_path` (mặc định `claude`), `cli_timeout_s` (600), `cli_args`, `cache_dir`
+(cache lời gọi, eval lại không tốn thêm). Mỗi lượt là một tiến trình `claude`, nên chậm hơn API (vài giây/lượt);
+model nhỏ (haiku) có thể bỏ qua skill và tự trả lời, nên dùng sonnet trở lên.
+
+Skill chỉ định model và tool trong frontmatter SKILL.md (được đánh version cùng skill):
+
+```yaml
+---
+name: phan-loai-van-ban
+model: sonnet                       # dùng khi agent.model là "claude-cli" hoặc "api"
+allowed-tools: read_file execute    # hoặc tên của Claude Code: Read Grep Bash(python:*)
+---
+```
+
+`allowed-tools` giới hạn tool deepagent đưa cho model ở **cả hai nhánh** (`read_file` luôn có để đọc SKILL.md);
+tool call tới tool khác bị trả lỗi, không chạy. Không khai báo: mọi tool của deepagent (`ls`, `read_file`,
+`write_file`, `edit_file`, `delete`, `glob`, `grep`, `execute`, `task`).
+
 ### Agent riêng của skill: kế thừa `skillops.BaseAgent`
 
 Mọi agent trong skillops kế thừa lớp gốc `skillops.BaseAgent`. Agent mặc định là `SkillAgent`: mỗi mẫu goldset là

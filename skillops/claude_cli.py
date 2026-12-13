@@ -1,0 +1,343 @@
+"""Gọi Claude qua lệnh `claude -p` (Claude Code CLI đã đăng nhập, không cần API key).
+
+Hai lớp:
+- `ClaudeCli`: một lời gọi `claude -p` -> JSON theo schema (`--json-schema`), có
+  retry, cache theo nội dung lời gọi, cộng dồn chi phí.
+- `ClaudeCliChatModel`: chat model LangChain bọc `ClaudeCli`, để `create_deep_agent`
+  dùng như mọi model khác. Tool của Claude Code bị tắt (`--tools ""`): Claude chỉ
+  ĐỀ XUẤT tool call (trong JSON trả về), deepagent chạy tool qua backend của nó
+  (sandbox `SkillScriptBackend`), rồi gửi kết quả lại ở lượt sau.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+import tempfile
+import threading
+import uuid
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import ConfigDict, Field, PrivateAttr
+
+from skillops.utils import LogManager, StructLogger
+
+log = LogManager().get_logger(__name__)
+
+
+class ClaudeCli:
+    """Một lời gọi `claude -p`: prompt qua stdin, đầu ra JSON theo schema.
+
+    model:   tên/alias của claude CLI (sonnet, opus, haiku, tên đầy đủ); None: model
+             mặc định của tài khoản.
+    tools:   tool CÓ SẴN của Claude Code được dùng (vd ["Read", "Grep"]); mặc định
+             () = tắt hết, Claude chỉ trả lời.
+    cache_dir: cache kết quả theo (model, system, prompt, schema, tools); chạy lại
+             không tốn thêm. None: không cache.
+    """
+
+    def __init__(
+        self,
+        model: str | None = None,
+        *,
+        cli_path: str = "claude",
+        timeout_s: int = 600,
+        extra_args: Sequence[str] = (),
+        tools: Sequence[str] = (),
+        cache_dir: str | Path | None = None,
+        retries: int = 3,
+    ):
+        """Xem docstring của lớp."""
+        self.model = model
+        self.cli_path = cli_path
+        self.timeout_s = timeout_s
+        self.extra_args = [str(a) for a in extra_args]
+        self.tools = list(tools)
+        self.cache_dir = Path(cache_dir) if cache_dir else None
+        self.retries = max(1, retries)
+        self.last_cost_usd = 0.0
+        self.total_cost_usd = 0.0
+        self._lock = threading.Lock()
+        if self.cache_dir:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def command(self, system: str, schema: dict[str, Any]) -> list[str]:
+        """Lệnh claude -p (prompt đi qua stdin, không lưu session)."""
+        cmd = [self.cli_path, "-p"]
+        if self.model:
+            cmd += ["--model", self.model]
+        return [
+            *cmd,
+            "--output-format",
+            "json",
+            "--json-schema",
+            json.dumps(schema, ensure_ascii=False),
+            "--system-prompt",
+            system,
+            "--tools",
+            ",".join(self.tools),
+            "--no-session-persistence",
+            *self.extra_args,
+        ]
+
+    @staticmethod
+    def parse(stdout: str) -> tuple[dict[str, Any], float]:
+        """stdout của --output-format json -> (kết quả theo schema, chi phí USD)."""
+        outer = json.loads(stdout)
+        if outer.get("is_error"):
+            raise RuntimeError(f"claude CLI lỗi: {str(outer.get('result'))[:300]}")
+        data = outer.get("structured_output")
+        if not isinstance(data, dict):
+            match = re.search(r"\{.*\}", str(outer.get("result", "")), re.S)
+            try:
+                data = json.loads(match.group(0)) if match else None
+            except json.JSONDecodeError:
+                data = None
+        if not isinstance(data, dict):
+            raise RuntimeError("claude CLI không trả JSON theo schema")
+        return data, float(outer.get("total_cost_usd") or 0.0)
+
+    def _cache_file(self, system: str, prompt: str, schema: dict) -> Path | None:
+        """File cache của lời gọi (None khi không cache)."""
+        if self.cache_dir is None:
+            return None
+        key = json.dumps(
+            [self.model, system, prompt, schema, self.tools], sort_keys=True
+        )
+        return self.cache_dir / f"{hashlib.sha256(key.encode()).hexdigest()}.json"
+
+    def call(self, system: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
+        """Gọi claude -p, trả dict theo schema; thử lại `retries` lần khi lỗi."""
+        cached = self._cache_file(system, prompt, schema)
+        if cached is not None and cached.is_file():
+            self.last_cost_usd = 0.0
+            return json.loads(cached.read_text(encoding="utf-8"))
+        last: Exception | None = None
+        for attempt in range(1, self.retries + 1):
+            try:
+                # thư mục tạm rỗng: Claude Code không nạp CLAUDE.md / settings của repo
+                with tempfile.TemporaryDirectory(prefix="skillops_cli_") as cwd:
+                    proc = subprocess.run(
+                        self.command(system, schema),
+                        input=prompt,
+                        cwd=cwd,
+                        capture_output=True,
+                        text=True,
+                        timeout=self.timeout_s,
+                        check=False,
+                    )
+                data, cost = self.parse(proc.stdout)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+                last = e
+                log.warning(
+                    "claude_cli.call.failed",
+                    "Gọi claude CLI lỗi, thử lại",
+                    attempt=attempt,
+                    model=self.model,
+                    error=StructLogger.preview(str(e), 300),
+                )
+                continue
+            with self._lock:
+                self.last_cost_usd = cost
+                self.total_cost_usd += cost
+            if cached is not None:
+                cached.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+            return data
+        raise RuntimeError(f"Gọi claude CLI thất bại sau {self.retries} lần: {last}")
+
+
+TOOL_PROTOCOL = """
+
+# Gọi tool
+
+Bạn có các tool bên dưới và NÊN dùng chúng: làm theo hướng dẫn ở trên (vd đọc
+SKILL.md của skill phù hợp bằng read_file, rồi làm đúng các bước nó chỉ) thay vì tự
+trả lời.
+
+QUAN TRỌNG: trong phiên này KHÔNG gọi tool trực tiếp được (gọi trực tiếp sẽ lỗi
+"No such tool available"). Cách DUY NHẤT để dùng tool là liệt kê nó trong
+"tool_calls" của JSON trả về; hệ thống chạy tool rồi gửi kết quả ở lượt sau (dạng
+[tool_result ...]). Mỗi lượt trả về JSON đúng schema:
+- "tool_calls": các tool gọi ở lượt này, mỗi phần tử {{"name": ..., "args": {{...}}}}
+  với args đúng tham số của tool;
+- "text": lời nói kèm theo. Chỉ khi đã xong việc mới để "tool_calls" rỗng và đặt
+  TOÀN BỘ câu trả lời cuối cùng, đúng định dạng skill yêu cầu, vào "text".
+
+Các tool:
+{tools}"""
+
+
+class ClaudeCliChatModel(BaseChatModel):
+    """Chat model LangChain chạy bằng `claude -p`, dùng được cho create_deep_agent.
+
+        model = ClaudeCliChatModel(model="sonnet")
+        create_deep_agent(model=model, backend=..., skills=["/skills/"])
+
+    Mỗi lượt: system prompt của agent + mô tả tool -> `--system-prompt`; hội thoại
+    (user, assistant, tool call, kết quả tool) -> prompt; Claude trả
+    {"text", "tool_calls"} theo `--json-schema`, thành AIMessage có tool_calls.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    model: str | None = None
+    cli_path: str = "claude"
+    timeout_s: int = 600
+    extra_args: list[str] = Field(default_factory=list)
+    cache_dir: str | None = None
+    _cli: ClaudeCli = PrivateAttr()
+
+    def model_post_init(self, __context: Any) -> None:
+        """Tạo client ClaudeCli (tắt mọi tool có sẵn của Claude Code)."""
+        self._cli = ClaudeCli(
+            self.model,
+            cli_path=self.cli_path,
+            timeout_s=self.timeout_s,
+            extra_args=self.extra_args,
+            cache_dir=self.cache_dir,
+        )
+
+    @property
+    def _llm_type(self) -> str:
+        """Tên loại model cho LangChain."""
+        return "claude-cli"
+
+    @property
+    def _identifying_params(self) -> dict[str, Any]:
+        """Tham số nhận diện model (cho trace / cache của LangChain)."""
+        return {"model": self.model}
+
+    @property
+    def total_cost_usd(self) -> float:
+        """Tổng chi phí các lời gọi mới (không tính lời gọi lấy từ cache)."""
+        return self._cli.total_cost_usd
+
+    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> Any:
+        """Gắn tool: lưu schema (dạng OpenAI) để đưa vào prompt và --json-schema."""
+        kwargs.pop("tool_choice", None)
+        kwargs.pop("parallel_tool_calls", None)
+        return self.bind(tools=[convert_to_openai_tool(t) for t in tools], **kwargs)
+
+    # ---------- dựng prompt ----------
+    @staticmethod
+    def _text(content: Any) -> str:
+        """Nội dung message thành chuỗi (content có thể là list block)."""
+        if isinstance(content, str):
+            return content
+        return "".join(
+            b.get("text", "") if isinstance(b, dict) else str(b) for b in content
+        )
+
+    @classmethod
+    def render(cls, messages: Sequence[BaseMessage]) -> tuple[str, str]:
+        """(system prompt, hội thoại dạng văn bản) từ danh sách message."""
+        system: list[str] = []
+        turns: list[str] = []
+        for m in messages:
+            text = cls._text(m.content)
+            if isinstance(m, SystemMessage):
+                system.append(text)
+            elif isinstance(m, HumanMessage):
+                turns.append(f"[user]\n{text}")
+            elif isinstance(m, AIMessage):
+                calls = [
+                    f'[tool_call id={tc["id"]} name={tc["name"]}] '
+                    + json.dumps(tc["args"], ensure_ascii=False)
+                    for tc in m.tool_calls
+                ]
+                turns.append("\n".join(["[assistant]", text, *calls]).strip())
+            elif isinstance(m, ToolMessage):
+                turns.append(f"[tool_result id={m.tool_call_id} name={m.name}]\n{text}")
+        turns.append("[assistant] (lượt tiếp theo của bạn, trả JSON theo schema)")
+        return "\n\n".join(system), "\n\n".join(turns)
+
+    @staticmethod
+    def schema(tools: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        """JSON schema của câu trả lời: text + tool_calls (mỗi tool một nhánh)."""
+        props: dict[str, Any] = {"text": {"type": "string"}}
+        if tools:
+            props["tool_calls"] = {
+                "type": "array",
+                "items": {
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {
+                                "name": {"const": t["function"]["name"]},
+                                "args": t["function"].get(
+                                    "parameters", {"type": "object"}
+                                ),
+                            },
+                            "required": ["name", "args"],
+                        }
+                        for t in tools
+                    ]
+                },
+            }
+        return {"type": "object", "properties": props, "required": list(props)}
+
+    @staticmethod
+    def describe(tools: Sequence[dict[str, Any]]) -> str:
+        """Mô tả tool cho system prompt."""
+        return "\n\n".join(
+            f"## {t['function']['name']}\n{t['function'].get('description', '')}\n"
+            "Tham số: "
+            + json.dumps(t["function"].get("parameters", {}), ensure_ascii=False)
+            for t in tools
+        )
+
+    # ---------- gọi ----------
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Một lượt của agent: gọi claude -p, trả AIMessage (có thể kèm tool_calls)."""
+        tools: list[dict[str, Any]] = kwargs.get("tools") or []
+        system, prompt = self.render(messages)
+        if tools:
+            system += TOOL_PROTOCOL.format(tools=self.describe(tools))
+        data = self._cli.call(system, prompt, self.schema(tools))
+        # tool call tới tool lạ vẫn giữ: deepagent trả lỗi cho model để nó tự sửa
+        calls = [
+            {
+                "name": c["name"],
+                "args": c.get("args") or {},
+                "id": f"call_{uuid.uuid4().hex[:12]}",
+                "type": "tool_call",
+            }
+            for c in data.get("tool_calls") or []
+            if isinstance(c, dict) and isinstance(c.get("name"), str)
+        ]
+        log.debug(
+            "claude_cli.turn",
+            "Claude CLI đã trả lời một lượt",
+            model=self.model,
+            tool_calls=[c["name"] for c in calls],
+            cost_usd=self._cli.last_cost_usd,
+        )
+        msg = AIMessage(
+            content=str(data.get("text") or ""),
+            tool_calls=calls,
+            response_metadata={
+                "model_name": self.model or "claude-cli",
+                "cost_usd": self._cli.last_cost_usd,
+            },
+        )
+        return ChatResult(generations=[ChatGeneration(message=msg)])

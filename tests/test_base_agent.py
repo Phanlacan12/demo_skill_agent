@@ -204,6 +204,38 @@ def test_doisoat_gate(doisoat_cfg):
     assert ev.gate.failures(m2) == []
 
 
+def test_doisoat_replay_run(doisoat_cfg, tmp_path):
+    """replay:<model>: eval phát lại srs_code.json của lần chạy skill (chay_skill.py)
+    ứng với script của version; chưa chạy thì báo lệnh cần chạy."""
+    offline = AgentFactory().build(
+        DOISOAT_SKILLS["v1"], doisoat_cfg.agent, doisoat_cfg.root
+    )
+    agent = replace(
+        doisoat_cfg.agent,
+        model="replay:claude-cli:sonnet",
+        options={**doisoat_cfg.agent.options, "runs_dir": str(tmp_path)},
+    )
+    with pytest.raises(FileNotFoundError, match="chay_skill.py"):
+        AgentFactory().build(DOISOAT_SKILLS["v1"], agent, doisoat_cfg.root)
+    run = (
+        tmp_path
+        / f"claude-cli-sonnet-{offline.scripts_hash('claude-cli:sonnet')}"
+        / "srs_code.json"
+    )
+    rows = list(
+        json.loads((SAMPLE / "replay.json").read_text(encoding="utf-8")).values()
+    )
+    run.parent.mkdir(parents=True)
+    run.write_text(json.dumps({"rows": rows}, ensure_ascii=False), encoding="utf-8")
+    v1 = AgentFactory().build(DOISOAT_SKILLS["v1"], agent, doisoat_cfg.root)
+    v2 = AgentFactory().build(DOISOAT_SKILLS["v2"], agent, doisoat_cfg.root)
+    assert v1.run_file("claude-cli:sonnet") == v2.run_file("claude-cli:sonnet") == run
+    res = v1.invoke(json.dumps({"srs_id": "S-004"}))
+    assert res.output["status"] == "Chưa làm" and res.output["raw_status"] == "Thiếu"
+    with pytest.raises(RuntimeError, match="chạy thật"):
+        v1.run_skill([{"srs_id": "S-004"}])
+
+
 def test_doisoat_claude_cli_llm(tmp_path):
     """Chế độ claude-cli: gọi lệnh `claude -p` (ở đây là script giả), đọc
     structured_output và chi phí, lần gọi lại lấy từ cache."""

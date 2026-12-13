@@ -13,7 +13,8 @@ Dành cho người sửa chính thư viện (không phải người dùng thư v
 | File | Nội dung |
 |---|---|
 | `skillops/config.py` | Config của người phát triển (`SkillOpsConfig`: `MlflowConfig`, `SkillConfig`, `AgentConfig`, `EvalConfig`, `LogConfig`), config để phục vụ (`ServeConfig`, `ApiConfig`), tag `agent` (`AgentConfig.to_tag` / `from_tag`), `RootedPaths`, `ConfigLoader` |
-| `skillops/agent.py` | `SkillScriptBackend`, `ModelFactory`, `AgentResult`, `SkillAgent` |
+| `skillops/agent.py` | `SkillScriptBackend`, `ModelFactory`, `AgentResult`, `SkillAgent`(lớp gốc deepagent) với hai nhánh `ApiSkillAgent` / `ClaudeCliSkillAgent`, `SkillSpec` (frontmatter SKILL.md), `AllowedToolsMiddleware` |
+| `skillops/claude_cli.py` | `ClaudeCli` (một lời gọi `claude -p`), `ClaudeCliChatModel` (chat model LangChain cho nhánh Claude CLI) |
 | `skillops/offline_model.py` | Model giả lập |
 | `skillops/registry.py` | `SkillRegistry`: thao tác với Skill Registry |
 | `skillops/evaluation/` | `dataset.py` (goldset), `scorers.py`, `gate.py`, `runner.py` (`Evaluator`), `recipe.py` (ghi công thức eval, goldset lên run) |

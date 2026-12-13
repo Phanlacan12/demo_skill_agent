@@ -1,0 +1,92 @@
+{
+ "S-001": {
+  "srs_id": "S-001",
+  "status": "Khớp",
+  "note": "Lưu hồ sơ và hiện thông báo thành công đúng SRS.",
+  "evidence": [
+   {
+    "file": "WEBROOT/src/ho_so.js",
+    "line_start": 10,
+    "line_end": 20
+   }
+  ]
+ },
+ "S-002": {
+  "srs_id": "S-002",
+  "status": "Khớp một phần",
+  "note": "Có lọc danh sách nhưng lọc theo khoảng ngày chứ không phải theo mã phiếu.",
+  "evidence": [
+   {
+    "file": "WEBROOT/src/ho_so.js",
+    "line_start": 10,
+    "line_end": 20
+   }
+  ]
+ },
+ "S-003": {
+  "srs_id": "S-003",
+  "status": "Khớp",
+  "note": "Có nút xác nhận, nhưng nhãn nút khác với yêu cầu: thay bằng 'Duyệt phiếu'.",
+  "evidence": [
+   {
+    "file": "WEBROOT/src/ho_so.js",
+    "line_start": 10,
+    "line_end": 20
+   }
+  ]
+ },
+ "S-004": {
+  "srs_id": "S-004",
+  "status": "Thiếu",
+  "note": "Không tìm thấy code xuất báo cáo tháng theo các từ khóa report, bao_cao_thang.",
+  "evidence": []
+ },
+ "S-005": {
+  "srs_id": "S-005",
+  "status": "Khớp một phần",
+  "note": "Có kiểm tra bắt buộc nhập, thiếu thông báo khi nhập sai.",
+  "evidence": [
+   {
+    "file": "WEBROOT/src/ho_so.js",
+    "line_start": 10,
+    "line_end": 20
+   }
+  ]
+ },
+ "S-006": {
+  "srs_id": "S-006",
+  "status": "Khớp một phần",
+  "note": "Có đủ luồng chính, chưa thấy nhánh lỗi khi tải dữ liệu.",
+  "evidence": [
+   {
+    "file": "WEBROOT/src/ho_so.js",
+    "line_start": 10,
+    "line_end": 20
+   }
+  ]
+ },
+ "S-007": {
+  "srs_id": "S-007",
+  "status": "Khớp",
+  "note": "Hàm duyệt gọi kiểm tra quyền ở tầng dịch vụ ngoài phần code được cung cấp.",
+  "evidence": [
+   {
+    "file": "WEBROOT/src/ho_so.js",
+    "line_start": 10,
+    "line_end": 20
+   }
+  ]
+ },
+ "S-008": {
+  "srs_id": "S-008",
+  "status": "Khớp một phần",
+  "note": "Ngưỡng duyệt trong code là 100 triệu, SRS ghi 50 triệu.",
+  "evidence": [
+   {
+    "file": "WEBROOT/src/ho_so.js",
+    "line_start": 10,
+    "line_end": 20
+   }
+  ]
+ }
+}

@@ -1,6 +1,8 @@
 """Dựng deepagent từ một thư mục skill."""
 
 import asyncio
+import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -270,3 +272,62 @@ class SkillAgent:
                 output_keys=sorted(output) if output else None,
             )
         return result
+
+
+class AgentFactory(metaclass=Singleton):
+    """Singleton: dựng agent cho một thư mục skill theo AgentConfig.
+
+    agent.runner bỏ trống -> SkillAgent (deepagent + sandbox chạy script).
+    agent.runner = "runner.py:Lop" -> nạp Lop từ file runner.py TRONG thư mục skill
+    rồi gọi Lop(skill_dir, config, root=root). Lop cần có invoke(text) -> AgentResult.
+    Mỗi thư mục skill được nạp thành một module riêng, nên v1 và v2 cùng tên file
+    runner không dùng nhầm code của nhau.
+    """
+
+    def build(
+        self,
+        skill_dir: str | Path,
+        config: AgentConfig | None = None,
+        root: str | Path | None = None,
+    ) -> Any:
+        """Agent cho skill_dir; root: thư mục config (gốc của đường dẫn options)."""
+        config = config or AgentConfig()
+        if not config.runner:
+            return SkillAgent(skill_dir, config)
+        cls = self.load_runner(Path(skill_dir), config.runner)
+        log.info(
+            "agent.runner.load",
+            "Dùng runner của skill thay cho deepagent",
+            runner=config.runner,
+            skill_dir=str(skill_dir),
+        )
+        return cls(Path(skill_dir), config, root=Path(root) if root else None)
+
+    @staticmethod
+    def load_runner(skill_dir: Path, spec: str) -> Any:
+        """Lớp runner từ "file.py:Lop"; file phải nằm trong skill_dir."""
+        file_part, sep, attr = spec.partition(":")
+        if not sep or not file_part.endswith(".py") or not attr:
+            raise ValueError(f"agent.runner {spec!r} phải có dạng 'file.py:Lop'")
+        base = skill_dir.resolve()
+        path = (base / file_part).resolve()
+        if not path.is_relative_to(base) or not path.is_file():
+            raise ValueError(f"agent.runner: không thấy {file_part} trong {skill_dir}")
+        key = hashlib.sha256(str(path).encode()).hexdigest()[:12]
+        module_spec = importlib.util.spec_from_file_location(
+            f"skillops_runner_{key}", path
+        )
+        if module_spec is None or module_spec.loader is None:
+            raise ValueError(f"agent.runner: không nạp được {path}")
+        module = importlib.util.module_from_spec(module_spec)
+        sys.modules[module_spec.name] = module
+        # không ghi __pycache__ vào thư mục skill: sẽ lọt vào version khi register
+        old_flag, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        try:
+            module_spec.loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = old_flag
+        try:
+            return getattr(module, attr)
+        except AttributeError as e:
+            raise ValueError(f"agent.runner: {file_part} không có {attr!r}") from e

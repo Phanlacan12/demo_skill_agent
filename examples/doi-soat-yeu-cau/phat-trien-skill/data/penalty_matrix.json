@@ -1,0 +1,11 @@
+{
+  "_doc": "Ma trận phạt 5×5 (section 7.1 bo_chi_so_Code_tai_lieu.md). Row = predicted, Col = gold. K=Khớp, KMP=Khớp một phần, SL=Sai lệch, CL=Chưa làm, CN=Cần người kiểm tra",
+  "labels": ["Khớp", "Khớp một phần", "Sai lệch", "Chưa làm", "Cần người kiểm tra"],
+  "matrix": {
+    "Khớp":                {"Khớp": 0,  "Khớp một phần": 5,  "Sai lệch": 10, "Chưa làm": 10, "Cần người kiểm tra": 4},
+    "Khớp một phần":       {"Khớp": 1,  "Khớp một phần": 0,  "Sai lệch": 10, "Chưa làm": 8,  "Cần người kiểm tra": 4},
+    "Sai lệch":            {"Khớp": 3,  "Khớp một phần": 3,  "Sai lệch": 0,  "Chưa làm": 1,  "Cần người kiểm tra": 2},
+    "Chưa làm":            {"Khớp": 3,  "Khớp một phần": 2,  "Sai lệch": 2,  "Chưa làm": 0,  "Cần người kiểm tra": 2},
+    "Cần người kiểm tra":  {"Khớp": 1,  "Khớp một phần": 1,  "Sai lệch": 1,  "Chưa làm": 1,  "Cần người kiểm tra": 0}
+  }
+}

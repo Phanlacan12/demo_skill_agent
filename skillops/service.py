@@ -14,7 +14,7 @@ import threading
 from dataclasses import dataclass, replace
 from typing import Any
 
-from skillops.agent import SkillAgent
+from skillops.agent import AgentFactory, SkillAgent
 from skillops.config import AGENT_TAG, AgentConfig, ServeConfig
 from skillops.deploy.runtime import DeployRuntime
 from skillops.utils import ConfigSingleton, LogManager, StructLogger
@@ -84,7 +84,9 @@ class SkillService(metaclass=ConfigSingleton):
                 )
             previous = self._current.version if self._current else None
             agent_cfg = self.agent_config(sv)
-            agent = SkillAgent(self.registry.pull(sv.version), agent_cfg)
+            agent = AgentFactory().build(
+                self.registry.pull(sv.version), agent_cfg, self.cfg.root
+            )
             loaded = LoadedSkill(
                 int(sv.version),
                 sv.tags.get("skill_version"),

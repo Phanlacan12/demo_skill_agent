@@ -208,7 +208,7 @@ class Evaluator(metaclass=ConfigSingleton):
         import mlflow
         import pandas as pd
 
-        from skillops.agent import SkillAgent
+        from skillops.agent import AgentFactory
 
         cfg, meta, dataset = (
             self.cfg,
@@ -225,7 +225,9 @@ class Evaluator(metaclass=ConfigSingleton):
             scorers=[s.name for s in self.scorers],
         )
         rows, metrics = self.score_cases(
-            SkillAgent(skill_dir, cfg.agent), self.load_cases(), skill_dir
+            AgentFactory().build(skill_dir, cfg.agent, cfg.root),
+            self.load_cases(),
+            skill_dir,
         )
         mlflow.log_params(
             {

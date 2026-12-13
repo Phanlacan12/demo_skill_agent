@@ -10,11 +10,14 @@
 [tool.black]
 line-length = 88
 target-version = ["py311"]
+# script của skill đối soát chép nguyên từ thư mục skill gốc: không format lại
+extend-exclude = "examples/doi-soat-yeu-cau/phat-trien-skill/skills/.*/scripts/"
 
 [tool.isort]
 profile = "black"
 line_length = 88
 known_first_party = ["skillops"]
+skip_glob = ["examples/doi-soat-yeu-cau/phat-trien-skill/skills/*/*/scripts/*"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -29,13 +32,14 @@ pythonpath = [
     "tests",
     "examples/phan-loai-van-ban/phat-trien-skill",
     "examples/phan-loai-van-ban/trien-khai",
+    "examples/doi-soat-yeu-cau/phat-trien-skill",
 ]
 addopts = "-ra"
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.pylint.main]
 py-version = "3.11"
-init-hook = "import sys; sys.path[:0] = ['.', 'tests', 'examples/phan-loai-van-ban/phat-trien-skill', 'examples/phan-loai-van-ban/trien-khai']"
+init-hook = "import sys; sys.path[:0] = ['.', 'tests', 'examples/phan-loai-van-ban/phat-trien-skill', 'examples/phan-loai-van-ban/trien-khai', 'examples/doi-soat-yeu-cau/phat-trien-skill']"
 
 [tool.pylint.format]
 max-line-length = 88

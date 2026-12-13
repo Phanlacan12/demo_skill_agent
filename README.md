@@ -9,6 +9,8 @@
 Ví dụ: [examples/phan-loai-van-ban](examples/phan-loai-van-ban), skill của agent văn thư phân loại văn bản đến,
 chia theo hai vai: [phat-trien-skill/](examples/phan-loai-van-ban/phat-trien-skill) (người phát triển skill) và
 [trien-khai/](examples/phan-loai-van-ban/trien-khai) (người deploy: hai project, đóng gói API khác nhau).
+Ví dụ thứ hai: [examples/doi-soat-yeu-cau](examples/doi-soat-yeu-cau), skill đối soát URD ↔ SRS ↔ code, chạy
+qua `agent.runner` vì đọc cả tài liệu lẫn source code.
 
 ## Tài liệu
 

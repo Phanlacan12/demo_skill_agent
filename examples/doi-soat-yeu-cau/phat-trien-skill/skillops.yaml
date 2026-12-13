@@ -1,0 +1,49 @@
+# Config của NGƯỜI PHÁT TRIỂN skill đối soát URD ↔ SRS ↔ code.
+# Dùng: skillops --config skillops.yaml <eval|register|promote|all>
+# Chuẩn bị dữ liệu trước: python chuan_bi_du_lieu.py --labels <skill>/eval/labels.json --out data --only-replayable
+# Đường dẫn tương đối tính theo thư mục chứa file này.
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+  experiment: skill-doi-soat-yeu-cau
+
+skill:
+  name: doi-soat-yeu-cau
+  alias: prod
+
+agent:
+  # Skill đọc cả SRS và source code nên không chạy qua deepagent "một câu text".
+  # runner.py nằm TRONG thư mục skill: được đánh version, kiểm digest cùng skill.
+  runner: runner.py:DoiSoatRunner
+  # offline: phát lại nhận định đã có (data/replay.json), không gọi LLM.
+  # Chạy thật: tên model Claude, vd claude-sonnet-5-5 (cần ANTHROPIC_API_KEY, src, graph).
+  model: ${SKILL_MODEL:-offline}
+  options:
+    replay: data/replay.json
+    src: ${DOISOAT_SRC:-}            # thư mục source code (chạy thật)
+    graph: ${DOISOAT_GRAPH:-}        # graphify-out/graph.json (chạy thật)
+    cache_dir: data/.llm_cache
+  output: json
+
+eval:
+  dataset: data/goldset.jsonl
+  input_field: input
+  expected_field: label
+  scorers:
+    - {type: custom, target: "doisoat_scorers:DungNhan"}          # accuracy
+    - {type: custom, target: "doisoat_scorers:BoLotSaiLech"}      # miss_rate_sai_lech
+    - {type: custom, target: "doisoat_scorers:BoLotKhongDat"}     # miss_rate_khong_dat
+    - {type: custom, target: "doisoat_scorers:BaoOan"}            # false_rejection_rate
+    - {type: custom, target: "doisoat_scorers:ChiPhiPhat"}        # expected_cost (0-10)
+    - {type: custom, target: "doisoat_scorers:DiemAnToan"}        # 1 - expected_cost/10
+    - {type: custom, target: "doisoat_scorers:FileDanChung"}      # file_recall
+  gate:
+    accuracy: 0.65
+    miss_rate_sai_lech: {max: 0.60}
+    expected_cost: {max: 2.0}
+  compare_metric: diem_an_toan   # cao hơn là tốt hơn; bản mới thấp hơn thì giữ @prod
+  log_dataset: true
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}

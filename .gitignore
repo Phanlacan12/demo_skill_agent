@@ -155,3 +155,9 @@ warnings.txt
 
 # pycache
 *.pyc
+
+# Ví dụ đối soát: goldset/replay chứa trích đoạn SRS + code dự án, không commit
+!examples/doi-soat-yeu-cau/phat-trien-skill/data/
+examples/doi-soat-yeu-cau/phat-trien-skill/data/*
+!examples/doi-soat-yeu-cau/phat-trien-skill/data/penalty_matrix.json
+!examples/doi-soat-yeu-cau/phat-trien-skill/data/mau/

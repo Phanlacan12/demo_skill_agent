@@ -3,3 +3,5 @@
 max-line-length = 88
 # E203, W503: black format khác pycodestyle ở hai điểm này
 extend-ignore = E203, W503
+# script của skill đối soát được chép nguyên từ thư mục skill gốc (bảo trì ở đó)
+extend-exclude = examples/doi-soat-yeu-cau/phat-trien-skill/skills/*/*/scripts

@@ -107,12 +107,20 @@ class AgentConfig:
     """Agent dựng từ skill.
 
     `output="json"`: tách JSON trong câu trả lời; `"text"`: giữ nguyên câu trả lời.
+    `runner`: "đường/dẫn.py:Lớp" tương đối với thư mục skill, thay cho deepagent khi
+    skill không chạy được theo kiểu một câu text qua sandbox (vd skill đọc cả tài
+    liệu và source code). File runner nằm trong skill nên được đánh version và kiểm
+    digest cùng skill. Bỏ trống: deepagent (`SkillAgent`).
+    `options`: tham số tự do cho runner (đường dẫn dữ liệu, chế độ...), ghi vào tag
+    `agent` cùng các trường khác để prod chạy đúng điều kiện đã eval.
     """
 
     model: str = OFFLINE_MODEL
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     script_timeout_s: int = 30
     output: str = "json"
+    runner: str | None = None
+    options: Mapping[str, Any] = field(default_factory=dict)
 
     def to_tag(self) -> str:
         """JSON ghi vào tag `agent` của version (agent đã eval)."""
@@ -472,6 +480,11 @@ class ConfigLoader(metaclass=Singleton):
         self.cast_fields(agent, script_timeout_s=int)
         if agent.get("output", "json") not in ("json", "text"):
             raise ValueError(f"{name}.output chỉ nhận json hoặc text")
+        if agent.get("options") is not None and not isinstance(
+            agent["options"], Mapping
+        ):
+            raise ValueError(f"{name}.options phải là mapping")
+        agent["options"] = dict(agent.get("options") or {})
         return AgentConfig(**agent)
 
     @staticmethod

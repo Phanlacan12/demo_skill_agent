@@ -336,6 +336,26 @@ agent) được ghi vào tag `agent` của version khi `eval --version`, nên pr
 chỉ cần API key của provider đó (hoặc chủ động thay model ở file project, xem
 [Đóng gói API cho từng project](ship-len-prod.md#3-đóng-gói-skill-thành-api-cho-từng-project)).
 
+### Skill không chạy được theo kiểu "một câu text": `agent.runner`
+
+Mặc định mỗi mẫu goldset là một câu text đưa cho deepagent, chạy script trong sandbox. Có skill không hợp kiểu đó,
+ví dụ skill đối soát đọc cả SRS lẫn source code và gọi Claude theo lô. Khi đó khai báo một **runner** thay cho
+deepagent:
+
+```yaml
+agent:
+  runner: runner.py:DoiSoatRunner   # file TRONG thư mục skill, lớp có invoke(text) -> AgentResult
+  model: ${SKILL_MODEL:-offline}
+  options:                          # tham số tự do cho runner; đường dẫn tương đối theo thư mục YAML
+    replay: data/replay.json
+```
+
+- File runner nằm trong thư mục skill nên được register, đánh version và kiểm digest cùng skill; prod chạy đúng
+  code đã eval. Mỗi version được nạp thành module riêng, v1 và v2 cùng tên file không lẫn nhau.
+- skillops gọi `Lop(skill_dir, agent_config, root=<thư mục YAML>)`, rồi `invoke(text)` cho từng mẫu.
+- `runner` và `options` được ghi vào tag `agent` như các trường khác.
+- Ví dụ đầy đủ: [examples/doi-soat-yeu-cau](../examples/doi-soat-yeu-cau/README.md).
+
 ## 8. Bàn giao cho người deploy
 
 Bàn giao chỉ là **tên skill + version** trong Skill Registry. Không gửi file nào: người deploy không cần
@@ -386,6 +406,8 @@ agent:                                   # agent dùng khi eval; prod chạy đ�
   system_prompt: "Bạn là trợ lý văn thư. ..."
   script_timeout_s: 30
   output: json                           # json: tách JSON trong câu trả lời; text: giữ nguyên
+  # runner: runner.py:Lop                # tùy chọn: thay deepagent (xem mục 7)
+  # options: {}                          # tùy chọn: tham số cho runner
 
 eval:
   dataset: data/eval.jsonl               # goldset (bắt buộc): .jsonl | .json | .csv | .parquet

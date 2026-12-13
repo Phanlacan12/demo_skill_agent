@@ -13,16 +13,20 @@ skill:
 
 agent:
   # Skill đọc cả SRS và source code nên không chạy qua deepagent "một câu text".
-  # runner.py nằm TRONG thư mục skill: được đánh version, kiểm digest cùng skill.
-  runner: runner.py:DoiSoatRunner
-  # offline: phát lại nhận định đã có (data/replay.json), không gọi LLM.
-  # Chạy thật: tên model Claude, vd claude-sonnet-5-5 (cần ANTHROPIC_API_KEY, src, graph).
-  model: ${SKILL_MODEL:-offline}
+  # Agent riêng: lớp DoiSoatAgent KẾ THỪA skillops.BaseAgent, file nằm TRONG thư mục
+  # skill (scripts/) nên được đánh version, kiểm digest cùng skill.
+  class: scripts/doi_soat_agent.py:DoiSoatAgent
+  # claude-cli:sonnet  gọi Claude Sonnet qua lệnh `claude -p` (Claude Code đã đăng nhập).
+  # offline            phát lại nhận định đã có (data/replay.json), không gọi LLM (CI).
+  model: ${SKILL_MODEL:-claude-cli:sonnet}
   options:
-    replay: data/replay.json
-    src: ${DOISOAT_SRC:-}            # thư mục source code (chạy thật)
-    graph: ${DOISOAT_GRAPH:-}        # graphify-out/graph.json (chạy thật)
-    cache_dir: data/.llm_cache
+    # Mặc định trỏ vào dữ liệu dự án trên máy (clsp_kiem_dinh/hisl_source), đổi bằng biến môi trường.
+    srs: ${DOISOAT_SRS:-../../../../../hisl_source/ket_qua-DUOC-full/srs.json}
+    src: ${DOISOAT_SRC:-../../../../../hisl_source/source/PM2_VNPTHISL2_CODE}
+    graph: ${DOISOAT_GRAPH:-../../../../../hisl_source/source/graphify_PM2_run3/graphify-out/graph.json}
+    replay: data/replay.json         # chỉ dùng khi model=offline
+    cache_dir: data/.llm_cache       # cache lời gọi Claude: chạy lại không tốn thêm
+    cli_timeout_s: 600
   output: json
 
 eval:

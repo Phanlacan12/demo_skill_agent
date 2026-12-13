@@ -336,24 +336,42 @@ agent) được ghi vào tag `agent` của version khi `eval --version`, nên pr
 chỉ cần API key của provider đó (hoặc chủ động thay model ở file project, xem
 [Đóng gói API cho từng project](ship-len-prod.md#3-đóng-gói-skill-thành-api-cho-từng-project)).
 
-### Skill không chạy được theo kiểu "một câu text": `agent.runner`
+### Agent riêng của skill: kế thừa `skillops.BaseAgent`
 
-Mặc định mỗi mẫu goldset là một câu text đưa cho deepagent, chạy script trong sandbox. Có skill không hợp kiểu đó,
-ví dụ skill đối soát đọc cả SRS lẫn source code và gọi Claude theo lô. Khi đó khai báo một **runner** thay cho
-deepagent:
+Mọi agent trong skillops kế thừa lớp gốc `skillops.BaseAgent`. Agent mặc định là `SkillAgent`: mỗi mẫu goldset là
+một câu text đưa cho deepagent, chạy script trong sandbox. Có skill không hợp kiểu đó, ví dụ skill đối soát đọc
+cả SRS lẫn source code. Khi đó dev viết agent riêng bằng cách **kế thừa `BaseAgent` và hiện thực một hàm
+`predict`**, giống cách người deploy kế thừa `SkillAPI`:
+
+```python
+# skills/v2/doi-soat-yeu-cau/scripts/doi_soat_agent.py
+from skillops.agent import BaseAgent, Prediction
+
+
+class DoiSoatAgent(BaseAgent):
+    def predict(self, text: str) -> dict | str | Prediction:
+        ds = self.load_script("doisoat.py")        # script CỦA VERSION NÀY
+        ...
+        return {"status": "Khớp", "evidence": [...]}
+```
 
 ```yaml
 agent:
-  runner: runner.py:DoiSoatRunner   # file TRONG thư mục skill, lớp có invoke(text) -> AgentResult
-  model: ${SKILL_MODEL:-offline}
-  options:                          # tham số tự do cho runner; đường dẫn tương đối theo thư mục YAML
+  class: scripts/doi_soat_agent.py:DoiSoatAgent   # file TRONG thư mục skill, lớp kế thừa BaseAgent
+  model: ${SKILL_MODEL:-claude-cli:sonnet}
+  options:                                        # tham số tự do; đường dẫn tương đối theo thư mục YAML
     replay: data/replay.json
 ```
 
-- File runner nằm trong thư mục skill nên được register, đánh version và kiểm digest cùng skill; prod chạy đúng
-  code đã eval. Mỗi version được nạp thành module riêng, v1 và v2 cùng tên file không lẫn nhau.
-- skillops gọi `Lop(skill_dir, agent_config, root=<thư mục YAML>)`, rồi `invoke(text)` cho từng mẫu.
-- `runner` và `options` được ghi vào tag `agent` như các trường khác.
+- `predict` trả `dict` (output JSON), `str` (câu trả lời, base tách JSON nếu `output: json`) hoặc
+  `Prediction(value, steps)`. `invoke` là phần base, không được ghi đè: đo thời gian, dựng `AgentResult`, ghi log
+  như nhau cho mọi agent, nên eval và serve không phân biệt agent mặc định hay agent riêng.
+- Lớp con có sẵn `skill_dir`, `config`, `root`, `options`, `option_path(key)` và `load_script("file.py")`.
+- skillops gọi `Lop(skill_dir, agent_config, root=<thư mục YAML>)`. Lớp không kế thừa `BaseAgent` bị từ chối.
+- File nằm trong thư mục skill (đặt trong `scripts/` theo [đặc tả Agent Skills](https://agentskills.io/specification))
+  nên được register, đánh version và kiểm digest cùng skill; prod chạy đúng code đã eval. Mỗi version được nạp
+  thành module riêng, v1 và v2 cùng tên file không lẫn nhau.
+- `class` và `options` được ghi vào tag `agent` như các trường khác.
 - Ví dụ đầy đủ: [examples/doi-soat-yeu-cau](../examples/doi-soat-yeu-cau/README.md).
 
 ## 8. Bàn giao cho người deploy
@@ -406,8 +424,8 @@ agent:                                   # agent dùng khi eval; prod chạy đ�
   system_prompt: "Bạn là trợ lý văn thư. ..."
   script_timeout_s: 30
   output: json                           # json: tách JSON trong câu trả lời; text: giữ nguyên
-  # runner: runner.py:Lop                # tùy chọn: thay deepagent (xem mục 7)
-  # options: {}                          # tùy chọn: tham số cho runner
+  # class: scripts/agent.py:Lop          # tùy chọn: agent riêng kế thừa skillops.BaseAgent (mục 7)
+  # options: {}                          # tùy chọn: tham số cho agent riêng
 
 eval:
   dataset: data/eval.jsonl               # goldset (bắt buộc): .jsonl | .json | .csv | .parquet

@@ -27,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def _pred(result) -> str | None:
-    """Nhãn skill trả về (đã đổi sang bộ nhãn goldset trong runner)."""
+    """Nhãn skill trả về (đã đổi sang bộ nhãn goldset trong agent)."""
     return (result.output or {}).get("status")
 
 

@@ -14,7 +14,7 @@ import threading
 from dataclasses import dataclass, replace
 from typing import Any
 
-from skillops.agent import AgentFactory, SkillAgent
+from skillops.agent import AgentFactory, BaseAgent
 from skillops.config import AGENT_TAG, AgentConfig, ServeConfig
 from skillops.deploy.runtime import DeployRuntime
 from skillops.utils import ConfigSingleton, LogManager, StructLogger
@@ -29,7 +29,7 @@ class LoadedSkill:
     version: int
     skill_version: str | None
     digest: str
-    agent: SkillAgent
+    agent: BaseAgent
     model: str
 
 

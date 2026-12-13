@@ -5,14 +5,15 @@ Sai lệch, Chưa làm, Cần người kiểm tra. Ví dụ này đóng gói ski
 register thành version, gate chặn bản kém, promote lên `@prod`.
 
 Khác với [phan-loai-van-ban](../phan-loai-van-ban), skill này đọc cả SRS lẫn source code nên không chạy qua
-deepagent "một câu text". Nó dùng [`agent.runner`](../../docs/phat-trien-skill.md#7-dùng-model-thật): file
-`runner.py` nằm trong thư mục skill, chấm một yêu cầu SRS mỗi lần gọi.
+deepagent "một câu text". Nó dùng [agent riêng](../../docs/phat-trien-skill.md#agent-riêng-của-skill-kế-thừa-skillopsbaseagent):
+lớp `DoiSoatAgent` trong `scripts/doi_soat_agent.py` **kế thừa `skillops.BaseAgent`** và chỉ hiện thực
+`predict(text)`, chấm một yêu cầu SRS mỗi lần gọi. Phần đo thời gian, dựng kết quả, ghi log là của skillops.
 
 ## Cấu trúc
 
 ```
 phat-trien-skill/
-  skillops.yaml               # kho, agent.runner, scorer, gate
+  skillops.yaml               # kho, agent.class, scorer, gate
   doisoat_scorers.py          # chỉ số theo eval/src/eval.py của skill
   chuan_bi_du_lieu.py         # eval/labels.json -> data/goldset.jsonl + data/replay.json
   data/penalty_matrix.json    # ma trận phạt (chép từ skill)
@@ -23,18 +24,28 @@ phat-trien-skill/
   skills/v2/doi-soat-yeu-cau/ # v1 + quy trình adversarial + bước 5.6 kiểm tra ngược ghi chú
 ```
 
-Mỗi version gồm `SKILL.md`, `scripts/` (chép nguyên từ skill gốc, không lint ở repo này) và `runner.py`.
-v2 có thêm `scripts/adversarial_heuristic.py`: runner thấy file này thì chạy bước kiểm tra ngược sau nhận định thô.
+Mỗi version theo [đặc tả Agent Skills](https://agentskills.io/specification#directory-structure):
 
-## Hai chế độ chạy
+```
+doi-soat-yeu-cau/             # tên thư mục = trường name trong frontmatter
+  SKILL.md                    # frontmatter (name, description, compatibility, metadata.version) + quy trình
+  scripts/                    # code chạy được: doisoat.py, ds.py, ... và doi_soat_agent.py (agent cho skillops)
+  references/                 # chi tiết tách khỏi SKILL.md: phien-ban-code.md, chia-phan-he.md, van-hanh.md
+```
 
-| `agent.model` | Runner làm gì | Cần |
+v2 có thêm `scripts/adversarial_heuristic.py`: agent thấy file này thì chạy bước kiểm tra ngược sau nhận định thô.
+
+## Ba chế độ chạy
+
+| `agent.model` | Agent làm gì | Cần |
 |---|---|---|
-| `offline` (mặc định) | Phát lại nhận định thô đã có trong `data/replay.json`, rồi áp bước kiểm tra ngược của version | Không cần API key, không cần source |
-| tên model Claude, vd `claude-sonnet-5-5` | Gọi `scripts/doisoat.py` của chính version đó: tìm code ứng viên trên graph, hỏi Claude | `ANTHROPIC_API_KEY`, `DOISOAT_SRC`, `DOISOAT_GRAPH` |
+| `claude-cli:sonnet` (mặc định) | Gọi `scripts/doisoat.py` của chính version đó: tìm code ứng viên trên graph, hỏi Claude Sonnet qua lệnh `claude -p` | `claude` đã đăng nhập trên máy, source code + graph (mặc định trỏ vào `hisl_source/`) |
+| tên model API, vd `claude-sonnet-5-5` | Như trên nhưng gọi Anthropic API | `ANTHROPIC_API_KEY` |
+| `offline` | Phát lại nhận định thô trong `data/replay.json`, rồi áp bước kiểm tra ngược của version | Không gì cả; dùng cho CI |
 
-Chế độ offline vẫn so được v1 với v2, vì hai bản khác nhau ở code của skill (bước kiểm tra ngược), giống cách bản
-adversarial được tạo ra trong báo cáo eval của skill.
+Chế độ `claude-cli` gọi `claude -p --model sonnet --output-format json --json-schema ... --tools "" --no-session-persistence`
+trong thư mục tạm rỗng: Claude không đọc file hay chạy lệnh, chỉ trả JSON theo schema. Mỗi lời gọi được cache trong
+`data/.llm_cache`, chạy lại không tốn thêm. Đường dẫn dữ liệu đổi bằng `DOISOAT_SRS`, `DOISOAT_SRC`, `DOISOAT_GRAPH`.
 
 ## Chạy
 
@@ -43,6 +54,7 @@ docker compose up -d                       # ở gốc repo: MLflow :5001
 cd examples/doi-soat-yeu-cau/phat-trien-skill
 python chuan_bi_du_lieu.py --labels <thư mục skill>/eval/labels.json --out data --only-replayable
 
+export SKILL_MODEL=offline                 # bỏ dòng này để chấm thật bằng Claude Sonnet (claude CLI)
 skillops --config skillops.yaml all --skill skills/v1/doi-soat-yeu-cau      # trượt gate, mã thoát 1
 V=$(skillops --config skillops.yaml register --skill skills/v2/doi-soat-yeu-cau)
 skillops --config skillops.yaml eval --version $V
@@ -52,7 +64,7 @@ skillops --config skillops.yaml promote --version $V                       # @pr
 `--only-replayable` chỉ giữ yêu cầu có nhận định thô để phát lại (296 ca trong goldset v1, gồm đủ 57 ca Sai lệch).
 Có `srs_code.json` của lần chạy khớp với goldset thì truyền thêm `--srs-code` để phát lại cả dẫn chứng.
 
-Kết quả chạy thử trên 296 ca đó (MLflow 3.18.1 local):
+Kết quả chạy thử offline trên 296 ca đó (MLflow 3.18.1 local):
 
 | Version | accuracy | miss_rate_sai_lech | expected_cost | Gate |
 |---|---|---|---|---|
@@ -77,10 +89,11 @@ Tỷ lệ "trên một nhóm" viết được thành scorer từng mẫu vì ski
 
 ## Giới hạn
 
-- Chế độ chạy thật cần yêu cầu SRS có `description` và `keywords` như `srs.json` của skill. Goldset hiện chỉ lưu
-  `srs_title`, `srs_quote`, nên runner dùng trích dẫn làm mô tả và không có từ khóa: nên ghép thêm `srs.json` của
-  lần chạy đã sinh ra goldset trước khi chạy thật.
-- Runner chấm từng yêu cầu bằng `match_code`, tương đương chế độ tự động của skill, không lần theo code như khi
+- Chế độ chạy thật cần yêu cầu SRS có `description` và `keywords`. Goldset chỉ lưu `srs_title`, `srs_quote`, nên
+  agent lấy thêm từ `options.srs` (mặc định `hisl_source/ket_qua-DUOC-full/srs.json`, khớp 266/296 ca); ca không
+  có thì dùng trích dẫn làm mô tả.
+- Chấm thật 296 ca là 296 lần gọi `claude -p` tuần tự, mất khá lâu: lần đầu nên thử một phần goldset.
+- Agent chấm từng yêu cầu bằng `match_code`, tương đương chế độ tự động của skill, không lần theo code như khi
   chạy trong Claude Code.
 - Deploy lên API chưa làm trong ví dụ này: đối soát chạy theo lô trên cả bộ tài liệu, không hợp một API trả lời
   tức thì.

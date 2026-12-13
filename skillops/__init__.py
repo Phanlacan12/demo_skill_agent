@@ -32,7 +32,7 @@ from skillops.deploy.project import (
 )
 
 if TYPE_CHECKING:
-    from skillops.agent import AgentResult, SkillAgent
+    from skillops.agent import AgentResult, BaseAgent, Prediction, SkillAgent
     from skillops.api import SkillAPI, SkillAPIFactory
     from skillops.deploy.deployer import Deployer
     from skillops.deploy.gateway import Gateway, GatewayApp
@@ -45,6 +45,8 @@ __version__ = "0.1.0"
 _LAZY = {
     "SkillOps": "skillops.pipeline",
     "SkillAgent": "skillops.agent",
+    "BaseAgent": "skillops.agent",
+    "Prediction": "skillops.agent",
     "AgentResult": "skillops.agent",
     "SkillService": "skillops.service",
     "SkillAPI": "skillops.api",
@@ -60,6 +62,7 @@ __all__ = [
     "AgentConfig",
     "AgentResult",
     "ApiConfig",
+    "BaseAgent",
     "ConfigLoader",
     "Deployer",
     "EvalConfig",
@@ -68,6 +71,7 @@ __all__ = [
     "GatewayApp",
     "LogConfig",
     "MlflowConfig",
+    "Prediction",
     "ProjectConfig",
     "ProjectLoader",
     "RolloutStrategy",

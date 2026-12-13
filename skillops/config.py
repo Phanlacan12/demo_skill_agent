@@ -107,11 +107,12 @@ class AgentConfig:
     """Agent dựng từ skill.
 
     `output="json"`: tách JSON trong câu trả lời; `"text"`: giữ nguyên câu trả lời.
-    `runner`: "đường/dẫn.py:Lớp" tương đối với thư mục skill, thay cho deepagent khi
-    skill không chạy được theo kiểu một câu text qua sandbox (vd skill đọc cả tài
-    liệu và source code). File runner nằm trong skill nên được đánh version và kiểm
-    digest cùng skill. Bỏ trống: deepagent (`SkillAgent`).
-    `options`: tham số tự do cho runner (đường dẫn dữ liệu, chế độ...), ghi vào tag
+    `cls` (khóa `class` trong YAML): "scripts/file.py:Lop" tương đối với thư mục
+    skill; Lop kế thừa `skillops.agent.BaseAgent`. Dùng khi skill không chạy được
+    theo kiểu một câu text qua sandbox (vd skill đọc cả tài liệu và source code).
+    File nằm trong skill nên được đánh version và kiểm digest cùng skill. Bỏ trống:
+    deepagent (`SkillAgent`).
+    `options`: tham số tự do cho agent (đường dẫn dữ liệu, chế độ...), ghi vào tag
     `agent` cùng các trường khác để prod chạy đúng điều kiện đã eval.
     """
 
@@ -119,7 +120,7 @@ class AgentConfig:
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     script_timeout_s: int = 30
     output: str = "json"
-    runner: str | None = None
+    cls: str | None = None
     options: Mapping[str, Any] = field(default_factory=dict)
 
     def to_tag(self) -> str:
@@ -475,8 +476,8 @@ class ConfigLoader(metaclass=Singleton):
         return ApiConfig(**api)
 
     def build_agent(self, data: Any, name: str = "agent") -> AgentConfig:
-        """Dựng AgentConfig từ một mục YAML; output chỉ nhận json / text."""
-        agent = self.section(AgentConfig, data, name)
+        """Dựng AgentConfig từ một mục YAML (khóa `class` thành trường `cls`)."""
+        agent = self.section(AgentConfig, data, name, rename={"class": "cls"})
         self.cast_fields(agent, script_timeout_s=int)
         if agent.get("output", "json") not in ("json", "text"):
             raise ValueError(f"{name}.output chỉ nhận json hoặc text")

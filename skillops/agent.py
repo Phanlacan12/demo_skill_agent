@@ -12,8 +12,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from deepagents import create_deep_agent
@@ -194,66 +196,127 @@ class AgentResult:
         return data if isinstance(data, dict) else None
 
 
-class SkillAgent:
-    """Một deepagent dựng từ một thư mục skill (mỗi thư mục skill một instance).
+def load_file_module(path: Path, prefix: str = "skillops_file") -> ModuleType:
+    """Nạp một file .py thành module riêng (theo đường dẫn, không đụng sys.path).
 
-    agent = SkillAgent("skills/v3/phan-loai-van-ban", AgentConfig(model="offline"))
-    agent.invoke("Báo cáo sự cố phần mềm").output   # {"don_vi": ..., "ly_do": ...}
+    Tên module gồm hash của đường dẫn, nên cùng tên file ở hai version skill là hai
+    module khác nhau. Không ghi __pycache__ vào thư mục skill (sẽ lọt vào version
+    khi register).
+    """
+    path = Path(path).resolve()
+    key = hashlib.sha256(str(path).encode()).hexdigest()[:12]
+    spec = importlib.util.spec_from_file_location(f"{prefix}_{path.stem}_{key}", path)
+    if spec is None or spec.loader is None:
+        raise ValueError(f"Không nạp được {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    old_flag, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = old_flag
+    return module
+
+
+@dataclass(frozen=True)
+class Prediction:
+    """Kết quả của `BaseAgent.predict` khi cần báo thêm số bước (mặc định 1)."""
+
+    value: Any
+    steps: int = 1
+
+
+class BaseAgent(ABC):
+    """Lớp gốc của MỌI agent trong skillops. Agent riêng của dev kế thừa lớp này.
+
+    skillops (eval, serve) chỉ gọi `invoke(text) -> AgentResult`. Lớp con chỉ cần
+    hiện thực một hàm:
+
+        predict(text) -> dict | str | Prediction
+            dict: output JSON; str: câu trả lời (tách JSON nếu agent.output=json);
+            Prediction(value, steps): như trên, kèm số bước.
+
+    `invoke` là phần base (FINAL, không ghi đè): đo thời gian, dựng AgentResult,
+    ghi log như nhau cho mọi agent. Lớp con dùng sẵn: `skill_dir` (version đang
+    chạy), `config` (AgentConfig), `root` (thư mục config), `options`,
+    `option_path(key)`, `load_script("file.py")` (nạp script CỦA VERSION NÀY).
+
+    Agent có sẵn: SkillAgent (deepagent + sandbox). Agent riêng khai báo trong YAML:
+
+        agent:
+          class: scripts/my_agent.py:MyAgent   # file nằm trong thư mục skill
+          options: {...}
     """
 
-    def __init__(self, skill_dir: str | Path, config: AgentConfig | None = None):
-        """Kiểm cấu trúc skill, copy sang thư mục tạm rồi dựng deep agent.
+    FINAL = ("invoke",)
 
-        config bỏ trống: AgentConfig mặc định (model giả lập).
-        """
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Chặn lớp con ghi đè phần base (FINAL): chỉ hiện thực predict."""
+        super().__init_subclass__(**kwargs)
+        if overridden := [n for n in BaseAgent.FINAL if n in cls.__dict__]:
+            raise TypeError(
+                f"{cls.__name__} không được ghi đè phần base của BaseAgent: "
+                f"{overridden}; hiện thực predict()"
+            )
+
+    def __init__(
+        self,
+        skill_dir: str | Path,
+        config: AgentConfig | None = None,
+        root: str | Path | None = None,
+    ):
+        """skill_dir: thư mục skill (có SKILL.md); root: gốc của đường dẫn options."""
         self.skill_dir = Path(skill_dir)
         self.config = config or AgentConfig()
-        if (
-            not (self.skill_dir / "SKILL.md").is_file()
-            or not (self.skill_dir / "scripts").is_dir()
-        ):
-            log.error(
-                "agent.build.invalid_skill",
-                "Thư mục skill thiếu SKILL.md hoặc scripts/",
-                skill_dir=str(self.skill_dir),
-            )
+        self.root = Path(root) if root else Path.cwd()
+        if not (self.skill_dir / "SKILL.md").is_file():
             raise ValueError(
-                f"{self.skill_dir} không đúng cấu trúc skill: "
-                "cần SKILL.md và thư mục scripts/"
+                f"{self.skill_dir} không đúng cấu trúc skill: thiếu SKILL.md"
             )
-        root = Path(tempfile.mkdtemp(prefix="skillroot_"))
-        shutil.copytree(self.skill_dir, root / "skills" / self.skill_dir.name)
-        self.graph = create_deep_agent(
-            model=ModelFactory().create(self.config.model),
-            system_prompt=self.config.system_prompt,
-            backend=SkillScriptBackend(
-                root_dir=root, timeout=self.config.script_timeout_s
-            ),
-            skills=["/skills/"],
-        )
-        log.debug(
-            "agent.build",
-            "Đã dựng agent",
-            skill_dir=str(self.skill_dir),
-            model=self.config.model,
-        )
 
+    # ---------- tiện ích cho lớp con ----------
+    @property
+    def options(self) -> dict[str, Any]:
+        """agent.options trong config (bản sao)."""
+        return dict(self.config.options or {})
+
+    def option_path(self, key: str) -> Path:
+        """options[key] thành đường dẫn tuyệt đối (tương đối: theo thư mục config)."""
+        raw = self.options.get(key)
+        if not raw:
+            raise ValueError(f"agent.options.{key} chưa khai báo")
+        p = Path(str(raw)).expanduser()
+        return p if p.is_absolute() else (self.root / p).resolve()
+
+    def load_script(self, name: str) -> ModuleType:
+        """Nạp scripts/<name> của CHÍNH version này (v1, v2 không lẫn code)."""
+        return load_file_module(self.skill_dir / "scripts" / name, "skillops_script")
+
+    # ---------- lớp con hiện thực ----------
+    @abstractmethod
+    def predict(self, text: str) -> dict[str, Any] | str | Prediction:
+        """Trả lời một input: dict (JSON), str (câu trả lời) hoặc Prediction."""
+
+    # ---------- base (FINAL) ----------
     def invoke(self, text: str) -> AgentResult:
-        """Gọi agent với một văn bản, trả về câu trả lời và JSON tách được."""
+        """Gọi predict, đo thời gian, dựng AgentResult và ghi log."""
         t0 = time.perf_counter()
-        out = self.graph.invoke({"messages": [{"role": "user", "content": text}]})
-        content = out["messages"][-1].content
-        content = (
-            content
-            if isinstance(content, str)
-            else "".join(b.get("text", "") for b in content)
-        )
+        pred = self.predict(text)
+        if not isinstance(pred, Prediction):
+            pred = Prediction(pred)
         duration_ms = round((time.perf_counter() - t0) * 1000, 1)
-        output = (
-            AgentResult.parse_json(content) if self.config.output == "json" else None
-        )
+        output: dict[str, Any] | None
+        if isinstance(pred.value, dict):
+            content, output = json.dumps(pred.value, ensure_ascii=False), pred.value
+        else:
+            content = str(pred.value)
+            output = (
+                AgentResult.parse_json(content)
+                if self.config.output == "json"
+                else None
+            )
         result = AgentResult(
-            content, output, output is not None, duration_ms, len(out["messages"])
+            content, output, output is not None, duration_ms, pred.steps
         )
         if self.config.output == "json" and output is None:
             log.warning(
@@ -266,6 +329,7 @@ class SkillAgent:
             log.debug(
                 "agent.invoke",
                 "Agent đã trả lời",
+                agent=type(self).__name__,
                 duration_ms=duration_ms,
                 steps=result.steps,
                 text=StructLogger.preview(text),
@@ -274,14 +338,75 @@ class SkillAgent:
         return result
 
 
+class SkillAgent(BaseAgent):
+    """Agent mặc định: deepagent dựng từ một thư mục skill (mỗi thư mục một instance).
+
+    agent = SkillAgent("skills/v3/phan-loai-van-ban", AgentConfig(model="offline"))
+    agent.invoke("Báo cáo sự cố phần mềm").output   # {"don_vi": ..., "ly_do": ...}
+    """
+
+    def __init__(
+        self,
+        skill_dir: str | Path,
+        config: AgentConfig | None = None,
+        root: str | Path | None = None,
+    ):
+        """Kiểm cấu trúc skill, copy sang thư mục tạm rồi dựng deep agent.
+
+        config bỏ trống: AgentConfig mặc định (model giả lập).
+        """
+        skill_dir = Path(skill_dir)
+        if (
+            not (skill_dir / "SKILL.md").is_file()
+            or not (skill_dir / "scripts").is_dir()
+        ):
+            log.error(
+                "agent.build.invalid_skill",
+                "Thư mục skill thiếu SKILL.md hoặc scripts/",
+                skill_dir=str(skill_dir),
+            )
+            raise ValueError(
+                f"{skill_dir} không đúng cấu trúc skill: "
+                "cần SKILL.md và thư mục scripts/"
+            )
+        super().__init__(skill_dir, config, root)
+        tmp = Path(tempfile.mkdtemp(prefix="skillroot_"))
+        shutil.copytree(self.skill_dir, tmp / "skills" / self.skill_dir.name)
+        self.graph = create_deep_agent(
+            model=ModelFactory().create(self.config.model),
+            system_prompt=self.config.system_prompt,
+            backend=SkillScriptBackend(
+                root_dir=tmp, timeout=self.config.script_timeout_s
+            ),
+            skills=["/skills/"],
+        )
+        log.debug(
+            "agent.build",
+            "Đã dựng agent",
+            skill_dir=str(self.skill_dir),
+            model=self.config.model,
+        )
+
+    def predict(self, text: str) -> Prediction:
+        """Chạy deepagent, trả câu trả lời cuối cùng và số message."""
+        out = self.graph.invoke({"messages": [{"role": "user", "content": text}]})
+        content = out["messages"][-1].content
+        content = (
+            content
+            if isinstance(content, str)
+            else "".join(b.get("text", "") for b in content)
+        )
+        return Prediction(content, len(out["messages"]))
+
+
 class AgentFactory(metaclass=Singleton):
     """Singleton: dựng agent cho một thư mục skill theo AgentConfig.
 
-    agent.runner bỏ trống -> SkillAgent (deepagent + sandbox chạy script).
-    agent.runner = "runner.py:Lop" -> nạp Lop từ file runner.py TRONG thư mục skill
-    rồi gọi Lop(skill_dir, config, root=root). Lop cần có invoke(text) -> AgentResult.
-    Mỗi thư mục skill được nạp thành một module riêng, nên v1 và v2 cùng tên file
-    runner không dùng nhầm code của nhau.
+    agent.class bỏ trống -> SkillAgent (deepagent + sandbox chạy script).
+    agent.class = "scripts/file.py:Lop" -> nạp Lop từ file TRONG thư mục skill (được
+    đánh version, kiểm digest cùng skill). Lop phải kế thừa skillops.BaseAgent; được
+    gọi Lop(skill_dir, config, root=root). Mỗi thư mục skill nạp thành module riêng,
+    nên v1 và v2 cùng tên file không dùng nhầm code của nhau.
     """
 
     def build(
@@ -289,45 +414,36 @@ class AgentFactory(metaclass=Singleton):
         skill_dir: str | Path,
         config: AgentConfig | None = None,
         root: str | Path | None = None,
-    ) -> Any:
+    ) -> BaseAgent:
         """Agent cho skill_dir; root: thư mục config (gốc của đường dẫn options)."""
         config = config or AgentConfig()
-        if not config.runner:
-            return SkillAgent(skill_dir, config)
-        cls = self.load_runner(Path(skill_dir), config.runner)
+        if not config.cls:
+            return SkillAgent(skill_dir, config, root)
+        cls = self.load_class(Path(skill_dir), config.cls)
         log.info(
-            "agent.runner.load",
-            "Dùng runner của skill thay cho deepagent",
-            runner=config.runner,
+            "agent.class.load",
+            "Dùng agent riêng của skill thay cho deepagent",
+            agent_class=config.cls,
             skill_dir=str(skill_dir),
         )
-        return cls(Path(skill_dir), config, root=Path(root) if root else None)
+        return cls(Path(skill_dir), config, root=root)
 
     @staticmethod
-    def load_runner(skill_dir: Path, spec: str) -> Any:
-        """Lớp runner từ "file.py:Lop"; file phải nằm trong skill_dir."""
+    def load_class(skill_dir: Path, spec: str) -> type[BaseAgent]:
+        """Lớp agent từ "file.py:Lop"; file trong skill_dir, Lop kế thừa BaseAgent."""
         file_part, sep, attr = spec.partition(":")
         if not sep or not file_part.endswith(".py") or not attr:
-            raise ValueError(f"agent.runner {spec!r} phải có dạng 'file.py:Lop'")
+            raise ValueError(f"agent.class {spec!r} phải có dạng 'file.py:Lop'")
         base = skill_dir.resolve()
         path = (base / file_part).resolve()
         if not path.is_relative_to(base) or not path.is_file():
-            raise ValueError(f"agent.runner: không thấy {file_part} trong {skill_dir}")
-        key = hashlib.sha256(str(path).encode()).hexdigest()[:12]
-        module_spec = importlib.util.spec_from_file_location(
-            f"skillops_runner_{key}", path
-        )
-        if module_spec is None or module_spec.loader is None:
-            raise ValueError(f"agent.runner: không nạp được {path}")
-        module = importlib.util.module_from_spec(module_spec)
-        sys.modules[module_spec.name] = module
-        # không ghi __pycache__ vào thư mục skill: sẽ lọt vào version khi register
-        old_flag, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-        try:
-            module_spec.loader.exec_module(module)
-        finally:
-            sys.dont_write_bytecode = old_flag
-        try:
-            return getattr(module, attr)
-        except AttributeError as e:
-            raise ValueError(f"agent.runner: {file_part} không có {attr!r}") from e
+            raise ValueError(f"agent.class: không thấy {file_part} trong {skill_dir}")
+        module = load_file_module(path, "skillops_agent")
+        cls = getattr(module, attr, None)
+        if cls is None:
+            raise ValueError(f"agent.class: {file_part} không có {attr!r}")
+        if not (isinstance(cls, type) and issubclass(cls, BaseAgent)):
+            raise ValueError(
+                f"agent.class={spec!r} phải là lớp kế thừa skillops.BaseAgent"
+            )
+        return cls

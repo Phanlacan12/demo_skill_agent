@@ -5,7 +5,7 @@
 
 Ghi ra:
 - data/goldset.jsonl: mỗi dòng một yêu cầu SRS có nhãn chuyên gia
-    input          JSON của yêu cầu (srs_id, title, quote, section) -> runner đọc
+    input          JSON của yêu cầu (srs_id, title, quote, section) -> agent đọc
     label          nhãn chuyên gia (5 nhãn; Code dư đổi theo --code-du-as như eval.py)
     gold_evidence  dẫn chứng của chuyên gia (scorer file_recall dùng)
     + srs_id, stratum, should_defer, annotation_method, confidence

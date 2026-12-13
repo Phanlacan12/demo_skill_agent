@@ -1,6 +1,7 @@
 ---
 name: doi-soat-yeu-cau
 description: Đối soát tài liệu yêu cầu với nhau và với mã nguồn - URD ↔ SRS ↔ source code - rồi xuất ma trận truy vết (traceability matrix) dạng Excel có dẫn chứng từng dòng. Dùng skill này bất cứ khi nào người dùng muốn kiểm tra URD, SRS, BRD, đặc tả yêu cầu có khớp nhau không, code có hiện thực đúng/đủ yêu cầu không, tìm yêu cầu bị thiếu, bị lệch, mâu thuẫn, chức năng code làm ngoài tài liệu, hoặc nhắc tới "đối soát", "độ khớp", "truy vết yêu cầu", "ma trận truy vết", "requirements traceability", "gap analysis tài liệu và code", "nghiệm thu theo SRS", kể cả khi họ chỉ có hai trong ba thứ (chỉ URD + SRS, hoặc chỉ SRS + code) và kể cả khi không nhắc tên graphify.
+compatibility: Cần Python 3.10+ với openpyxl, python-docx, pypdf; graphifyy để dựng graph code; Claude Code CLI đã đăng nhập hoặc ANTHROPIC_API_KEY khi chạy tự động.
 metadata:
   version: "1.0.0"
 ---
@@ -49,24 +50,7 @@ pip install openpyxl python-docx pypdf graphifyy   # graphify trên PyPI tên l�
 
 ### 0.5. Xác định phiên bản code & chi nhánh triển khai
 
-Nhiều hệ thống lớn giữ song song nhiều bản của cùng một màn hình/mô-đun (ví dụ `foo.js`, `foo_v2.js`, `foo_new.js`...), và cấu hình điều hướng (menu/route) ở mỗi nơi triển khai trỏ tới một bản khác nhau. Đối soát nhầm bản → kết luận Thiếu/Lệch sai. Chạy:
-
-```bash
-python SKILL_DIR/scripts/ds.py variants --src ./source --out ket_qua
-```
-
-Lệnh ghi `ket_qua/variants.json` và `ket_qua/variants.md`: với mỗi "họ" màn hình, liệt kê các bản, bản nào được chi nhánh (file menu) nào trỏ tới, độ đầy đủ (số symbol/dòng/`?version=`), bản **khuyến nghị để đối soát** (đầy đủ nhất) và bản **mồ côi** (không menu nào trỏ tới → nghi code chết). Chạy sau bước `graph` để có thêm cột số symbol. Khi chấm ở bước 4, ưu tiên bản được khuyến nghị; nếu bản đầy đủ nhất khác bản đang triển khai thì nói rõ trong `note`.
-
-**Cảnh báo mã nhiều phiên bản (quan trọng).** Khi đã có `srs_code.json`, chạy lại `variants` một lần nữa: lệnh sẽ **đối chiếu chéo** dẫn chứng đã chấm với các họ đa phiên bản và thêm mục **"⚠ CẢNH BÁO: yêu cầu đối soát dính mã nhiều phiên bản"** vào cuối `variants.md`, liệt kê mọi yêu cầu có dẫn chứng trỏ vào file thuộc họ nhiều bản — đánh dấu mạnh khi dẫn chứng là **bản MỒ CÔI** (kết luận có thể vô nghĩa vì code không chạy ở đâu) hoặc **không phải bản đầy đủ nhất**. Với mỗi cảnh báo, kiểm lại xem đã chấm đúng bản đang triển khai chưa; nếu chấm nhầm bản mồ côi/bản cũ thì sửa dẫn chứng sang bản đúng rồi chấm lại, và ghi `⚠ mã nhiều phiên bản: ...` vào `note`. Nêu số lượng cảnh báo này khi báo cáo cho người dùng. Ngoài ra, khi chạy `report`, sheet **SRS-Code** có thêm cột **"Code nhiều version" (Có/Không)** — đánh dấu yêu cầu có dẫn chứng trỏ vào file thuộc họ đa phiên bản; muốn xem các bản khác nhau ra sao thì sang tab **"So sánh phiên bản"**.
-
-**So sánh code giữa các phiên bản.** Để biết các bản khác nhau thế nào (tính năng + vấn đề code), chạy:
-
-```bash
-python SKILL_DIR/scripts/ds.py compare --src ./source --out ket_qua --only <từ_khóa>        # cơ học (không LLM)
-python SKILL_DIR/scripts/ds.py compare --src ./source --out ket_qua --only <từ_khóa> --ocr  # + review bằng OCR + Claude CLI
-```
-
-Phần **cơ học** (luôn chạy): với mỗi họ, so bản mốc (bản đang triển khai) với từng bản khác — hàm chỉ có ở mỗi bản, chênh LOC, mã SQL/SP chỉ có ở một bản → suy ra khác biệt tính năng tổng quan. Phần **`--ocr`** (tùy chọn, tốn quota): lấy luật review từ `ocr delegate rule` (OpenCodeReview, không cần API key) rồi để `claude -p` (Claude CLI) đọc diff và tóm tắt khác biệt tính năng + vấn đề code từng bản. (OCR cần git repo; nếu source không phải git, script tự tạo một repo git tạm rồi xoá sau khi dùng — không đụng tới source.) Vì tốn quota, **lọc phạm vi bằng `--only <từ khóa>`** (vd một phân hệ) và/hoặc `--max-families N`. Nếu lần trước có cặp lỗi (vd chạm giới hạn quota), chạy lại với thêm `--resume` để **giữ review cũ còn tốt, chỉ chạy lại cặp thiếu/lỗi**. Kết quả vào `ket_qua/version_compare.json`; bước `report` tự thêm tab **"So sánh phiên bản"** vào Excel.
+Chi tiết: [references/phien-ban-code.md](references/phien-ban-code.md).
 
 ### 1. Đọc tài liệu
 
@@ -109,26 +93,7 @@ Xong thì báo cho người dùng số lượng yêu cầu mỗi bên và hỏi 
 
 ### 2.5. Chia theo phân hệ (khi tài liệu hoặc code quá dài)
 
-Sau bước 2, chạy:
-
-```bash
-python SKILL_DIR/scripts/ds.py modules --out ket_qua
-```
-
-Lệnh in số URD/SRS của từng phân hệ, số SRS thiếu từ khóa, và kích thước tài liệu. Chia theo phân hệ khi tài liệu dài hơn ~60.000 ký tự, hoặc trên ~40 yêu cầu SRS, hoặc khi có nhiều phân hệ mà đọc một lượt sẽ loãng. Nếu chỉ có một phân hệ và tài liệu dài, chia theo mục lớn như mục "Khi khối lượng lớn" bên dưới.
-
-Cách làm khi chia:
-
-- **Bước 3 (URD ↔ SRS)**: mỗi lượt là các tính năng URD của một phân hệ cùng toàn bộ SRS của phân hệ đó. Ghi `ket_qua/parts/urd_srs_01.json`, `_02.json`…
-- **Bước 4 (SRS ↔ Code)**: chạy `candidates` theo phân hệ, rồi chấm các yêu cầu của phân hệ đó:
-
-  ```bash
-  python SKILL_DIR/scripts/ds.py candidates --module "Hồ sơ" --out ket_qua
-  ```
-
-  Ghi kết quả vào `ket_qua/parts/srs_code_01.json`, `_02.json`… (đặt tên theo số thứ tự như trên, không đặt theo tên phân hệ có dấu cách). Graph code vẫn dựng một lần cho cả source; chỉ phần ứng viên và chấm là chia theo phân hệ.
-- Nhiều phân hệ có thể giao cho các subagent song song, mỗi subagent một phân hệ (hoặc một nhóm nhỏ nếu phân hệ vẫn lớn). Đưa cho mỗi subagent phần "Nguyên tắc", bảng trạng thái, định dạng JSON, và danh sách mã/đường dẫn ứng viên của phân hệ đó.
-- `verify` và `report` tự gộp mọi file trong `parts/`, nên không cần ghép tay.
+Chi tiết: [references/chia-phan-he.md](references/chia-phan-he.md).
 
 ### 3. Đối soát URD ↔ SRS
 
@@ -290,45 +255,6 @@ Mẫu phần đánh giá đưa vào báo cáo cho người dùng:
 Ưu tiên xử lý trước: <phân hệ có mức thấp nhất và nhiều mâu thuẫn nhất>
 ```
 
-## Giám sát phần truy vấn graph
+## Vận hành
 
-Lệnh `candidates` ghi vết vào `ket_qua/trace.jsonl`: với mỗi yêu cầu SRS là từ khóa đã dùng, từng symbol tìm được kèm điểm và nguồn khớp (`symbol` = tên trong graph, `text` = nội dung file, `neighbor` = quan hệ gọi/chứa trong graph), các khoảng dòng đã đưa ra, và thời gian. Mỗi yêu cầu giữ lần chạy mới nhất.
-
-Sau `verify`, chạy:
-
-```bash
-python SKILL_DIR/scripts/ds.py stats --out ket_qua
-```
-
-Lệnh so vết truy vấn với dẫn chứng cuối cùng để biết graph có thực sự giúp không. Cùng số liệu này nằm ở sheet "Giám sát" và cuối sheet "Tổng hợp". Cách đọc và việc nên làm:
-
-- **Không có ứng viên** cao (trên ~20%): từ khóa chưa khớp cách đặt tên trong code. Bổ sung bảng thuật ngữ, sửa `keywords`, chạy lại `candidates --ids ...`.
-- **Tỷ lệ trúng** thấp (dẫn chứng nằm ngoài ứng viên): graph tìm trượt và bạn phải tự Grep là chính. Xem các yêu cầu bị trượt trong sheet "Giám sát", lấy tên symbol đúng đưa vào `keywords`.
-- **Dòng ứng viên thực sự được dẫn chứng** rất thấp: ứng viên nhiều nhiễu; giảm `--top` (mặc định 10) hoặc dùng từ khóa đặc thù hơn thay cho từ chung như `status`, `id`.
-- **Nguồn khớp**: nếu hầu hết trúng nhờ `text` mà không nhờ `symbol`/`neighbor`, graph đang đóng góp ít; kiểm tra số symbol mà lệnh `graph` in ra có tương xứng với repo không (ngôn ngữ chưa được graphify hỗ trợ sẽ cho graph rỗng).
-
-Khi báo cáo cho người dùng, nêu tỷ lệ không có ứng viên và tỷ lệ trúng nếu chúng bất thường, vì chúng ảnh hưởng độ tin cậy của các dòng "Thiếu". Muốn soi riêng một node trong graph, dùng `graphify explain "TênSymbol"` hoặc `graphify path "A" "B"`.
-
-## Khi khối lượng lớn
-
-Trên khoảng 40 yêu cầu SRS, hoặc tài liệu dài hơn ~60.000 ký tự, hãy chia việc cho subagent để mỗi phần được đọc kỹ. Nếu tài liệu có phân hệ thì chia theo phân hệ trước (mục 2.5); chỉ chia theo mục lớn khi không tách được phân hệ:
-
-- Tách yêu cầu: mỗi subagent một nhóm mục lớn của tài liệu, trả về mảng mục; bạn gộp lại và đánh `id` liên tục.
-- Chấm code: mỗi subagent 8–10 yêu cầu SRS, ghi kết quả vào `ket_qua/parts/srs_code_01.json`, `_02.json`… (cùng định dạng `{"rows": [...]}`). `verify` tự gộp các file trong `parts/`. Tương tự với `parts/urd_srs_*.json`.
-- Đưa cho mỗi subagent phần "Nguyên tắc", bảng trạng thái, định dạng JSON, bảng thuật ngữ, và đường dẫn file ứng viên của nó.
-
-## Chạy lại sau khi có thay đổi
-
-- Tài liệu đổi: chạy lại `read`, sửa các mục bị ảnh hưởng trong `urd.json`/`srs.json`, chấm lại các dòng liên quan, rồi `verify` và `report`.
-- Code đổi: chạy lại `graph` và `candidates --ids S-012,S-013` cho các yêu cầu liên quan, chấm lại, rồi `verify` và `report`.
-- BA/dev sửa tay các file JSON: chỉ cần `verify` rồi `report`.
-
-## Chạy tự động không cần Claude Code
-
-`scripts/doisoat.py` chạy toàn bộ quy trình qua API (cần `pip install anthropic` và `ANTHROPIC_API_KEY`), dùng cho CI hoặc chạy hàng loạt:
-
-```bash
-python SKILL_DIR/scripts/doisoat.py --urd URD.docx --srs SRS.docx --src ./source --out ket_qua
-```
-
-Chế độ này chỉ chấm trên các đoạn code ứng viên, không lần theo code như bạn làm ở bước 4, nên kém chính xác hơn. Chỉ dùng khi người dùng yêu cầu chạy tự động.
+Giám sát phần truy vấn graph, xử lý khối lượng lớn, chạy lại sau khi có thay đổi và chạy tự động không cần Claude Code: xem [references/van-hanh.md](references/van-hanh.md).

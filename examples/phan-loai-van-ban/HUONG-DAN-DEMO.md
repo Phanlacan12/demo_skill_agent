@@ -6,12 +6,18 @@ Tài liệu cho **người trình bày** (và đồng nghiệp muốn chạy l�
 **mở màn hình nào trên MLflow UI**, và kiểm tra thế nào là thành công. Mọi kết quả được xem trên giao diện web của
 MLflow (Experiments, Traces, Artifacts, Skills) hoặc trên trình duyệt (gateway); terminal chỉ dùng để chạy lệnh.
 
-> **Về hình ảnh.** 37 ảnh trong `hinh/` được chụp trong buổi **tổng duyệt ngày 14/12/2026** (6 ảnh A10 chụp sau khi
+Mọi bước được gõ trực tiếp bằng **lệnh của `skillops`** (`skillops --config skillops.yaml ...` cho người phát triển,
+`skillops --project van-thu.yaml ...` cho người deploy) và vài lệnh shell phụ (`curl`, `diff`), để khán giả thấy đúng
+lệnh mà mỗi vai sẽ dùng hằng ngày. Cách mở terminal và thư mục chạy lệnh: [mục 1.5](#15-bố-trí-màn-hình-và-terminal).
+
+> **Về hình ảnh.** 36 ảnh trong `hinh/` được chụp trong buổi **tổng duyệt ngày 14/12/2026** (6 ảnh A10 chụp sau khi
 > bổ sung token, evaluation dataset và assessment, trên MLflow làm sạch rồi chạy lại): chạy thật từng màn bằng
 > `claude-cli:sonnet` trên stack sạch (version 1 → 5), số liệu trong ảnh là số thật. Ảnh MLflow UI chụp bằng Chrome
 > (1440 × 900); ảnh terminal dựng từ output có màu của chính các lệnh (vài ảnh lược bớt phần giữa, có ghi
 > `... (lược bớt) ...`); ảnh editor dựng từ nội dung file thật trong khung kiểu VS Code; ảnh `/gateway/status` là JSON
-> thật của gateway trong khung trình duyệt, các khóa cần chỉ được tô vàng. Dưới mỗi ảnh là *cách chụp lại*; danh sách
+> thật của gateway trong khung trình duyệt, các khóa cần chỉ được tô vàng. Ảnh terminal có thêm vài dòng chú thích
+> (`$ ...` màu xám, `>> ...` màu vàng) của lần tổng duyệt; lệnh `skillops` và output của nó giống hệt khi gõ tay theo
+> tài liệu này. Dưới mỗi ảnh là *cách chụp lại*; danh sách
 > đầy đủ ở [Phụ lục A](#phụ-lục-a-danh-sách-ảnh-cần-chụp).
 
 **Mục lục**
@@ -73,26 +79,29 @@ flowchart LR
 
 ### Lịch trình (khoảng 40 phút)
 
+Cột *Lệnh* ghi lệnh `skillops` chính của màn (bỏ phần `--config skillops.yaml` / `--project van-thu.yaml`); lệnh đầy
+đủ ở từng màn bên dưới.
+
 | Màn | Vai | Nội dung | Lệnh | Thời lượng | Painpoint |
 |---|---|---|---|---|---|
-| A1 | Dev | Skill theo chuẩn, agent Claude dùng skill thế nào | `run_demo.sh a1` | 4' | 4, 5 |
+| A1 | Dev | Skill theo chuẩn, agent Claude dùng skill thế nào | (mở thư mục skill) | 4' | 4, 5 |
 | A2 | Dev | Goldset: xây thế nào | (mở file) | 4' | 2, 3 |
 | A3 | Dev | Eval: scorer, gate, trace | (mở file) | 4' | 2, 3 |
-| A4 | Dev | v1 trượt gate, xem run trên MLflow UI | `run_demo.sh a2` | 5' | 1, 2, 7 |
-| A5 | Dev | v2 lên `@prod`, so sánh run, Skill Registry | `run_demo.sh a3` | 4' | 1, 4, 8, 9 |
-| B1 | Deploy | Dựng project, deploy lần đầu, kiểm tra | `run_demo.sh b1` | 5' | 6, 10, 12 |
-| A6 | Dev | v3 lên `@prod` | `run_demo.sh a4` | 1' | 1 |
-| B2 | Deploy | Blue-green trong lúc có traffic | `run_demo.sh b2` | 2' | 11 |
-| A7 | Dev | Phân tích lỗi trên UI: nhóm "không khớp từ khóa" | `run_demo.sh a5` | 3' | 2, 7 |
-| A8 | Dev | v4: sửa SKILL.md, đọc Traces, lên `@prod` | `run_demo.sh a6` | 4' | 1, 2, 3 |
-| B3 | Deploy | Canary v4 trong lúc có traffic | `run_demo.sh b3` | 3' | 11 |
-| B4 | Deploy | Nghiệm thu sau deploy | `run_demo.sh b4` | 3' | 12 |
-| B5, B6 | Deploy | Rollback; version chưa eval không deploy được | `run_demo.sh b5`, `b6` | 3' | 8, 11 |
+| A4 | Dev | v1 trượt gate, xem run trên MLflow UI | `all --skill skills/v1/...` | 5' | 1, 2, 7 |
+| A5 | Dev | v2 lên `@prod`, so sánh run, Skill Registry | `eval --skill` → `register` → `eval --version 2` → `promote` | 4' | 1, 4, 8, 9 |
+| B1 | Deploy | Dựng project, deploy lần đầu, kiểm tra | `gateway`, `deploy --skill`, `status` | 5' | 6, 10, 12 |
+| A6 | Dev | v3 lên `@prod` | `eval --skill` → `register` → `eval --version 3` → `promote` | 1' | 1 |
+| B2 | Deploy | Blue-green trong lúc có traffic | `deploy --skill` | 2' | 11 |
+| A7 | Dev | Phân tích lỗi trên UI: nhóm "không khớp từ khóa" | (MLflow UI), `curl` | 3' | 2, 7 |
+| A8 | Dev | v4: sửa SKILL.md, đọc Traces, lên `@prod` | `eval --skill` → `register` → `eval --version 4` → `promote` | 4' | 1, 2, 3 |
+| B3 | Deploy | Canary v4 trong lúc có traffic | `deploy --skill --strategy canary` | 3' | 11 |
+| B4 | Deploy | Nghiệm thu sau deploy | `status --skill`, `curl` | 3' | 12 |
+| B5, B6 | Deploy | Rollback; version chưa eval không deploy được | `rollback`, `deploy`; `register` + `deploy --version 5` | 3' | 8, 11 |
 | A10 | Dev | Mọi chỉ số trên GenAI: Datasets, Evaluation runs, token, Compare | (MLflow UI) | 3' | 2, 3, 7 |
 | QL | Quản lý | Ba màn hình cho quản lý | (MLflow UI) | 3' | 7, 9, 12 |
 
-Tùy chọn khi còn giờ: **A9** đổi model haiku (`run_demo.sh a7`, painpoint 3), **B7** cùng skill vào project thứ hai
-(`run_demo.sh b7`, painpoint 12).
+Tùy chọn khi còn giờ: **A9** đổi model haiku (`SKILL_MODEL=claude-cli:haiku skillops ... eval`, painpoint 3), **B7**
+cùng skill vào project thứ hai (`skillops --project thu-nghiem.yaml deploy`, painpoint 12).
 
 ---
 
@@ -113,17 +122,29 @@ cd demo_skill_agent
 make venv && source .venv/bin/activate          # hoặc: python3.11 -m venv .venv && pip install -e ".[api,deploy]"
 cp .env.example .env                            # SKILL_MODEL=claude-cli:sonnet là mặc định
 docker compose up -d && until curl -sf localhost:5001/health; do sleep 3; done
-bash examples/phan-loai-van-ban/run_demo.sh chuan-bi
 ```
 
-`chuan-bi` kiểm lần lượt: Python, `skillops`, `claude -p` gọi được, MLflow, Redis, Skill Registry còn trống, cache
-Claude đã có chưa. Đạt khi mã thoát 0 và không có dòng nào bắt đầu bằng "Cần", "Chưa cài", "... chưa chạy" hay báo
-lỗi. Hai dòng cuối là thông tin: "Skill Registry: chưa có version nào" là đúng ý (kho sạch); "Cache Claude: ... 0 lời
-gọi" nghĩa là chưa tổng duyệt.
+Kiểm máy trước buổi demo (chạy ở gốc repo, venv đang bật):
 
-![1.1 Kết quả run_demo.sh chuan-bi](hinh/00-chuan-bi.png)
+```bash
+python -V                                   # Python 3.11.x
+skillops --help | head -3                   # có lệnh skillops: register, all, eval, promote, gateway, deploy...
+claude --version
+echo 'Trả lời đúng một chữ: ok' | claude -p --model sonnet --tools "" \
+  --no-session-persistence --output-format json      # có "is_error":false: đã đăng nhập, gọi được
+curl -sf localhost:5001/health && echo " MLflow OK"
+docker exec skillops_redis redis-cli ping            # PONG
+ls examples/phan-loai-van-ban/phat-trien-skill/.llm_cache | wc -l   # số lời gọi Claude đã cache (dev)
+ls examples/phan-loai-van-ban/trien-khai/.llm_cache | wc -l         # số lời gọi Claude đã cache (deploy)
+```
 
-> **Cách chụp lại:** terminal sau `run_demo.sh chuan-bi`, đủ các dòng `>>` màu vàng.
+Đạt khi: Python 3.11, có `skillops`, `claude -p` trả `"is_error":false`, MLflow trả `OK`, Redis trả `PONG`. Mở MLflow UI
+→ **Skills**: chưa có `phan-loai-van-ban` (kho sạch, số version sẽ khớp slide; nếu đã có, xem mục 1.3). Số file cache
+bằng 0 nghĩa là chưa tổng duyệt: eval sẽ chậm (mục 1.4).
+
+`skillops` tự nạp `.env` (tìm từ thư mục chứa file YAML đi lên tới gốc repo), không cần `source .env`. Nếu shell đang
+đặt `SKILLOPS_CONFIG` hoặc `SKILLOPS_PROJECT` thì `unset` trước, để mọi lệnh dùng đúng file `--config` / `--project`
+ghi trong tài liệu.
 
 ### 1.2 Một file config cho người phát triển, một file cho người deploy
 
@@ -138,8 +159,9 @@ Hai file không đọc gì của nhau. Bàn giao giữa hai vai chỉ là **tên
 
 Số version trên màn hình phải chạy từ 1 và `@prod` chưa trỏ đi đâu, nếu không `promote` sẽ so với bản cũ còn sót.
 
+Trước tiên gỡ skill khỏi các project và tắt gateway nếu còn từ lần trước ([Dọn dẹp](#dọn-dẹp-sau-buổi-demo)), rồi:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh don-dep     # tắt API, gateway nếu còn
 docker compose down -v && docker compose up -d          # XÓA toàn bộ dữ liệu MLflow + Redis của stack này
 ```
 
@@ -151,29 +173,49 @@ xóa** bởi lệnh trên: đó là điều ta muốn ở bước sau.
 
 ### 1.4 Tổng duyệt (hôm trước): làm nóng cache và chụp ảnh
 
-```bash
-bash examples/phan-loai-van-ban/run_demo.sh tat-ca      # chạy A1 → B6 theo thứ tự rồi dọn dẹp
-```
+Gõ lần lượt đúng các lệnh của mục 2 và 3 theo **thứ tự trình bày** (A1 → A5, B1, A6, B2, A7, A8, B3 → B6), rồi
+[dọn dẹp](#dọn-dẹp-sau-buổi-demo). Muốn biết mỗi lệnh mất bao lâu thì thêm `time` phía trước, vd
+`time skillops --config skillops.yaml eval --skill skills/v2/phan-loai-van-ban`.
 
 - Lần đầu mỗi bản skill gọi Claude thật: khoảng 17 câu × 3 lượt `claude -p` × vài giây, **4 đến 6 phút mỗi bản**,
-  cả buổi tổng duyệt khoảng 30 phút. Cuối mỗi màn script in thời gian chạy.
+  cả buổi tổng duyệt khoảng 30 phút.
 - Mỗi lời gọi được cache theo nội dung (model, prompt, kết quả tool). `eval --version` sau `eval --skill` cùng nội
   dung nên **không gọi lại Claude**. Buổi demo thật chạy lại đúng các lệnh này sẽ lấy từ cache: mỗi màn vài giây.
 - **Chụp ảnh trong lúc tổng duyệt** (theo [Phụ lục A](#phụ-lục-a-danh-sách-ảnh-cần-chụp)): đây là lần duy nhất
   `latency_p50_ms` phản ánh thời gian thật của Claude (lần chạy từ cache gần như 0 ms).
-- Ghi lại accuracy thật của từng bản. Claude thường làm đúng như bảng ở mục 0; nếu lệch, dùng số thật cho slide 13 - 15.
+- Ghi lại accuracy thật của từng bản. Claude thường làm đúng như bảng ở mục 0; nếu lệch, dùng số thật cho các slide demo (slide 13 - 25).
 
 Tổng duyệt xong: làm sạch kho lần nữa (mục 1.3) để buổi demo bắt đầu từ version 1; giữ nguyên `.llm_cache/`.
 
-### 1.5 Bố trí màn hình khi trình bày
+### 1.5 Bố trí màn hình và terminal
 
-| Cửa sổ | Mở sẵn |
-|---|---|
-| Terminal (chữ to) | `cd demo_skill_agent && source .venv/bin/activate` |
-| Trình duyệt tab 1 | `http://localhost:5001` → Experiments |
-| Trình duyệt tab 2 | `http://localhost:5001` → Skills |
-| Trình duyệt tab 3 | `http://localhost:8000/gateway/status` (sẽ có sau màn B1) |
-| Editor | `examples/phan-loai-van-ban/phat-trien-skill/` |
+Mỗi vai một terminal riêng, đứng sẵn ở thư mục của vai đó (chữ to, venv đã bật trong mọi terminal):
+
+| Cửa sổ | Mở sẵn | Dùng ở màn |
+|---|---|---|
+| **Terminal Dev** | `cd demo_skill_agent/examples/phan-loai-van-ban/phat-trien-skill && source ../../../.venv/bin/activate` | A1 → A9, B6 (register) |
+| **Terminal Deploy** | `cd demo_skill_agent/examples/phan-loai-van-ban/trien-khai && source ../../../.venv/bin/activate` | B1 → B7, A7 (gọi thử) |
+| **Terminal Gateway** | như Terminal Deploy; chạy `skillops --project van-thu.yaml gateway` ở màn B1 rồi để nguyên | B1 → hết |
+| **Terminal Client** | như Terminal Deploy; client giả gọi liên tục ở B2, B3 | B2, B3 |
+| Trình duyệt tab 1 | `http://localhost:5001` → Experiments | |
+| Trình duyệt tab 2 | `http://localhost:5001` → Skills | |
+| Trình duyệt tab 3 | `http://localhost:8000/gateway/status` (sẽ có sau màn B1) | |
+| Editor | `examples/phan-loai-van-ban/phat-trien-skill/` | |
+
+Quy ước lệnh trong tài liệu:
+
+- Mọi lệnh của **người phát triển** chạy trong Terminal Dev, dạng `skillops --config skillops.yaml <lệnh>`. Đường dẫn
+  skill tương đối theo `phat-trien-skill/`, vd `--skill skills/v2/phan-loai-van-ban`.
+- Mọi lệnh của **người deploy** chạy trong Terminal Deploy, dạng `skillops --project van-thu.yaml <lệnh>`.
+- Gọi thử qua gateway bằng `curl`. Đặt sẵn một lần trong Terminal Deploy và Terminal Client:
+
+  ```bash
+  export URL=http://localhost:8000/phan-loai-van-ban/v1/classify
+  ```
+
+  Hai câu dùng xuyên suốt: câu **dễ** `Báo cáo sự cố phần mềm eOffice không gửi được văn bản` (khớp từ khóa CNTT) và
+  câu **khó** `Công văn về việc rà soát hợp đồng lao động thời vụ năm 2027` (không khớp từ khóa nào, đáp án Phòng Tổ
+  chức - Nhân sự).
 
 ---
 
@@ -184,8 +226,11 @@ Tổng duyệt xong: làm sạch kho lần nữa (mục 1.3) để buổi demo b
 **Lời dẫn:** "Skill là một thư mục theo chuẩn Agent Skills. Không phải prompt dán trong chat, không phải zip gửi qua
 Telegram. Thư mục đó được eval, được cất vào kho, được deploy nguyên vẹn."
 
+Terminal Dev (hoặc mở thẳng trong editor):
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh a1
+find skills/v3/phan-loai-van-ban -type f -not -path '*/__pycache__/*'
+sed -n '1,10p' skills/v3/phan-loai-van-ban/SKILL.md          # frontmatter
 ```
 
 ```
@@ -428,18 +473,21 @@ prompt, scorer, gate, mã nguồn scorer tự viết) được lưu vào run th�
 
 **Lời dẫn:** "Bản đầu tiên chưa có phòng CNTT. Ta không hỏi 'chạy thử thấy ổn không', ta để máy chấm."
 
+Terminal Dev:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh a2
-# $ skillops --config skillops.yaml all --skill skills/v1/phan-loai-van-ban
-#   register → eval --version 1 → promote 1
+skillops --config skillops.yaml all --skill skills/v1/phan-loai-van-ban    # register → eval --version 1 → promote 1
+echo "mã thoát $?"
 ```
 
-Terminal: các dòng `WARNING eval.sample.wrong` (mỗi câu sai một dòng, có `text`, `expected`, `output`), rồi
-`eval.done accuracy=0.4706 ... gate_passed=False`, `WARNING promote.rejected`, **mã thoát 1**.
+`all` gộp ba bước `register` → `eval --version` → `promote` trong một lệnh. Terminal: các dòng
+`WARNING eval.sample.wrong` (mỗi câu sai một dòng, có `text`, `expected`, `output`), rồi
+`eval.done accuracy=0.4706 ... gate_passed=False`, `WARNING promote.rejected`, **mã thoát 1**: gate chặn, v1 không
+lên `@prod` (đúng kỳ vọng).
 
 ![A4.1 Terminal: v1 trượt gate](hinh/a4-1-terminal-v1.png)
 
-> **Cách chụp lại:** terminal cuối màn a2: dòng `eval.done` và `promote.rejected`, dòng `>> mã thoát 1`.
+> **Cách chụp lại:** Terminal Dev sau lệnh `all` của v1: dòng `eval.done` và `promote.rejected`, dòng `mã thoát 1`.
 
 **Trên MLflow UI** (tab 1): *Experiments* → `skill-phan-loai-van-ban`. Danh sách run có
 `phan-loai-van-ban-r1-v1` (eval version 1 trong kho; `-local-` là eval thư mục trên máy).
@@ -510,14 +558,18 @@ Thấy ngay: **agent làm đúng quy trình, sai là do skill v1 chưa có phòn
 **Lời dẫn:** "v2 thêm phòng CNTT. Quy trình chuẩn: eval thư mục trên máy trước, đạt mới cất vào kho, eval lại đúng
 bản trong kho, rồi promote."
 
+Terminal Dev:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh a3
-# $ diff -u skills/v1/.../bang-dinh-tuyen.json skills/v2/.../bang-dinh-tuyen.json
-# $ skillops --config skillops.yaml eval --skill skills/v2/phan-loai-van-ban      # run -local-v2
-# $ skillops --config skillops.yaml register --skill skills/v2/phan-loai-van-ban  # → version 2 (draft)
-# $ skillops --config skillops.yaml eval --version 2                              # tải đúng version 2, kiểm digest
-# $ skillops --config skillops.yaml promote --version 2                           # promote.done → @prod = 2
+diff -u skills/v1/phan-loai-van-ban/assets/bang-dinh-tuyen.json \
+        skills/v2/phan-loai-van-ban/assets/bang-dinh-tuyen.json | head -40     # v2 thêm phòng CNTT
+skillops --config skillops.yaml eval --skill skills/v2/phan-loai-van-ban      # eval trên máy: run -local-v2
+skillops --config skillops.yaml register --skill skills/v2/phan-loai-van-ban  # in ra số version: 2 (draft)
+skillops --config skillops.yaml eval --version 2                              # tải đúng version 2, kiểm digest
+skillops --config skillops.yaml promote --version 2                           # promote.done → @prod = 2
 ```
+
+`register` in ra **số version** vừa tạo; các lệnh sau dùng đúng số đó (kho sạch thì là 2).
 
 | Lệnh | Làm gì | Ghi lên MLflow |
 |---|---|---|
@@ -551,8 +603,13 @@ gate: prod sẽ chạy đúng Claude Sonnet, đúng system prompt này." Bàn gi
 
 ### A6. v3: chuẩn hóa văn bản, lên `@prod` (1 phút)
 
+Terminal Dev, cùng bốn bước như v2:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh a4      # eval --skill v3 → release v3: accuracy 0.82, @prod = 3
+skillops --config skillops.yaml eval --skill skills/v3/phan-loai-van-ban      # run -local-v3: accuracy 0.82
+skillops --config skillops.yaml register --skill skills/v3/phan-loai-van-ban  # → 3
+skillops --config skillops.yaml eval --version 3
+skillops --config skillops.yaml promote --version 3                           # 0.82 > 0.76 → @prod = 3
 ```
 
 v3 thêm **từ điển nội bộ** `tu_dien` vào `assets/bang-dinh-tuyen.json` (sửa dữ liệu, không đụng bảng từ khóa) và cho
@@ -585,9 +642,20 @@ bản nào, ai đưa lên, dựa trên run nào.
 **Lời dẫn:** "v3 đạt gate nhưng 3 câu vẫn sai. Người dùng phàn nàn: văn bản viết kiểu khác là bị đẩy hết về Văn
 phòng. Tìm nguyên nhân trên UI, không đoán."
 
+Terminal Dev: các câu thuộc nhóm `khong-tu-khoa` và `doi-chung` trong goldset:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh a5      # in các bước cần làm trên UI, gọi thử câu khó qua gateway
+grep -n '"nhom": "khong-tu-khoa"\|"nhom": "doi-chung"' data/eval.jsonl
 ```
+
+Terminal Deploy: gọi câu khó vào bản đang chạy (v3) qua gateway: trả `Văn phòng`, lý do "không khớp, dùng mặc định":
+
+```bash
+curl -i -X POST $URL -H 'Content-Type: application/json' \
+  -d '{"text": "Công văn về việc rà soát hợp đồng lao động thời vụ năm 2027"}'
+```
+
+Rồi trên MLflow UI:
 
 1. **Skills** → Version 3 → Metadata `eval_run_id` → bấm sang run `phan-loai-van-ban-r3-v3`.
 2. **Artifacts** → `eval/results.json`: ba câu `accuracy: 0` đều có `ly_do: "không khớp, dùng mặc định"`: script
@@ -609,11 +677,14 @@ bash examples/phan-loai-van-ban/run_demo.sh a5      # in các bước cần làm
 **Lời dẫn:** "v4 không đụng một dòng code. Tôi chỉ sửa hướng dẫn cho agent: khi script không khớp, đọc tài liệu chức
 năng các đơn vị rồi tự quyết. Thay đổi này chỉ có ý nghĩa với agent thật, và chỉ eval mới cho biết nó tốt hay hỏng."
 
+Terminal Dev:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh a6
-# $ diff -u skills/v3/.../SKILL.md skills/v4/.../SKILL.md
-# $ skillops --config skillops.yaml eval --skill skills/v4/phan-loai-van-ban
-# register → eval --version 4 → promote 4: accuracy 1.0 > 0.82 → @prod = 4
+diff -u skills/v3/phan-loai-van-ban/SKILL.md skills/v4/phan-loai-van-ban/SKILL.md
+skillops --config skillops.yaml eval --skill skills/v4/phan-loai-van-ban      # run -local-v4: accuracy 1.0
+skillops --config skillops.yaml register --skill skills/v4/phan-loai-van-ban  # → 4
+skillops --config skillops.yaml eval --version 4
+skillops --config skillops.yaml promote --version 4                           # 1.0 > 0.82 → @prod = 4
 ```
 
 Diff của `SKILL.md` (đoạn chính):
@@ -665,8 +736,11 @@ lượt đọc tài liệu; trung vị chỉ tăng nhẹ vì phần lớn câu v
 
 ### A9. (Tùy chọn) Cùng skill, khác model: tái lập được kết quả (2 phút)
 
+Terminal Dev: cùng lệnh eval, chỉ đổi model qua biến môi trường (`agent.model: ${SKILL_MODEL:-...}` trong
+`skillops.yaml`):
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh a7      # SKILL_MODEL=claude-cli:haiku, eval --skill v4
+SKILL_MODEL=claude-cli:haiku skillops --config skillops.yaml eval --skill skills/v4/phan-loai-van-ban
 ```
 
 Compare run v4 (sonnet) với v4 (haiku): Parameters khác đúng một dòng `model`; Metrics khác hẳn. Tổng duyệt: Sonnet
@@ -777,10 +851,21 @@ skills:
 
 **Lời dẫn:** "Người deploy nhận đúng một câu: *phan-loai-van-ban, version 2*. Không zip, không config."
 
+**Terminal Gateway**: bật gateway riêng của project, một lần cho cả buổi, để chạy nguyên (log request hiện ở đây):
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh b1
-# $ skillops --project van-thu.yaml gateway &            # một lần cho project
-# $ skillops --project van-thu.yaml deploy --skill phan-loai-van-ban
+skillops --project van-thu.yaml gateway
+```
+
+**Terminal Deploy**:
+
+```bash
+sed -n '/^rollout:/,/^log:/p' van-thu.yaml                    # cách rollout + đóng gói API của project
+curl -s localhost:8000/gateway/health; echo                   # gateway đã sống
+skillops --project van-thu.yaml deploy --skill phan-loai-van-ban          # không chỉ --version: bản mang @prod
+curl -i -X POST $URL -H 'Content-Type: application/json' \
+  -d '{"text": "Báo cáo sự cố phần mềm eOffice không gửi được văn bản"}'
+skillops --project van-thu.yaml status --skill phan-loai-van-ban
 ```
 
 `deploy` in log từng bước rồi in JSON kết quả ra stdout:
@@ -802,7 +887,7 @@ bash examples/phan-loai-van-ban/run_demo.sh b1
 
 ![B1.1 Terminal: deploy lần đầu](hinh/b1-1-terminal-deploy.png)
 
-> **Cách chụp lại:** terminal màn b1: các dòng `deploy.launch`, `deploy.health.ok`, `deploy.smoke.ok`, `deploy.switch`,
+> **Cách chụp lại:** Terminal Deploy sau lệnh `deploy`: các dòng `deploy.launch`, `deploy.health.ok`, `deploy.smoke.ok`, `deploy.switch`,
 > `deploy.done` và JSON `"ok": true`.
 
 **Kiểm tra deploy đã thành công** (làm đủ, theo thứ tự):
@@ -812,7 +897,7 @@ bash examples/phan-loai-van-ban/run_demo.sh b1
 | 1 | Mã thoát và JSON của `deploy` | Terminal | Mã 0, `"ok": true`, `version` đúng bản bàn giao |
 | 2 | Gateway sống, skill đã vào project | Trình duyệt `http://localhost:8000/gateway/health` | `"ok": true`, `skills` có `phan-loai-van-ban`, `stable.version` = 2 |
 | 3 | Trạng thái chi tiết | Trình duyệt `http://localhost:8000/gateway/status` (hoặc `skillops --project van-thu.yaml status`) | `prod_version` = `routing.stable.version`; `deployments[].status = live`, `process_running: true`, `last_heartbeat` có giá trị, `health.ok: true`; **`warnings: []`** |
-| 4 | Client gọi được, đúng bản | `curl -i` qua gateway (script in sẵn) | HTTP 200; header `X-Upstream-Version: 2`, `X-Upstream-Deployment: v2-...`; body có `don_vi`, `skill_version: 2` |
+| 4 | Client gọi được, đúng bản | `curl -i -X POST $URL ...` qua gateway (lệnh ở trên) | HTTP 200; header `X-Upstream-Version: 2`, `X-Upstream-Deployment: v2-...`; body có `don_vi`, `skill_version: 2` |
 | 5 | Đúng bản đã eval | So `health.digest` trong `/gateway/status` với **Content digest** của Version 2 trên Skills | 12 ký tự đầu trùng nhau |
 | 6 | Log của tiến trình API | `trien-khai/logs/<deploy_id>.log` | Có `service.reload` (đã nạp version 2) và các request, không có ERROR |
 
@@ -829,38 +914,76 @@ bash examples/phan-loai-van-ban/run_demo.sh b1
 
 Sau màn A6 (`@prod` = 3):
 
+**1. Terminal Client**: bật một client giả gọi liên tục câu dễ qua gateway, mỗi dòng là một response kèm mã HTTP, đồng
+thời ghi vào `logs/client.log`:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh b2
+while true; do
+  curl -s -m 180 -X POST $URL -H 'Content-Type: application/json' \
+    -d '{"text": "Báo cáo sự cố phần mềm eOffice không gửi được văn bản"}' -w ' HTTP %{http_code}\n'
+  sleep 0.3
+done | tee logs/client.log
 ```
 
-Script bật một client giả gọi liên tục qua gateway, chạy `deploy`, rồi in thống kê client nhận được:
+**2. Terminal Deploy**: deploy bản `@prod` mới (rollout mặc định của project là blue-green):
+
+```bash
+skillops --project van-thu.yaml deploy --skill phan-loai-van-ban
+```
+
+**3.** Để client gọi thêm khoảng 20 giây sau `deploy.done` (thấy `"skill_version":3` xuất hiện), rồi `Ctrl+C` ở Terminal
+Client và đếm những gì client đã nhận (số lần | mã | version | đơn vị):
+
+```bash
+sed -E 's/^\{"don_vi":"([^"]*)".*"skill_version":([0-9]+)\} HTTP ([0-9]+)$/HTTP \3 v\2 \1/' logs/client.log | sort | uniq -c
+```
 
 ```
->> client nhận được trong lúc chuyển bản (số lần | mã | version | đơn vị):
       3 HTTP 200 v2 Phòng Kỹ thuật - CNTT
       2 HTTP 200 v3 Phòng Kỹ thuật - CNTT
 ```
 
-Mỗi request gọi Claude thật mất vài giây nên số lần ít; client gọi thêm `TRAFFIC_TAIL_S` giây (mặc định 20) sau khi
-chuyển bản để thấy câu trả lời của bản mới. Muốn bảng đếm dày hơn khi trình bày, tăng `TRAFFIC_TAIL_S`.
+Dòng nào không phải response JSON (lỗi, `HTTP 000` khi mất kết nối, 5xx) được giữ nguyên trong bảng đếm nên thấy ngay.
+Mỗi request gọi Claude thật mất vài giây nên số lần ít; muốn bảng đếm dày hơn thì để client chạy lâu hơn trước khi
+`Ctrl+C`. Cuối cùng gọi một lần ở Terminal Deploy để xem header:
 
-**Đạt khi:** chỉ có `HTTP 200` (không có 5xx, không có `LỖI`), version chuyển 2 → 3. Bản v2 bị rút khỏi routing, chờ
+```bash
+curl -i -X POST $URL -H 'Content-Type: application/json' \
+  -d '{"text": "Báo cáo sự cố phần mềm eOffice không gửi được văn bản"}'     # X-Upstream-Version: 3
+```
+
+**Đạt khi:** chỉ có `HTTP 200` (không có 5xx, không có `HTTP 000`), version chuyển 2 → 3. Bản v2 bị rút khỏi routing, chờ
 request đang chạy xong (drain) rồi mới tắt.
 
 ![B2. Client không lỗi khi chuyển v2 → v3](hinh/b2-bluegreen.png)
 
-> **Cách chụp lại:** terminal cuối màn b2: bảng đếm `HTTP 200 v2 / v3` và dòng `X-Upstream-Version: 3`.
+> **Cách chụp lại:** sau bước 3 của B2: bảng đếm `HTTP 200 v2 / v3` và dòng `X-Upstream-Version: 3`.
 
 ### B3. Canary v4 trong lúc có traffic (3 phút)
 
 Sau màn A8 (`@prod` = 4). Client giả lần này gọi **câu khó** ("hợp đồng lao động"), nên câu trả lời đổi theo bản:
 
+**1. Terminal Client**: cùng vòng lặp như B2, đổi sang câu khó:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh b3      # deploy --strategy canary: 10% → 50% → 100%
+while true; do
+  curl -s -m 180 -X POST $URL -H 'Content-Type: application/json' \
+    -d '{"text": "Công văn về việc rà soát hợp đồng lao động thời vụ năm 2027"}' -w ' HTTP %{http_code}\n'
+  sleep 0.3
+done | tee logs/client.log
 ```
 
+**2. Terminal Deploy**: deploy bằng canary 10% → 50% → 100%. Mỗi bước mặc định chờ 30 giây (`step_interval_s` trong
+`van-thu.yaml`); khi trình bày rút xuống 10 giây:
+
+```bash
+CANARY_STEP_INTERVAL_S=10 skillops --project van-thu.yaml deploy --skill phan-loai-van-ban --strategy canary
 ```
->> client nhận được trong lúc chuyển bản (số lần | mã | version | đơn vị):
+
+**3.** Chờ thêm khoảng 20 giây sau `deploy.done`, `Ctrl+C` ở Terminal Client, đếm bằng đúng lệnh `sed ... | uniq -c`
+của B2, rồi gọi câu khó một lần ở Terminal Deploy (`X-Upstream-Version: 4`, `"ly_do": "suy luận: ..."`):
+
+```
       2 HTTP 200 v3 Văn phòng
       1 HTTP 200 v4 Phòng Tổ chức - Nhân sự
 ```
@@ -870,17 +993,23 @@ của bản mới vượt `max_error_rate` thì skillops tự rút traffic về 
 
 ![B3.1 Canary đang chạy](hinh/b3-1-canary-status.png)
 
-> **Cách chụp lại:** trình duyệt `/gateway/status` giữa lúc canary: `routing.stable` v3, `routing.canary` v4,
+> **Cách chụp lại:** trình duyệt `/gateway/status` giữa lúc lệnh `deploy --strategy canary` đang chạy: `routing.stable` v3, `routing.canary` v4,
 > `canary_weight` 10 hoặc 50, `rollout.phase: canary`.
 
 ![B3.2 Kết quả client trong lúc canary](hinh/b3-2-canary-client.png)
 
-> **Cách chụp lại:** terminal cuối màn b3: bảng đếm v3 Văn phòng / v4 Phòng Tổ chức - Nhân sự.
+> **Cách chụp lại:** sau bước 3 của B3: bảng đếm v3 Văn phòng / v4 Phòng Tổ chức - Nhân sự.
 
 ### B4. Nghiệm thu sau deploy (3 phút)
 
+Terminal Deploy:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh b4      # status + gọi thử câu dễ và câu khó
+skillops --project van-thu.yaml status --skill phan-loai-van-ban
+curl -i -X POST $URL -H 'Content-Type: application/json' \
+  -d '{"text": "Báo cáo sự cố phần mềm eOffice không gửi được văn bản"}'      # câu dễ
+curl -i -X POST $URL -H 'Content-Type: application/json' \
+  -d '{"text": "Công văn về việc rà soát hợp đồng lao động thời vụ năm 2027"}' # câu khó
 ```
 
 Đi lại bảng kiểm tra ở B1 với version 4, cộng thêm: câu khó trả `"ly_do": "suy luận: ..."` (đúng hành vi của v4), và
@@ -888,16 +1017,21 @@ bash examples/phan-loai-van-ban/run_demo.sh b4      # status + gọi thử câu 
 
 ![B4. Nghiệm thu: status và header](hinh/b4-nghiem-thu.png)
 
-> **Cách chụp lại:** terminal màn b4: JSON `status` (`prod_version: 4`, `warnings: []`) và hai lần gọi có
+> **Cách chụp lại:** Terminal Deploy sau các lệnh B4: JSON `status` (`prod_version: 4`, `warnings: []`) và hai lần gọi có
 > `X-Upstream-Version: 4`.
 
 ### B5. Diễn tập rollback (2 phút)
 
+Terminal Deploy:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh b5
-# $ skillops --project van-thu.yaml rollback --skill phan-loai-van-ban   # dựng lại v3 theo đúng các bước deploy
-# $ skillops --project van-thu.yaml status --skill phan-loai-van-ban
-# $ skillops --project van-thu.yaml deploy --skill phan-loai-van-ban     # quay về @prod (v4)
+skillops --project van-thu.yaml rollback --skill phan-loai-van-ban   # dựng lại v3 theo đúng các bước deploy
+skillops --project van-thu.yaml status --skill phan-loai-van-ban     # warnings: "@prod là v4 nhưng đang phục vụ v3"
+curl -i -X POST $URL -H 'Content-Type: application/json' \
+  -d '{"text": "Công văn về việc rà soát hợp đồng lao động thời vụ năm 2027"}'   # v3: Văn phòng
+skillops --project van-thu.yaml deploy --skill phan-loai-van-ban     # quay về @prod (v4)
+curl -i -X POST $URL -H 'Content-Type: application/json' \
+  -d '{"text": "Công văn về việc rà soát hợp đồng lao động thời vụ năm 2027"}'   # v4: suy luận
 ```
 
 Sau `rollback`, `status` có cảnh báo **"@prod là v4 nhưng đang phục vụ v3"**: hệ thống không để lệch âm thầm. Rollback
@@ -909,9 +1043,17 @@ không đổi alias; muốn chốt quay lại trong kho thì người phát tri�
 
 ### B6. Cổng kiểm soát: bản chưa eval không lên prod được (1 phút)
 
+Terminal Dev: đăng ký thêm một version nhưng **không** eval:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh b6
-# register thêm version 5 (draft, KHÔNG eval) rồi thử: deploy --skill phan-loai-van-ban --version 5
+skillops --config skillops.yaml register --skill skills/v4/phan-loai-van-ban   # → 5 (draft, chưa có tag agent / điểm)
+```
+
+Terminal Deploy: thử deploy đúng version đó:
+
+```bash
+skillops --project van-thu.yaml deploy --skill phan-loai-van-ban --version 5
+echo "mã thoát $?"
 ```
 
 `deploy` từ chối ngay, không dựng gì: *"skills:/phan-loai-van-ban/5 chưa eval chính thức (thiếu tag agent)..."*, mã
@@ -919,12 +1061,22 @@ thoát 1; bản v4 vẫn phục vụ.
 
 ![B6. Từ chối deploy version chưa eval](hinh/b6-tu-choi.png)
 
-> **Cách chụp lại:** terminal màn b6: dòng lỗi "chưa eval chính thức" và `>> mã thoát 1`.
+> **Cách chụp lại:** Terminal Deploy sau lệnh `deploy --version 5`: dòng lỗi "chưa eval chính thức" và `mã thoát 1`.
 
 ### B7. (Tùy chọn) Cùng skill, project thứ hai, API khác
 
+Một terminal mới (thư mục `trien-khai/`): bật gateway của project `thu-nghiem` ở cổng 8001, để chạy nguyên:
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh b7      # thu-nghiem.yaml: gateway :8001, API gốc POST /v1/invoke
+skillops --project thu-nghiem.yaml gateway
+```
+
+Terminal Deploy:
+
+```bash
+skillops --project thu-nghiem.yaml deploy --skill phan-loai-van-ban
+curl -s -X POST http://localhost:8001/phan-loai-van-ban/v1/invoke -H 'Content-Type: application/json' \
+  -d '{"text": "Công văn về việc rà soát hợp đồng lao động thời vụ năm 2027"}'; echo
 ```
 
 Cùng version 4 trong kho, project `thu-nghiem` đóng gói bằng API gốc (`{"output", "raw", "valid_json",
@@ -932,16 +1084,24 @@ Cùng version 4 trong kho, project `thu-nghiem` đóng gói bằng API gốc (`{
 
 ### Dọn dẹp sau buổi demo
 
+Terminal Deploy: gỡ skill khỏi các project (tắt các tiến trình API):
+
 ```bash
-bash examples/phan-loai-van-ban/run_demo.sh don-dep     # undeploy, tắt gateway
-docker compose down                                     # thêm -v nếu muốn xóa cả dữ liệu MLflow
+skillops --project van-thu.yaml undeploy
+skillops --project thu-nghiem.yaml undeploy          # nếu đã chạy B7
+```
+
+Rồi `Ctrl+C` ở Terminal Gateway (và terminal gateway của `thu-nghiem` nếu có). Cuối cùng, ở gốc repo:
+
+```bash
+docker compose down                                  # thêm -v nếu muốn xóa cả dữ liệu MLflow
 ```
 
 ---
 
 ## 4. Góc nhìn quản lý (3 phút)
 
-Ba màn hình, không cần hỏi ai (ứng với slide 15):
+Ba màn hình, không cần hỏi ai (ứng với slide 26):
 
 | Màn hình | Trả lời câu hỏi | Ảnh |
 |---|---|---|
@@ -981,7 +1141,7 @@ Kết hợp với `/gateway/status` của từng project: `@prod` trong kho và 
 | v1 không trượt / v4 không đạt 1.0 | Claude trả khác kỳ vọng ở vài câu | Đọc Traces câu đó ngay trên màn hình: đó cũng là nội dung demo. Số liệu chuẩn lấy từ lần tổng duyệt |
 | `promote.kept_current` ở v2 | Kho chưa sạch, `@prod` đang là bản cũ tốt hơn | Làm sạch kho (mục 1.3) |
 | `deploy` báo smoke test timeout | Request đầu tiên tới API mới gọi Claude thật, chậm | `rollout.request_timeout_s` đã là 120; tổng duyệt để có cache trong `trien-khai/.llm_cache` |
-| Gateway `:8000` đã bị chiếm | Gateway của lần trước còn chạy | `run_demo.sh don-dep`, hoặc tắt tiến trình đang giữ cổng |
+| Gateway `:8000` đã bị chiếm | Gateway của lần trước còn chạy | `skillops --project van-thu.yaml undeploy`, `Ctrl+C` ở terminal gateway cũ; không còn terminal đó thì `lsof -i :8000` rồi `kill <PID>` |
 | `status` có cảnh báo heartbeat | Tiến trình API chết (máy ngủ, bị kill) | `deploy --skill ...` lại; xem `trien-khai/logs/<deploy_id>.log` |
 | Không thấy tab Traces có dữ liệu | Run eval chạy trước khi bật `trace: true` | Eval lại; trace chỉ có ở run mới |
 
@@ -1008,10 +1168,10 @@ với `SKILL_MODEL=anthropic:<model>`; project cũng có thể thay model bằng
 ghi rõ model đang chạy).
 
 **Ai được promote?** Hiện ai chạy được `promote` với MLflow là promote được nếu đạt gate. Hướng tiếp theo: phân quyền
-register / promote trên MLflow server, đưa `deploy` vào CI/CD (slide 17).
+register / promote trên MLflow server, đưa `deploy` vào CI/CD (slide 28).
 
 **Lời gọi của người dùng trên prod có lên MLflow không?** Chưa: Traces hiện chỉ có cho lần eval. Bật MLflow Tracing cho
-API là bước mở rộng (slide 17).
+API là bước mở rộng (slide 28).
 
 ---
 
@@ -1023,43 +1183,42 @@ ghi ở cột cuối: trạng thái Skill Registry và `/gateway/status` đổi 
 
 | File | Màn | Chụp gì | Chụp lúc |
 |---|---|---|---|
-| `00-chuan-bi.png` | 1.1 | Terminal `run_demo.sh chuan-bi` | Trước `tat-ca` |
 | `a1-cau-truc-skill.png` | A1 | Editor: cây `skills/v3/...` + `SKILL.md` | Bất kỳ |
 | `a2-goldset.png` | A2 | Editor: `data/eval.jsonl` | Bất kỳ |
 | `a3-eval-config.png` | A3 | Editor: `skillops.yaml` + `phan_loai_scorers.py` | Bất kỳ |
-| `a4-1-terminal-v1.png` | A4 | Terminal: `eval.done`, `promote.rejected`, mã thoát 1 | Sau màn a2 |
+| `a4-1-terminal-v1.png` | A4 | Terminal: `eval.done`, `promote.rejected`, mã thoát 1 | Sau màn A4 |
 | `a4-2-experiment-runs.png` | A4 | Experiment: danh sách run, cột accuracy / model | Cuối tổng duyệt (đủ run) |
-| `a4-3-run-overview.png` | A4 | Run `-r1-v1`: Overview | Sau màn a2 |
-| `a4-4-results-json.png` | A4 | Run `-r1-v1`: Artifacts `eval/results.json`, câu CNTT sai | Sau màn a2 |
-| `a4-5-recipe-json.png` | A4 | Run `-r1-v1`: Artifacts `eval/recipe.json` | Sau màn a2 |
-| `a4-6-trace-v1.png` | A4 | Run `-r1-v1`: Traces, span `execute` của câu CNTT | Sau màn a2 |
-| `a4-7-registry-v1.png` | A4 | Skills: Version 1 Draft, `stage=rejected` | Sau màn a2 |
-| `a5-1-compare-v1-v2.png` | A5 | Compare `-r1-v1` và `-r2-v2` | Sau màn a3 |
-| `a5-2-registry-v2-prod.png` | A5 | Skills: Version 2 Active @prod, Metadata | Sau màn a3 |
-| `a6-registry-v3.png` | A6 | Skills: v3 @prod, v2 Deprecated | Sau màn a4 |
-| `a7-1-results-v3.png` | A7 | Run `-r3-v3`: `results.json`, câu "hợp đồng lao động" | Sau màn a4 |
-| `a7-2-trace-v3.png` | A7 | Run `-r3-v3`: Traces câu "hợp đồng lao động" | Sau màn a4 |
+| `a4-3-run-overview.png` | A4 | Run `-r1-v1`: Overview | Sau màn A4 |
+| `a4-4-results-json.png` | A4 | Run `-r1-v1`: Artifacts `eval/results.json`, câu CNTT sai | Sau màn A4 |
+| `a4-5-recipe-json.png` | A4 | Run `-r1-v1`: Artifacts `eval/recipe.json` | Sau màn A4 |
+| `a4-6-trace-v1.png` | A4 | Run `-r1-v1`: Traces, span `execute` của câu CNTT | Sau màn A4 |
+| `a4-7-registry-v1.png` | A4 | Skills: Version 1 Draft, `stage=rejected` | Sau màn A4 |
+| `a5-1-compare-v1-v2.png` | A5 | Compare `-r1-v1` và `-r2-v2` | Sau màn A5 |
+| `a5-2-registry-v2-prod.png` | A5 | Skills: Version 2 Active @prod, Metadata | Sau màn A5 |
+| `a6-registry-v3.png` | A6 | Skills: v3 @prod, v2 Deprecated | Sau màn A6 |
+| `a7-1-results-v3.png` | A7 | Run `-r3-v3`: `results.json`, câu "hợp đồng lao động" | Sau màn A6 |
+| `a7-2-trace-v3.png` | A7 | Run `-r3-v3`: Traces câu "hợp đồng lao động" | Sau màn A6 |
 | `a8-1-diff-skill-md.png` | A8 | Editor: so sánh SKILL.md v3 và v4 | Bất kỳ |
-| `a8-2-trace-v4.png` | A8 | Run `-r4-v4`: Traces câu "hợp đồng lao động", có `read_file` tài liệu | Sau màn a6 |
-| `a8-3-compare-v1-v4.png` | A8 | Compare bốn run registry | Sau màn a6 |
-| `a8-4-registry-v4.png` | A8 | Skills: Version 4 Active @prod | Sau màn a6 |
-| `a9-compare-model.png` | A9 | Compare `-local-v4` sonnet và haiku | Sau `run_demo.sh a7` (tùy chọn) |
+| `a8-2-trace-v4.png` | A8 | Run `-r4-v4`: Traces câu "hợp đồng lao động", có `read_file` tài liệu | Sau màn A8 |
+| `a8-3-compare-v1-v4.png` | A8 | Compare bốn run registry | Sau màn A8 |
+| `a8-4-registry-v4.png` | A8 | Skills: Version 4 Active @prod | Sau màn A8 |
+| `a9-compare-model.png` | A9 | Compare `-local-v4` sonnet và haiku | Sau A9: eval v4 với `SKILL_MODEL=claude-cli:haiku` (tùy chọn) |
 | `b0-project-config.png` | B0 | Editor: `van-thu.yaml` + `classify_api.py` | Bất kỳ |
-| `b1-1-terminal-deploy.png` | B1 | Terminal: các bước deploy + JSON | Sau màn b1 |
-| `b1-2-gateway-status.png` | B1 | Trình duyệt `/gateway/status` | Sau màn b1 |
-| `b1-3-digest.png` | B1 | Skills: Content digest Version 2 | Sau màn b1 |
-| `b2-bluegreen.png` | B2 | Terminal: đếm HTTP 200 v2 / v3 | Sau màn b2 |
-| `b3-1-canary-status.png` | B3 | Trình duyệt `/gateway/status` giữa lúc canary | **Trong** màn b3 (bấm F5 khi đang chạy) |
-| `b3-2-canary-client.png` | B3 | Terminal: đếm v3 Văn phòng / v4 Nhân sự | Sau màn b3 |
-| `b4-nghiem-thu.png` | B4 | Terminal: status + header | Sau màn b4 |
-| `b5-rollback.png` | B5 | Cảnh báo lệch `@prod` sau rollback | Trong màn b5 |
-| `b6-tu-choi.png` | B6 | Terminal: từ chối version chưa eval | Sau màn b6 |
-| `a10-1-genai-dataset.png` | A10 | GenAI → Datasets: evaluation dataset | Sau màn a2 |
+| `b1-1-terminal-deploy.png` | B1 | Terminal: các bước deploy + JSON | Sau màn B1 |
+| `b1-2-gateway-status.png` | B1 | Trình duyệt `/gateway/status` | Sau màn B1 |
+| `b1-3-digest.png` | B1 | Skills: Content digest Version 2 | Sau màn B1 |
+| `b2-bluegreen.png` | B2 | Terminal: đếm HTTP 200 v2 / v3 | Sau màn B2 |
+| `b3-1-canary-status.png` | B3 | Trình duyệt `/gateway/status` giữa lúc canary | **Trong** màn B3 (bấm F5 khi đang chạy) |
+| `b3-2-canary-client.png` | B3 | Terminal: đếm v3 Văn phòng / v4 Nhân sự | Sau màn B3 |
+| `b4-nghiem-thu.png` | B4 | Terminal: status + header | Sau màn B4 |
+| `b5-rollback.png` | B5 | Cảnh báo lệch `@prod` sau rollback | Trong màn B5 |
+| `b6-tu-choi.png` | B6 | Terminal: từ chối version chưa eval | Sau màn B6 |
+| `a10-1-genai-dataset.png` | A10 | GenAI → Datasets: evaluation dataset | Sau màn A4 |
 | `a10-2-genai-evaluation-runs.png` | A10 | GenAI → Evaluation runs: biểu đồ + bảng | Cuối (đủ run) |
-| `a10-3-genai-run-detail.png` | A10 | GenAI → run `-r4-v4`: token, điểm từng câu | Sau màn a6 |
-| `a10-4-genai-compare.png` | A10 | Compare `-r4-v4` với `-r3-v3`: Overview | Sau màn a6 |
-| `a10-5-genai-compare-rows.png` | A10 | Compare: tab Details (từng câu) | Sau màn a6 |
+| `a10-3-genai-run-detail.png` | A10 | GenAI → run `-r4-v4`: token, điểm từng câu | Sau màn A8 |
+| `a10-4-genai-compare.png` | A10 | Compare `-r4-v4` với `-r3-v3`: Overview | Sau màn A8 |
+| `a10-5-genai-compare-rows.png` | A10 | Compare: tab Details (từng câu) | Sau màn A8 |
 | `a10-6-model-training-runs.png` | A10 | Model training → Runs: Dataset, metric token | Cuối (đủ run) |
 
-`tat-ca` chạy liền một mạch; để có thời gian chụp, chạy **từng màn** theo thứ tự ở mục 0 thay vì `tat-ca`
-(`chuan-bi`, `a1`, `a2`, `a3`, `b1`, `a4`, `b2`, `a5`, `a6`, `b3`, `b4`, `b5`, `b6`, rồi `don-dep`).
+Gõ lệnh **từng màn** theo thứ tự ở mục 0 (A1 → A5, B1, A6, B2, A7, A8, B3 → B6, rồi dọn dẹp) và dừng lại chụp sau
+mỗi màn, đúng thời điểm ghi ở cột *Chụp lúc*.

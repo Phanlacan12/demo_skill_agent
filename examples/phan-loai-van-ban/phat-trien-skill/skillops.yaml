@@ -39,10 +39,22 @@ eval:
   dataset: data/eval.jsonl   # .jsonl | .json | .csv | .parquet; mỗi dòng một mẫu, cột thêm (vd nhom) để tự do
   input_field: text          # TÊN CỘT trong goldset chứa văn bản đưa cho agent (key "text" của từng dòng)
   expected_field: label      # TÊN CỘT chứa đáp án đúng (key "label"); null nếu goldset không có đáp án
+  # Mỗi scorer chấm từng mẫu: 1 đạt, 0 trượt, None bỏ qua (không tính). Metric của run = trung bình
+  # trên các mẫu không bị bỏ qua, đặt tên theo `name` của scorer. Agent trả JSON {don_vi, ly_do}.
   scorers:
-    - valid_json                                          # metric valid_json_rate
+    # metric valid_json_rate: câu trả lời tách được thành JSON object. Gate đòi 1.0 vì API phía sau
+    # phải parse được JSON: một câu sai định dạng là không lên prod.
+    - valid_json
+    # metric accuracy: so output["don_vi"] với cột label, so chuỗi chính xác (phân biệt hoa thường;
+    # thêm normalize: true để bỏ qua hoa thường / khoảng trắng thừa). Mẫu không có label -> None.
+    # name phải khớp gate.accuracy và compare_metric.
     - {type: exact_match, output_key: don_vi, name: accuracy}
-    - {type: json_schema, schema: assets/output-schema.json}   # schema đi kèm skill, metric schema_valid
+    # metric schema_valid: đủ don_vi + ly_do, đúng kiểu, không trường thừa. Đường dẫn tính theo thư mục
+    # SKILL đang chấm (không theo file này): mỗi version tự mang schema của mình. Không nằm trong gate.
+    - {type: json_schema, schema: assets/output-schema.json}
+    # metric co_ly_do: scorer tự viết dạng module:Class (file phan_loai_scorers.py cạnh file này).
+    # 1 nếu ly_do có căn cứ, 0 nếu rơi về đơn vị mặc định ("không khớp..."). Không cần đáp án.
+    # v1–v3 được 0 ở nhóm khong-tu-khoa, v4 ("suy luận: ...") được 1. Không nằm trong gate.
     - {type: custom, target: "phan_loai_scorers:CoLyDo"}
     # LLM judge của MLflow (cần API key của model chấm):
     # - {type: mlflow, scorer: Correctness, output_key: don_vi, args: {model: "openai:/gpt-4o-mini"}}

@@ -126,6 +126,15 @@ def test_minimal_config_defaults(tmp_path):
             {**MINIMAL, "eval": {"dataset": "d", "compare_metric": "khong_co"}},
             "compare_metric",
         ),
+        ({**MINIMAL, "eval": {"dataset": "d", "input_field": []}}, "eval.input_field"),
+        (
+            {**MINIMAL, "eval": {"dataset": "d", "input_field": {"a": "b"}}},
+            "eval.input_field",
+        ),
+        (
+            {**MINIMAL, "eval": {"dataset": "d", "expected_field": [1]}},
+            "eval.expected_field",
+        ),
     ],
 )
 def test_invalid_config(data, match):
@@ -207,3 +216,22 @@ def test_eval_trace_flag(cfg):
         }
     )
     assert off.eval.trace is False
+
+
+def test_multi_column_fields():
+    """input_field / expected_field nhiều cột; danh sách một phần tử = một cột."""
+    ev = {
+        "dataset": "d",
+        "input_field": ["tieu_de", "noi_dung"],
+        "expected_field": {"don_vi": "label", "do_khan": "muc_khan"},
+    }
+    cfg = ConfigLoader().from_dict({**MINIMAL, "eval": ev})
+    assert cfg.eval.input_field == ("tieu_de", "noi_dung")
+    assert cfg.eval.expected_field == {"don_vi": "label", "do_khan": "muc_khan"}
+    one = ConfigLoader().from_dict(
+        {
+            **MINIMAL,
+            "eval": {"dataset": "d", "input_field": ["text"], "expected_field": None},
+        }
+    )
+    assert one.eval.input_field == "text" and one.eval.expected_field is None

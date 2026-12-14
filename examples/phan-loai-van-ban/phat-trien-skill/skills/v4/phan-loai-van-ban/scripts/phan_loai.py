@@ -19,7 +19,7 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 
 def phan_loai(text: str, bang: dict) -> dict:
     """Đơn vị có nhiều từ khóa khớp nhất; không khớp từ nào thì đơn vị mặc định."""
-    t = chuan_hoa(text)
+    t = chuan_hoa(text, bang.get("tu_dien"))
     ket_qua = [
         (dv["ten"], [k for k in dv["tu_khoa"] if chuan_hoa(k) in t])
         for dv in bang["don_vi"]

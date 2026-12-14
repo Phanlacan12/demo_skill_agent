@@ -36,9 +36,9 @@ eval:
   #   co-tu-khoa (13)    văn bản có từ khóa của đơn vị
   #   khong-tu-khoa (3)  diễn đạt khác, không khớp từ khóa nào: chỉ agent suy luận (v4) mới làm đúng
   #   doi-chung (1)      không khớp từ khóa và đúng là Văn phòng: bản suy luận không được đẩy nhầm đi nơi khác
-  dataset: data/eval.jsonl   # .jsonl | .json | .csv | .parquet
-  input_field: text          # cột đưa cho agent
-  expected_field: label      # cột đáp án
+  dataset: data/eval.jsonl   # .jsonl | .json | .csv | .parquet; mỗi dòng một mẫu, cột thêm (vd nhom) để tự do
+  input_field: text          # TÊN CỘT trong goldset chứa văn bản đưa cho agent (key "text" của từng dòng)
+  expected_field: label      # TÊN CỘT chứa đáp án đúng (key "label"); null nếu goldset không có đáp án
   scorers:
     - valid_json                                          # metric valid_json_rate
     - {type: exact_match, output_key: don_vi, name: accuracy}
@@ -50,8 +50,10 @@ eval:
     accuracy: 0.70           # v1 0.47 trượt; v2 0.76, v3 0.82, v4 1.0 (Claude) đạt
     valid_json_rate: 1.0
   compare_metric: accuracy   # bản mới thấp hơn bản đang mang alias thì giữ nguyên
-  log_dataset: true          # lưu goldset vào run (eval/dataset/ + mục Datasets); deploy lấy vài câu để smoke test
-  trace: true                # mỗi mẫu một trace (tab Traces của run): agent đọc gì, chạy script nào, trả gì
+  log_dataset: true          # goldset: bản sao eval/dataset/ (deploy lấy câu smoke test), input của run
+                             # (Model training) + evaluation dataset ở tab Datasets (GenAI)
+  trace: true                # mỗi mẫu một trace: agent đọc gì, chạy gì, trả gì, bao nhiêu token;
+                             # điểm từng scorer ghi lên trace -> tab Evaluation runs (GenAI), Compare
 
 log:
   level: ${LOG_LEVEL:-INFO}

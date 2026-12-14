@@ -14,10 +14,16 @@ Trong YAML:
     scorers:
       - valid_json
       - {type: exact_match, output_key: don_vi, name: accuracy}
+      - {type: exact_match, output_key: do_khan, expected_key: muc_khan}  # nhiều cột
+      - {type: exact_match, name: dung_ca_ban_ghi}       # nhiều cột: mọi cột phải đúng
       - {type: json_schema, schema: assets/output-schema.json}   # theo thư mục skill
       - {type: custom, target: "my_scorers:DungDonVi"}
       - {type: callable, target: "my_scorers:dung_don_vi", name: dung_don_vi}
       - {type: mlflow, scorer: Correctness, args: {model: "openai:/gpt-4o-mini"}}
+
+Khi `eval.expected_field` là nhiều cột, đáp án của mẫu là dict {khóa: giá trị}:
+exact_match / contains so với khóa `expected_key` (mặc định = `output_key`); không đặt
+cả hai thì so từng khóa của đáp án với cùng khóa trong output JSON (mọi khóa phải đúng).
 
 Thêm type mới cho cả tiến trình: `ScorerFactory().register("ten_type", LopScorer)`.
 """
@@ -123,6 +129,21 @@ class Scorer(ABC):
         return result.output.get(output_key) if result.output else None
 
     @staticmethod
+    def expected_value(case: EvalCase, key: str | None) -> Any:
+        """Đáp án để so: một cột -> case.expected; nhiều cột -> case.expected[key].
+
+        Nhiều cột mà key không có trong đáp án -> ValueError (đặt expected_key).
+        """
+        if not getattr(case, "multi_expected", False) or key is None:
+            return case.expected
+        if key not in case.expected:
+            raise ValueError(
+                f"đáp án không có khóa {key!r} (có: {sorted(case.expected)}); "
+                "đặt expected_key của scorer cho đúng tên trong eval.expected_field"
+            )
+        return case.expected[key]
+
+    @staticmethod
     def normalize(value: Any) -> Any:
         """Chuỗi: NFC, gộp khoảng trắng, chữ thường. Giá trị khác giữ nguyên."""
         if not isinstance(value, str):
@@ -136,27 +157,57 @@ class Scorer(ABC):
 
 
 class ExactMatch(Scorer):
-    """1 nếu output[output_key] (hoặc cả câu trả lời) bằng đáp án."""
+    """1 nếu output[output_key] (hoặc cả câu trả lời) bằng đáp án.
+
+    expected_field nhiều cột: so output[output_key] với đáp án[expected_key]
+    (expected_key mặc định = output_key); không đặt cả hai thì mọi khóa của đáp án
+    phải bằng khóa cùng tên trong output JSON.
+    """
 
     def __init__(
         self,
         output_key: str | None = None,
         name: str = "accuracy",
         normalize: bool = False,
+        expected_key: str | None = None,
     ):
         """normalize=True: bỏ qua hoa thường, khoảng trắng thừa, dạng Unicode."""
         self.output_key, self.name, self.use_normalize = output_key, name, normalize
+        self.expected_key = expected_key
 
     def score(self, result, case):
         """None khi goldset không có đáp án cho mẫu này."""
         if case.expected is None:
             return None
+        key = self.expected_key or self.output_key
+        if getattr(case, "multi_expected", False) and key is None:
+            return self._match_record(result, case.expected)
+        expected = self.expected_value(case, key)
+        if expected is None:
+            return None
         pred = self.pick(result, self.output_key)
         if isinstance(pred, str) and self.output_key is None:
             pred = pred.strip()
+        return self._equal(pred, expected)
+
+    def _equal(self, pred: Any, expected: Any) -> bool:
+        """So một giá trị, có normalize nếu bật."""
         if self.use_normalize:
-            return self.normalize(pred) == self.normalize(case.expected)
-        return pred == case.expected
+            return self.normalize(pred) == self.normalize(expected)
+        return pred == expected
+
+    def _match_record(self, result: AgentResult, expected: dict[str, Any]) -> Score:
+        """Mọi khóa có đáp án phải bằng khóa cùng tên trong output JSON."""
+        if not isinstance(result.output, dict):
+            return Score(0.0, "câu trả lời không phải JSON object")
+        wrong = [
+            k
+            for k, v in expected.items()
+            if v is not None and not self._equal(result.output.get(k), v)
+        ]
+        if wrong:
+            return Score(0.0, f"sai khóa: {', '.join(wrong)}")
+        return Score(1.0)
 
 
 class ValidJson(Scorer):
@@ -172,16 +223,22 @@ class ValidJson(Scorer):
 
 
 class Contains(Scorer):
-    """1 nếu đáp án nằm trong output[output_key] (hoặc cả câu trả lời)."""
+    """1 nếu đáp án nằm trong output[output_key] (hoặc cả câu trả lời).
+
+    expected_field nhiều cột: đáp án[expected_key] (mặc định = output_key); không đặt
+    cả hai thì mọi giá trị của đáp án phải nằm trong câu trả lời.
+    """
 
     def __init__(
         self,
         output_key: str | None = None,
         name: str = "contains",
         ignore_case: bool = True,
+        expected_key: str | None = None,
     ):
         """ignore_case=True: không phân biệt hoa thường."""
         self.output_key, self.name, self.ignore_case = output_key, name, ignore_case
+        self.expected_key = expected_key
 
     def score(self, result, case):
         """None khi goldset không có đáp án cho mẫu này."""
@@ -189,10 +246,17 @@ class Contains(Scorer):
             return None
         pred = self.pick(result, self.output_key)
         pred = pred if isinstance(pred, str) else json.dumps(pred, ensure_ascii=False)
-        expected = str(case.expected)
+        key = self.expected_key or self.output_key
+        if getattr(case, "multi_expected", False) and key is None:
+            wanted = [str(v) for v in case.expected.values() if v is not None]
+        else:
+            value = self.expected_value(case, key)
+            if value is None:
+                return None
+            wanted = [str(value)]
         if self.ignore_case:
-            return expected.lower() in pred.lower()
-        return expected in pred
+            return all(w.lower() in pred.lower() for w in wanted)
+        return all(w in pred for w in wanted)
 
 
 class JsonSchema(Scorer):

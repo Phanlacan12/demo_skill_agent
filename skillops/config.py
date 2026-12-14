@@ -164,11 +164,15 @@ class EvalConfig:
     log_dataset: lưu bản sao goldset (eval/dataset/) và mục Datasets của run.
     trace:  ghi trace của agent cho từng mẫu (MLflow Tracing, tab Traces của run):
             từng lượt model, tool call, kết quả script. Chỉ deepagent (SkillAgent).
+    input_field: tên cột đưa cho agent, hoặc danh sách cột (agent nhận một JSON
+            object {cột: giá trị}).
+    expected_field: tên cột đáp án; danh sách cột hoặc mapping {khóa: cột} (đáp
+            án là dict, scorer chọn khóa bằng expected_key); None: không có đáp án.
     """
 
     dataset: str | Path
-    input_field: str = "text"
-    expected_field: str | None = "label"
+    input_field: str | tuple[str, ...] = "text"
+    expected_field: str | tuple[str, ...] | Mapping[str, str] | None = "label"
     scorers: Sequence[Any] = ()
     gate: Mapping[str, Any] = field(default_factory=dict)
     compare_metric: str | None = None
@@ -183,11 +187,12 @@ class ApiConfig:
 
     `cls`: "module:Class" kế thừa `skillops.api.SkillAPI` (khóa `class` trong YAML).
     Bỏ trống: SkillAPI gốc.
-    `input_field`: trường của request mang văn bản đưa cho agent.
+    `input_field`: trường của request mang văn bản đưa cho agent; danh sách trường
+    thì agent nhận một JSON object {trường: giá trị} (cùng dạng với goldset nhiều cột).
     """
 
     cls: str | None = None
-    input_field: str = "text"
+    input_field: str | tuple[str, ...] = "text"
     host: str = "0.0.0.0"
     port: int = 8000
 
@@ -480,12 +485,46 @@ class ConfigLoader(metaclass=Singleton):
                 ev[flag] = ev[flag].lower() in ("1", "true", "yes")
         ev["scorers"] = tuple(ev.get("scorers") or ())
         ev["gate"] = dict(ev.get("gate") or {})
+        if "input_field" in ev:
+            ev["input_field"] = self.field_spec(ev["input_field"], "eval.input_field")
+        if "expected_field" in ev:
+            ev["expected_field"] = self.field_spec(
+                ev["expected_field"], "eval.expected_field", allow_map=True
+            )
         return EvalConfig(**ev)
+
+    @staticmethod
+    def field_spec(value: Any, name: str, allow_map: bool = False) -> Any:
+        """Tên cột / danh sách tên cột (/ mapping khóa -> cột) đã kiểm kiểu.
+
+        Danh sách một phần tử coi như một cột; danh sách thành tuple (frozen).
+        """
+        if value is None and allow_map:
+            return None
+        if isinstance(value, str) and value:
+            return value
+        if allow_map and isinstance(value, Mapping):
+            if value and all(
+                isinstance(k, str) and k and isinstance(v, str) and v
+                for k, v in value.items()
+            ):
+                return dict(value)
+        elif isinstance(value, (list, tuple)) and value:
+            if all(isinstance(v, str) and v for v in value):
+                return value[0] if len(value) == 1 else tuple(value)
+        kinds = "tên cột, danh sách tên cột" + (
+            ", mapping {khóa: cột} hoặc null" if allow_map else ""
+        )
+        raise ValueError(f"{name} phải là {kinds}; nhận {value!r}")
 
     def build_api(self, data: Any, name: str = "api") -> ApiConfig:
         """Dựng ApiConfig từ một mục YAML (khóa `class` thành trường `cls`)."""
         api = self.section(ApiConfig, data, name, rename={"class": "cls"})
         self.cast_fields(api, port=int)
+        if "input_field" in api:
+            api["input_field"] = self.field_spec(
+                api["input_field"], f"{name}.input_field"
+            )
         return ApiConfig(**api)
 
     def build_agent(self, data: Any, name: str = "agent") -> AgentConfig:

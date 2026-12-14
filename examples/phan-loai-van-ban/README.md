@@ -36,7 +36,7 @@ phan-loai-van-ban/
 │   └── skills/                  #   accuracy trên goldset, gate accuracy >= 0.70:
 │       ├── v1/phan-loai-van-ban/    # 3 phòng ban                              → 0.47 (trượt gate)
 │       ├── v2/phan-loai-van-ban/    # + Phòng Kỹ thuật - CNTT, từ khóa         → 0.76 (đạt)
-│       ├── v3/phan-loai-van-ban/    # + chuẩn hóa Unicode, khoảng trắng         → 0.82 (đạt)
+│       ├── v3/phan-loai-van-ban/    # + chuẩn hóa, từ điển nội bộ (Sen Vàng...) → 0.82 (đạt)
 │       └── v4/phan-loai-van-ban/    # chỉ sửa SKILL.md + references: không khớp
 │                                    # từ khóa thì Claude suy luận theo chức năng → 1.0  (đạt)
 │           ├── SKILL.md                         # hướng dẫn cho agent: khi nào dùng, chạy script nào
@@ -74,7 +74,9 @@ Mục `eval:` trong `skillops.yaml`:
 
 Gate để lên `@prod`: `accuracy >= 0.70` và `valid_json_rate = 1.0`; bản mới có `accuracy` thấp hơn bản đang chạy
 thì bị giữ lại (`compare_metric: accuracy`). `trace: true`: mỗi câu của goldset một trace trên tab **Traces** của run
-(agent đọc file nào, chạy script nào, trả gì).
+(agent đọc file nào, chạy script nào, trả gì, bao nhiêu token), điểm từng scorer ghi lên trace. Goldset được đăng ký
+thành evaluation dataset: chế độ **GenAI** của MLflow (Datasets, Evaluation runs, Compare) xem được mọi chỉ số, chế độ
+**Model training** vẫn như cũ. Xem [KICH-BAN-DEMO.md, mục A10](KICH-BAN-DEMO.md#a10-mọi-chỉ-số-trên-chế-độ-genai-datasets-evaluation-runs-compare-3-phút).
 
 ### Lệnh
 

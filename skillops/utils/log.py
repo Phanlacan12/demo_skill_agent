@@ -26,6 +26,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 import sys
 import time
 from collections.abc import Iterator, Mapping
@@ -42,6 +43,8 @@ _CONTEXT: contextvars.ContextVar[Mapping[str, Any]] = contextvars.ContextVar(
     "log_context", default=MappingProxyType({})
 )
 _SENSITIVE = ("password", "secret", "token", "api_key", "access_key", "authorization")
+# số đếm token của LLM (input_tokens, tokens_per_sample...) không phải bí mật
+_TOKEN_COUNT = re.compile(r"(^|_)tokens($|_)")
 _NOISY_LIBS = (
     "mlflow",
     "urllib3",
@@ -74,10 +77,16 @@ class BaseFormatter(logging.Formatter):
     """Phần dùng chung của các formatter: che trường nhạy cảm, thời gian ISO."""
 
     @staticmethod
+    def sensitive(key: str) -> bool:
+        """Tên trường cần che: chứa password / secret / token... trừ số đếm token."""
+        k = key.lower()
+        return not _TOKEN_COUNT.search(k) and any(s in k for s in _SENSITIVE)
+
+    @staticmethod
     def redact(fields: Mapping[str, Any]) -> dict[str, Any]:
         """Che trường nhạy cảm, bỏ trường rỗng (None)."""
         return {
-            k: "***" if any(s in k.lower() for s in _SENSITIVE) else v
+            k: "***" if BaseFormatter.sensitive(k) else v
             for k, v in fields.items()
             if v is not None
         }

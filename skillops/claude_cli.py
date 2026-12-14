@@ -47,8 +47,14 @@ class ClaudeCli:
     tools:   tool CÓ SẴN của Claude Code được dùng (vd ["Read", "Grep"]); mặc định
              () = tắt hết, Claude chỉ trả lời.
     cache_dir: cache kết quả theo (model, system, prompt, schema, tools); chạy lại
-             không tốn thêm. None: không cache.
+             không tốn thêm. None: không cache. File cache lưu kèm token usage và chi
+             phí của lời gọi gốc; file cache cũ (chưa có usage) được gọi lại một lần.
+
+    Sau mỗi lời gọi: `last_usage` (input / output / total token, input gồm cả cache
+    read / creation của Anthropic), `last_cost_usd` (0 khi lấy từ cache), `last_cached`.
     """
+
+    CACHE_FORMAT = 2
 
     def __init__(
         self,
@@ -71,6 +77,8 @@ class ClaudeCli:
         self.retries = max(1, retries)
         self.last_cost_usd = 0.0
         self.total_cost_usd = 0.0
+        self.last_usage: dict[str, Any] | None = None
+        self.last_cached = False
         self._lock = threading.Lock()
         if self.cache_dir:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -94,9 +102,40 @@ class ClaudeCli:
             *self.extra_args,
         ]
 
-    @staticmethod
-    def parse(stdout: str) -> tuple[dict[str, Any], float]:
+    @classmethod
+    def parse(cls, stdout: str) -> tuple[dict[str, Any], float]:
         """stdout của --output-format json -> (kết quả theo schema, chi phí USD)."""
+        data, cost, _ = cls.parse_full(stdout)
+        return data, cost
+
+    @staticmethod
+    def token_usage(raw: Any) -> dict[str, Any] | None:
+        """`usage` của claude -p -> usage_metadata của LangChain (None nếu không có).
+
+        input_tokens gồm cả token đọc / ghi prompt cache của Anthropic (chi tiết ở
+        input_token_details), để tổng token phản ánh đúng lượng prompt model xử lý.
+        """
+        if not isinstance(raw, dict):
+            return None
+        cache_read = int(raw.get("cache_read_input_tokens") or 0)
+        cache_new = int(raw.get("cache_creation_input_tokens") or 0)
+        inp = int(raw.get("input_tokens") or 0) + cache_read + cache_new
+        out = int(raw.get("output_tokens") or 0)
+        return {
+            "input_tokens": inp,
+            "output_tokens": out,
+            "total_tokens": inp + out,
+            "input_token_details": {
+                "cache_read": cache_read,
+                "cache_creation": cache_new,
+            },
+        }
+
+    @classmethod
+    def parse_full(
+        cls, stdout: str
+    ) -> tuple[dict[str, Any], float, dict[str, Any] | None]:
+        """stdout -> (kết quả theo schema, chi phí USD, token usage)."""
         outer = json.loads(stdout)
         if outer.get("is_error"):
             raise RuntimeError(f"claude CLI lỗi: {str(outer.get('result'))[:300]}")
@@ -109,7 +148,8 @@ class ClaudeCli:
                 data = None
         if not isinstance(data, dict):
             raise RuntimeError("claude CLI không trả JSON theo schema")
-        return data, float(outer.get("total_cost_usd") or 0.0)
+        cost = float(outer.get("total_cost_usd") or 0.0)
+        return data, cost, cls.token_usage(outer.get("usage"))
 
     def _cache_file(self, system: str, prompt: str, schema: dict) -> Path | None:
         """File cache của lời gọi (None khi không cache)."""
@@ -124,8 +164,12 @@ class ClaudeCli:
         """Gọi claude -p, trả dict theo schema; thử lại `retries` lần khi lỗi."""
         cached = self._cache_file(system, prompt, schema)
         if cached is not None and cached.is_file():
-            self.last_cost_usd = 0.0
-            return json.loads(cached.read_text(encoding="utf-8"))
+            entry = json.loads(cached.read_text(encoding="utf-8"))
+            # định dạng cũ (chỉ có kết quả, thiếu token): gọi lại một lần để bổ sung
+            if isinstance(entry, dict) and entry.get("_cache") == self.CACHE_FORMAT:
+                self.last_cost_usd, self.last_cached = 0.0, True
+                self.last_usage = entry.get("usage")
+                return dict(entry["data"])
         last: Exception | None = None
         for attempt in range(1, self.retries + 1):
             try:
@@ -140,7 +184,7 @@ class ClaudeCli:
                         timeout=self.timeout_s,
                         check=False,
                     )
-                data, cost = self.parse(proc.stdout)
+                data, cost, usage = self.parse_full(proc.stdout)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
                 last = e
                 log.warning(
@@ -154,8 +198,15 @@ class ClaudeCli:
             with self._lock:
                 self.last_cost_usd = cost
                 self.total_cost_usd += cost
+                self.last_usage, self.last_cached = usage, False
             if cached is not None:
-                cached.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+                entry = {
+                    "_cache": self.CACHE_FORMAT,
+                    "data": data,
+                    "usage": usage,
+                    "cost_usd": cost,
+                }
+                cached.write_text(json.dumps(entry, ensure_ascii=False), "utf-8")
             return data
         raise RuntimeError(f"Gọi claude CLI thất bại sau {self.retries} lần: {last}")
 
@@ -332,12 +383,16 @@ class ClaudeCliChatModel(BaseChatModel):
             tool_calls=[c["name"] for c in calls],
             cost_usd=self._cli.last_cost_usd,
         )
+        usage = self._cli.last_usage
         msg = AIMessage(
             content=str(data.get("text") or ""),
             tool_calls=calls,
+            # usage_metadata: MLflow ghi token lên span / trace (cột Tokens trên GenAI)
+            usage_metadata=usage,  # type: ignore[arg-type]
             response_metadata={
                 "model_name": self.model or "claude-cli",
                 "cost_usd": self._cli.last_cost_usd,
+                "cached": self._cli.last_cached,
             },
         )
         return ChatResult(generations=[ChatGeneration(message=msg)])

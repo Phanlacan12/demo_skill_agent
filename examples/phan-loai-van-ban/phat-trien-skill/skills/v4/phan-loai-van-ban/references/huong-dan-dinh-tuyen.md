@@ -12,7 +12,9 @@ Tài liệu tham khảo cho agent khi script không chạy được, không kh�
 
 ## Quy tắc của script (khớp từ khóa)
 1. Chuẩn hóa văn bản trước khi so: Unicode NFC, chữ thường, gộp nhiều khoảng trắng thành một
-   (văn bản dán từ PDF hay thừa khoảng trắng).
+   (văn bản dán từ PDF hay thừa khoảng trắng), thay từ nội bộ của đơn vị (tên hệ thống, dự án,
+   viết tắt) bằng từ chuẩn theo `tu_dien` trong `assets/bang-dinh-tuyen.json`
+   (vd "Sen Vàng" là phần mềm quản lý nội bộ -> "phần mềm").
 2. Chọn đơn vị có **nhiều từ khóa khớp nhất**.
 3. Hai đơn vị khớp bằng nhau: chọn đơn vị đứng trước trong `assets/bang-dinh-tuyen.json`.
 4. Không khớp từ khóa nào: script trả đơn vị mặc định (`mac_dinh`), `ly_do` ghi "không khớp, dùng mặc định".

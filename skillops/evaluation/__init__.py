@@ -15,6 +15,7 @@ from skillops.evaluation.scorers import (
     ScorerFactory,
     ValidJson,
 )
+from skillops.evaluation.tracing import EvalTracing
 
 __all__ = [
     "Bound",
@@ -23,6 +24,7 @@ __all__ = [
     "EvalCase",
     "EvalOutcome",
     "EvalTarget",
+    "EvalTracing",
     "Evaluator",
     "ExactMatch",
     "Gate",

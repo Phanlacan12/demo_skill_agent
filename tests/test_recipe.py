@@ -145,3 +145,133 @@ def test_log_dataset_can_be_disabled(cfg, calls):
     RunRecipe().log(no_data, ev.scorers, ev.gate)
     assert not [a for a in calls.artifacts if a[0] == "eval/dataset"]
     assert calls.inputs == []
+
+
+# ---------- evaluation dataset (tab Datasets của experiment) ----------
+class FakeEvalDataset:
+    """EvaluationDataset giả: ghi lại bản ghi được merge."""
+
+    def __init__(self, name, experiment_ids):
+        """Dataset rỗng."""
+        self.name, self.experiment_ids, self.dataset_id = name, experiment_ids, "d-1"
+        self.records = []
+
+    def merge_records(self, records):
+        """Thêm bản ghi."""
+        self.records.extend(records)
+        return self
+
+
+class FakeGenaiDatasets:
+    """mlflow.genai.datasets giả: search / create / add_dataset_to_experiments."""
+
+    def __init__(self):
+        """Chưa có dataset nào."""
+        self.store, self.added = {}, []
+
+    def search_datasets(self, filter_string=None, max_results=None, **_):
+        """Tìm theo `name = '...'`."""
+        name = filter_string.split("'")[1]
+        return [self.store[name]] if name in self.store else []
+
+    def create_dataset(self, name, experiment_id, tags=None):
+        """Tạo dataset gắn với experiment."""
+        self.store[name] = FakeEvalDataset(name, [experiment_id])
+        return self.store[name]
+
+    def add_dataset_to_experiments(self, dataset_id, experiment_ids):
+        """Gắn thêm experiment."""
+        self.added.append((dataset_id, experiment_ids))
+
+
+@pytest.fixture
+def genai(monkeypatch):
+    """Run đang mở ở experiment 7 + mlflow.genai.datasets giả, ghi lại tag của run."""
+    from types import SimpleNamespace
+
+    import mlflow.genai.datasets as gd
+
+    fake, tags = FakeGenaiDatasets(), {}
+    for name in ("search_datasets", "create_dataset", "add_dataset_to_experiments"):
+        monkeypatch.setattr(gd, name, getattr(fake, name))
+    run = SimpleNamespace(info=SimpleNamespace(experiment_id="7"))
+    monkeypatch.setattr(mlflow, "active_run", lambda: run)
+    monkeypatch.setattr(mlflow, "set_tags", tags.update)
+    fake.tags = tags
+    return fake
+
+
+def test_goldset_records(cfg):
+    """Mỗi dòng: inputs = cột text, expectations = cột label, tags = cột nhom."""
+    records = RunRecipe.goldset_records(cfg)
+    assert len(records) == 17
+    first = records[0]
+    assert set(first) == {"inputs", "expectations", "tags"}
+    assert list(first["inputs"]) == ["text"] and list(first["expectations"]) == [
+        "label"
+    ]
+    assert first["tags"] == {"nhom": "co-tu-khoa"}
+
+
+def test_goldset_records_multi_columns(cfg, tmp_path):
+    """Nhiều cột input / đáp án (mapping): khóa expectations theo khóa đầu ra."""
+    gold = tmp_path / "g.jsonl"
+    gold.write_text(
+        '{"a": "x", "b": "y", "label": "L", "khan": null, "nhom": "n"}\n', "utf-8"
+    )
+    multi = cfg.with_overrides(
+        eval={
+            "dataset": str(gold),
+            "input_field": ["a", "b"],
+            "expected_field": {"don_vi": "label", "do_khan": "khan"},
+        }
+    )
+    (rec,) = RunRecipe.goldset_records(multi)
+    assert rec == {
+        "inputs": {"a": "x", "b": "y"},
+        "expectations": {"don_vi": "L"},
+        "tags": {"nhom": "n"},
+    }
+
+
+def test_register_eval_dataset_creates_once(cfg, genai):
+    """Lần đầu tạo dataset + merge 17 bản ghi; lần sau cùng goldset thì dùng lại."""
+    name = RunRecipe.eval_dataset_name(cfg)
+    assert name.startswith("phan-loai-van-ban-eval-") and len(name.split("-")[-1]) == 8
+    assert RunRecipe().register_eval_dataset(cfg).dataset_id == "d-1"
+    assert len(genai.store[name].records) == 17
+    assert genai.tags == {"eval_dataset_id": "d-1", "eval_dataset": name}
+    genai.store[name].experiment_ids = ["1"]  # dataset đã có ở experiment khác
+    assert RunRecipe().register_eval_dataset(cfg).dataset_id == "d-1"
+    assert len(genai.store[name].records) == 17  # không merge lại
+    assert genai.added == [("d-1", ["7"])]
+
+
+def test_register_eval_dataset_failure_does_not_break_eval(cfg, genai, monkeypatch):
+    """Server không hỗ trợ: cảnh báo, trả None, không ném lỗi."""
+    from mlflow.exceptions import MlflowException
+
+    def boom(**_):
+        raise MlflowException("not supported")
+
+    monkeypatch.setattr(genai, "search_datasets", boom)
+    import mlflow.genai.datasets as gd
+
+    monkeypatch.setattr(gd, "search_datasets", boom)
+    assert RunRecipe().register_eval_dataset(cfg) is None
+
+
+def test_register_eval_dataset_needs_active_run(cfg, monkeypatch):
+    """Không có run đang mở: không làm gì."""
+    monkeypatch.setattr(mlflow, "active_run", lambda: None)
+    assert RunRecipe().register_eval_dataset(cfg) is None
+
+
+def test_log_dataset_links_eval_dataset(cfg, calls, genai, monkeypatch):
+    """Đăng ký được: run log cả bảng pandas (Model training) lẫn evaluation dataset."""
+    linked = []
+    monkeypatch.setattr(RunRecipe, "link_eval_dataset", staticmethod(linked.append))
+    RunRecipe().log_dataset(cfg)
+    assert ("eval/dataset", "eval.jsonl") in calls.artifacts
+    assert [d.dataset_id for d in linked] == ["d-1"]
+    assert calls.inputs == [("eval.jsonl", "eval")]

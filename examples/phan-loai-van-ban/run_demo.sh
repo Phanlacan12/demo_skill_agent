@@ -79,8 +79,8 @@ gateway_start() {
   if curl -sf "$GW/gateway/health" >/dev/null 2>&1; then note "gateway van-thu đã chạy"; return; fi
   mkdir -p "$SHIP_DIR/logs"
   show "skillops --project $P gateway &     # log: trien-khai/logs/gateway.log"
-  (cd "$SHIP_DIR" && nohup skillops --project "$P" gateway >logs/gateway.log 2>&1 &
-   echo $! >.gateway.pid)
+  (cd "$SHIP_DIR" && { nohup skillops --project "$P" gateway >logs/gateway.log 2>&1 &
+   echo $! >.gateway.pid; })   # $! = PID của gateway, file nằm trong trien-khai/ (don-dep đọc ở đó)
   until curl -sf "$GW/gateway/health" >/dev/null 2>&1; do sleep 1; done
   note "gateway sống: $GW/gateway/health"
 }
@@ -107,6 +107,11 @@ PY
     done ) >"$TRAFFIC_LOG" 2>/dev/null &
   TRAFFIC_PID=$!
   sleep 2
+}
+traffic_tail() {  # để client gọi thêm một lúc sau khi chuyển bản: thấy câu trả lời của bản mới
+  local n="${TRAFFIC_TAIL_S:-20}"
+  note "client tiếp tục gọi thêm ${n}s sau khi chuyển bản"
+  sleep "$n"
 }
 traffic_stop() {
   kill "$TRAFFIC_PID" 2>/dev/null || true; wait "$TRAFFIC_PID" 2>/dev/null || true
@@ -147,8 +152,8 @@ PY
   if [ "$n" = "0" ]; then note "Skill Registry: chưa có version nào của $SKILL (số version sẽ khớp slide)"
   else note "Skill Registry đã có $n version của $SKILL: số version sẽ lệch slide, @prod cũ ảnh hưởng promote (xem mục Làm sạch trong kịch bản)"; fi
   local c1 c2
-  c1=$(ls "$DEV_DIR/.llm_cache" 2>/dev/null | wc -l | tr -d ' ')
-  c2=$(ls "$SHIP_DIR/.llm_cache" 2>/dev/null | wc -l | tr -d ' ')
+  c1=$( (ls "$DEV_DIR/.llm_cache" 2>/dev/null || true) | wc -l | tr -d ' ')
+  c2=$( (ls "$SHIP_DIR/.llm_cache" 2>/dev/null || true) | wc -l | tr -d ' ')
   note "Cache Claude: dev $c1 lời gọi, deploy $c2 lời gọi (0 = chưa tổng duyệt: eval sẽ chậm)"
   return $bad
 }
@@ -189,7 +194,7 @@ b1() {
 }
 
 a4() {
-  say "A4. [Dev] v3 (chuẩn hóa Unicode, khoảng trắng): eval rồi release"
+  say "A4. [Dev] v3 (chuẩn hóa văn bản, từ điển nội bộ): eval rồi release"
   dev eval --skill "skills/v3/$SKILL"
   release v3
   ui "Skills > phan-loai-van-ban: Version 3 Active @prod, Version 2 Deprecated"
@@ -199,6 +204,7 @@ b2() {
   say "B2. [Deploy] Deploy @prod mới (blue-green) trong lúc client vẫn gọi"
   traffic_start "$DE"
   ship deploy --skill "$SKILL" || true
+  traffic_tail
   traffic_stop
   call "$DE"
 }
@@ -232,6 +238,7 @@ b3() {
   say "B3. [Deploy] Deploy v4 bằng canary (10% -> 50% -> 100%), client gọi văn bản khó"
   traffic_start "$KHO"
   ship deploy --skill "$SKILL" --strategy canary || true
+  traffic_tail
   traffic_stop
   call "$KHO"
 }
@@ -269,8 +276,8 @@ b7() {
   say "B7. [Deploy] Cùng skill vào project thu-nghiem: đóng gói khác (API gốc /v1/invoke), gateway :8001"
   if ! curl -sf "http://localhost:8001/gateway/health" >/dev/null 2>&1; then
     show "skillops --project thu-nghiem.yaml gateway &"
-    (cd "$SHIP_DIR" && nohup skillops --project thu-nghiem.yaml gateway >logs/gateway-thu-nghiem.log 2>&1 &
-     echo $! >.gateway-thu-nghiem.pid)
+    (cd "$SHIP_DIR" && { nohup skillops --project thu-nghiem.yaml gateway >logs/gateway-thu-nghiem.log 2>&1 &
+     echo $! >.gateway-thu-nghiem.pid; })
     until curl -sf "http://localhost:8001/gateway/health" >/dev/null 2>&1; do sleep 1; done
   fi
   (cd "$SHIP_DIR" && run skillops --project thu-nghiem.yaml deploy --skill "$SKILL")

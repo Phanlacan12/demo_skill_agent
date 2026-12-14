@@ -77,6 +77,17 @@ def test_v3_normalizes_unicode_and_spaces(skill_dir):
 
 
 @pytest.mark.parametrize(
+    "version, unit", [("v2", "Văn phòng"), ("v3", "Phòng Kỹ thuật - CNTT")]
+)
+def test_v3_uses_internal_glossary(version, unit):
+    """v3 thay từ nội bộ theo tu_dien của bảng định tuyến; v2 chưa có, về mặc định."""
+    out = ScriptRunner.run(SKILLS[version], "Báo cáo tiến độ dự án   Sen Vàng tháng 11")
+    assert out["don_vi"] == unit
+    if version == "v3":
+        assert out["ly_do"] == "phần mềm"
+
+
+@pytest.mark.parametrize(
     "version, passes_gate", [("v1", False), ("v2", True), ("v3", True), ("v4", True)]
 )
 def test_goldset_accuracy_vs_gate(cfg, version, passes_gate, eval_rows):

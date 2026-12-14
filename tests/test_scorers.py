@@ -260,3 +260,47 @@ def test_scorer_error_does_not_stop_eval(cfg):
     rows, metrics = ev.score_cases(FakeAgent(), [CASE, CASE])
     assert metrics["valid_json_rate"] == 1.0 and "hong" not in metrics
     assert rows[0]["hong"] is None and "hỏng" in rows[0]["hong_rationale"]
+
+
+# ---------- expected_field nhiều cột ----------
+MULTI = EvalCase("x", {"don_vi": UNIT, "do_khan": "khẩn"}, {}, multi_expected=True)
+PART = EvalCase("x", {"don_vi": UNIT, "do_khan": None}, {}, multi_expected=True)
+
+
+def test_exact_match_multi_by_key():
+    """output_key chọn luôn khóa đáp án; expected_key khi tên khác nhau."""
+    out = res({"don_vi": UNIT, "khan": "khẩn"})
+    assert value(ExactMatch("don_vi").score(out, MULTI)) == 1.0
+    assert value(ExactMatch("khan", expected_key="do_khan").score(out, MULTI)) == 1.0
+    assert ExactMatch("khan", expected_key="do_khan").score(out, PART) is None
+    with pytest.raises(ValueError, match="expected_key"):
+        ExactMatch("khan").score(out, MULTI)
+
+
+def test_exact_match_multi_whole_record():
+    """Không output_key / expected_key: mọi khóa có đáp án phải đúng."""
+    s = ExactMatch(name="dung_ca_ban_ghi")
+    assert (
+        value(s.score(res({"don_vi": UNIT, "do_khan": "khẩn", "ly_do": "z"}), MULTI))
+        == 1.0
+    )
+    bad = Score.of(s.score(res({"don_vi": UNIT, "do_khan": "thường"}), MULTI))
+    assert bad.value == 0.0 and "do_khan" in bad.rationale
+    assert value(s.score(res({"don_vi": UNIT}), PART)) == 1.0  # khóa None bỏ qua
+    assert value(s.score(res(text="khong json"), MULTI)) == 0.0
+
+
+def test_contains_multi():
+    """contains: theo khóa, hoặc mọi giá trị đáp án nằm trong câu trả lời."""
+    out = res({"don_vi": UNIT, "do_khan": "KHẨN"})
+    assert value(Contains("don_vi").score(out, MULTI)) == 1.0
+    assert value(Contains().score(out, MULTI)) == 1.0
+    assert value(Contains().score(res({"don_vi": UNIT}), MULTI)) == 0.0
+
+
+def test_factory_accepts_expected_key():
+    """YAML: {type: exact_match, output_key, expected_key}."""
+    s = ScorerFactory().build(
+        {"type": "exact_match", "output_key": "khan", "expected_key": "do_khan"}
+    )
+    assert value(s.score(res({"khan": "khẩn"}), MULTI)) == 1.0

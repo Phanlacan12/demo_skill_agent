@@ -83,3 +83,64 @@ def test_digest(tmp_path):
     b.write_text("y", encoding="utf-8")
     digest = GoldsetLoader.digest
     assert digest(a) != digest(b) and len(digest(a)) == 64
+
+
+# ---------- nhiều cột ----------
+MULTI = [
+    {
+        "tieu_de": "Sự cố mạng",
+        "noi_dung": "Mất kết nối tòa B",
+        "don_vi": "CNTT",
+        "do_khan": "khẩn",
+        "nhom": "x",
+    },
+    {
+        "tieu_de": "Nghỉ phép",
+        "noi_dung": "Xin nghỉ 2 ngày",
+        "don_vi": "Nhân sự",
+        "do_khan": None,
+    },
+]
+
+
+def test_multi_input_columns_become_json_object(tmp_path):
+    """input_field nhiều cột: agent nhận JSON object đúng thứ tự cột khai báo."""
+    path = GoldsetWriter.write(tmp_path / "g.jsonl", MULTI)
+    cases = GoldsetLoader().load(path, ["tieu_de", "noi_dung"], "don_vi")
+    assert json.loads(cases[0].inputs) == {
+        "tieu_de": "Sự cố mạng",
+        "noi_dung": "Mất kết nối tòa B",
+    }
+    assert list(json.loads(cases[0].inputs)) == ["tieu_de", "noi_dung"]
+    assert cases[0].expected == "CNTT" and not cases[0].multi_expected
+
+
+def test_multi_expected_list_and_mapping(tmp_path):
+    """expected_field danh sách -> dict theo tên cột; mapping -> theo khóa đầu ra."""
+    path = GoldsetWriter.write(tmp_path / "g.jsonl", MULTI)
+    cases = GoldsetLoader().load(path, "tieu_de", ["don_vi", "do_khan"])
+    assert cases[0].multi_expected
+    assert cases[0].expected == {"don_vi": "CNTT", "do_khan": "khẩn"}
+    assert cases[1].expected == {"don_vi": "Nhân sự", "do_khan": None}
+    mapped = GoldsetLoader().load(path, "tieu_de", {"unit": "don_vi"})
+    assert mapped[0].expected == {"unit": "CNTT"}
+
+
+def test_multi_columns_missing(tmp_path):
+    """Thiếu một trong các cột input / expected -> lỗi nêu đúng tên cột."""
+    path = GoldsetWriter.write(tmp_path / "g.jsonl", MULTI)
+    with pytest.raises(ValueError, match="thiếu cột input 'khong_co'"):
+        GoldsetLoader().load(path, ["tieu_de", "khong_co"], None)
+    with pytest.raises(ValueError, match="thiếu cột expected 'khong_co'"):
+        GoldsetLoader().load(path, "tieu_de", ["don_vi", "khong_co"])
+    with pytest.raises(ValueError, match="input_field"):
+        GoldsetLoader().load(path, [], None)
+
+
+def test_field_param_roundtrip():
+    """Param MLflow: một cột giữ nguyên tên (như trước), nhiều cột ghi JSON."""
+    gl = GoldsetLoader
+    assert gl.field_param("text") == "text" and gl.parse_field_param("text") == "text"
+    assert gl.field_param(None) == "None" and gl.parse_field_param("None") is None
+    for spec in (["a", "b"], {"k": "cot"}):
+        assert gl.parse_field_param(gl.field_param(spec)) == spec

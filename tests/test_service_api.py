@@ -20,7 +20,7 @@ from skillops.api import SkillAPI, SkillAPIFactory
 from skillops.cli import SkillOpsCLI
 from skillops.config import AGENT_TAG, AgentConfig, ApiConfig, ConfigLoader, SkillConfig
 from skillops.deploy.runtime import DeployRuntime
-from skillops.evaluation import Gate
+from skillops.evaluation import Gate, GoldsetLoader
 from skillops.pipeline import SkillOps
 from skillops.service import SkillService
 
@@ -239,6 +239,34 @@ def test_request_field_follows_input_field(serve_cfg, service):
     with TestClient(api.build()) as c:
         assert c.post("/v1/invoke", json={"text": TEXT}).status_code == 422
         assert c.post("/v1/invoke", json={"noi_dung": TEXT}).status_code == 200
+
+
+def test_multi_input_fields(serve_cfg, service):
+    """api.input_field nhiều trường: agent nhận JSON object như goldset nhiều cột."""
+    fields = ("tieu_de", "noi_dung")
+    cfg = replace(serve_cfg, api=ApiConfig(input_field=fields))
+    api = SkillAPI(cfg, service)
+    seen = []
+    service.invoke = lambda text: seen.append(text) or {
+        "output": None,
+        "raw": "",
+        "valid_json": False,
+        "skill_version": 3,
+    }
+    with TestClient(api.build()) as c:
+        assert c.post("/v1/invoke", json={"tieu_de": "Sự cố"}).status_code == 422
+        r = c.post("/v1/invoke", json={"tieu_de": "Sự cố", "noi_dung": "mạng"})
+        assert r.status_code == 200
+    assert seen == [
+        GoldsetLoader.compose_input({"tieu_de": "Sự cố", "noi_dung": "mạng"}, fields)
+    ]
+    assert SkillAPI.smoke_request(cfg, seen[0]) == {
+        "tieu_de": "Sự cố",
+        "noi_dung": "mạng",
+    }
+    assert SkillAPI.smoke_request(cfg, "câu thường") == {
+        f: "câu thường" for f in fields
+    }
 
 
 # ---------- mở rộng SkillAPI ----------

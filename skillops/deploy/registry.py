@@ -68,7 +68,10 @@ class ProjectRegistry(metaclass=ConfigSingleton):
             return []
         try:
             run = self.client.get_run(run_id)
-            field = run.data.params.get("eval_input_field", "text")
+            spec = GoldsetLoader.parse_field_param(
+                run.data.params.get("eval_input_field", "text")
+            )
+            field = spec if isinstance(spec, (str, list)) else "text"
             dest = tempfile.mkdtemp(prefix="skillops_smoke_")
             folder = Path(
                 self.client.download_artifacts(run_id, DATASET_ARTIFACT, dest)

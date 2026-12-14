@@ -8,6 +8,7 @@ import json
 import shutil
 import sys
 import textwrap
+from types import SimpleNamespace
 
 import pytest
 from conftest import SKILLS
@@ -261,3 +262,53 @@ def test_claude_cli_cache_and_errors(tmp_path, fake_claude):
     bad = ClaudeCli(cli_path=str(tmp_path / "khong-co"), retries=2)
     with pytest.raises(RuntimeError, match="sau 2 lần"):
         bad.call("S", "P", {})
+
+
+def test_token_usage_includes_prompt_cache():
+    """usage của claude -p -> usage_metadata: input gồm cả cache read / creation."""
+    raw = {
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 2480,
+        "cache_read_input_tokens": 649,
+        "output_tokens": 4,
+    }
+    assert ClaudeCli.token_usage(raw) == {
+        "input_tokens": 3131,
+        "output_tokens": 4,
+        "total_tokens": 3135,
+        "input_token_details": {"cache_read": 649, "cache_creation": 2480},
+    }
+    assert ClaudeCli.token_usage(None) is None
+
+
+def test_old_cache_entry_is_refreshed_once(tmp_path):
+    """File cache cũ (chỉ có kết quả): gọi lại để có token, sau đó lấy từ cache."""
+    import json
+
+    cli = ClaudeCli("sonnet", cache_dir=tmp_path)
+    key = cli._cache_file("sys", "prompt", {"type": "object"})
+    key.write_text(json.dumps({"text": "cũ"}), "utf-8")
+    calls = []
+
+    def fake_run(*a, **kw):
+        calls.append(1)
+        out = {
+            "is_error": False,
+            "structured_output": {"text": "mới"},
+            "total_cost_usd": 0.01,
+            "usage": {"input_tokens": 5, "output_tokens": 2},
+        }
+        return SimpleNamespace(stdout=json.dumps(out), stderr="", returncode=0)
+
+    import subprocess
+
+    orig = subprocess.run
+    subprocess.run = fake_run
+    try:
+        assert cli.call("sys", "prompt", {"type": "object"}) == {"text": "mới"}
+        assert cli.last_usage["total_tokens"] == 7 and not cli.last_cached
+        assert cli.call("sys", "prompt", {"type": "object"}) == {"text": "mới"}
+        assert cli.last_cached and cli.last_usage["total_tokens"] == 7
+        assert cli.last_cost_usd == 0.0 and len(calls) == 1
+    finally:
+        subprocess.run = orig

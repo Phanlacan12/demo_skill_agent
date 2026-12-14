@@ -6,7 +6,7 @@ compatibility: Cần tool execute để chạy script Python 3.10+ (chỉ dùng 
 allowed-tools: read_file execute
 metadata:
   version: "3"
-  changelog: "Chuẩn hóa Unicode NFC và gộp khoảng trắng trước khi so từ khóa (văn bản dán từ PDF)"
+  changelog: "Chuẩn hóa văn bản trước khi so từ khóa: Unicode NFC, gộp khoảng trắng (văn bản dán từ PDF), thay từ nội bộ (tên hệ thống, dự án, viết tắt) theo từ điển tu_dien"
 ---
 # Phân loại văn bản đến
 
@@ -30,8 +30,8 @@ metadata:
 | File | Vai trò |
 |---|---|
 | `scripts/phan_loai.py` | Điểm vào: nhận `--text`, in JSON kết quả |
-| `scripts/chuan_hoa.py` | Chuẩn hóa văn bản: Unicode NFC, chữ thường, gộp khoảng trắng |
-| `assets/bang-dinh-tuyen.json` | Bảng định tuyến (đơn vị, từ khóa, đơn vị mặc định): sửa file này để đổi cách phân loại |
+| `scripts/chuan_hoa.py` | Chuẩn hóa văn bản: Unicode NFC, chữ thường, gộp khoảng trắng, thay từ nội bộ theo `tu_dien` |
+| `assets/bang-dinh-tuyen.json` | Bảng định tuyến (đơn vị, từ khóa, từ điển nội bộ, đơn vị mặc định): sửa file này để đổi cách phân loại |
 | `assets/output-schema.json` | JSON Schema của kết quả |
 | `references/huong-dan-dinh-tuyen.md` | Chức năng từng đơn vị, quy tắc khi khớp nhiều đơn vị; chỉ đọc khi cần |
 

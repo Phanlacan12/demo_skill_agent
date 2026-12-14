@@ -15,6 +15,7 @@ from skillops.evaluation.dataset import EvalCase, GoldsetLoader
 from skillops.evaluation.gate import Gate
 from skillops.evaluation.recipe import RunRecipe
 from skillops.evaluation.scorers import Score, Scorer, ScorerFactory
+from skillops.evaluation.tracing import EvalTracing
 from skillops.utils import ConfigSingleton, LogManager
 
 if TYPE_CHECKING:
@@ -117,16 +118,30 @@ class Evaluator(metaclass=ConfigSingleton):
         return value
 
     def score_cases(
-        self, agent: Any, cases: list[EvalCase], skill_dir: Path | None = None
+        self,
+        agent: Any,
+        cases: list[EvalCase],
+        skill_dir: Path | None = None,
+        tracing: EvalTracing | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, float]]:
-        """Gọi agent trên từng mẫu, chấm bằng mọi scorer -> (các dòng, metric)."""
+        """Gọi agent trên từng mẫu, chấm bằng mọi scorer -> (các dòng, metric).
+
+        tracing: mỗi mẫu một trace (span gốc skill_agent), điểm ghi thành assessment
+        của trace đó; dòng kết quả có thêm cột trace_id.
+        """
         base = skill_dir if skill_dir is not None else getattr(agent, "skill_dir", None)
         for scorer in self.scorers:
             scorer.setup(Path(base or "."))
-        rows = [
-            self._score_one(i, agent.invoke(case.inputs), case)
-            for i, case in enumerate(cases, 1)
-        ]
+        tracing = tracing or EvalTracing(self.cfg.eval, enabled=False)
+        rows = []
+        for i, case in enumerate(cases, 1):
+            result, trace_id = tracing.invoke(agent, case)
+            row = self._score_one(i, result, case)
+            if trace_id:
+                row["trace_id"] = trace_id
+            tracing.add(trace_id, i, case, row)
+            rows.append(row)
+        tracing.flush(self.scorers)
         metrics: dict[str, float] = {}
         for scorer in self.scorers:
             values = [r[scorer.name] for r in rows if r[scorer.name] is not None]
@@ -134,7 +149,23 @@ class Evaluator(metaclass=ConfigSingleton):
                 metrics[scorer.name] = sum(values) / len(values)
         latencies = [r["latency_ms"] for r in rows]
         metrics["latency_p50_ms"] = statistics.median(latencies) if latencies else 0.0
+        metrics.update(self.token_metrics(rows))
         return rows, metrics
+
+    @staticmethod
+    def token_metrics(rows: list[dict[str, Any]]) -> dict[str, float]:
+        """Tổng token (input / output / total) và token trung bình mỗi mẫu.
+
+        Chỉ có khi eval.trace bật (token lấy từ trace); thiếu thì trả {}.
+        """
+        with_tokens = [r for r in rows if r.get("total_tokens") is not None]
+        if not with_tokens:
+            return {}
+        sums = {
+            k: float(sum(r.get(k) or 0 for r in with_tokens))
+            for k in ("input_tokens", "output_tokens", "total_tokens")
+        }
+        return {**sums, "tokens_per_sample": sums["total_tokens"] / len(with_tokens)}
 
     def _score_one(
         self, index: int, result: AgentResult, case: EvalCase
@@ -234,6 +265,7 @@ class Evaluator(metaclass=ConfigSingleton):
                 AgentFactory().build(skill_dir, cfg.agent, cfg.root),
                 self.load_cases(),
                 skill_dir,
+                EvalTracing(cfg.eval, enabled=cfg.eval.trace),
             )
         finally:
             if cfg.eval.trace:
@@ -257,6 +289,13 @@ class Evaluator(metaclass=ConfigSingleton):
         if target.log_source:  # bản local chưa nằm trong kho: lưu kèm nội dung đã chấm
             mlflow.log_artifacts(str(skill_dir), "skill_src")
         failed = self.gate.failures(metrics)
+        # kết quả gate hiện ở khung Run Details của tab GenAI (Evaluation runs)
+        mlflow.set_tags(
+            {
+                "gate_passed": str(not failed).lower(),
+                "gate_failed": ",".join(failed) or "-",
+            }
+        )
         log.info(
             "eval.done",
             "Chấm điểm xong" + (", chưa đạt ngưỡng gate" if failed else ""),

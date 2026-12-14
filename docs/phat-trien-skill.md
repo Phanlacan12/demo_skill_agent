@@ -70,7 +70,7 @@ Bốn bản skill của ví dụ (agent `claude-cli:sonnet`, cùng goldset 17 c�
 |---|---|---|
 | `skills/v1` | 3 phòng: Tài chính - Kế toán, Tổ chức - Nhân sự, Văn phòng | 0.47 (trượt gate) |
 | `skills/v2` | Thêm Phòng Kỹ thuật - CNTT và một số từ khóa | 0.76 (đạt) |
-| `skills/v3` | `chuan_hoa.py` chuẩn hóa Unicode và gộp khoảng trắng | 0.82 (đạt) |
+| `skills/v3` | `chuan_hoa.py` chuẩn hóa Unicode, gộp khoảng trắng, thay từ nội bộ theo `tu_dien` trong bảng định tuyến | 0.82 (đạt) |
 | `skills/v4` | Chỉ sửa `SKILL.md` + `references/`: script không khớp từ khóa thì agent suy luận theo chức năng | 1.0 (đạt; với `offline` bằng v3) |
 
 ## 2. Vòng lặp phát triển

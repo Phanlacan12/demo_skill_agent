@@ -33,6 +33,7 @@ skillops:
 
 import asyncio
 import inspect
+import json
 import os
 import time
 import uuid
@@ -100,8 +101,17 @@ class SkillAPI(metaclass=ConfigSingleton):
 
     # ---------- hook cho user ----------
     def to_input(self, req: BaseModel) -> str:
-        """Body của request -> văn bản cho agent; mặc định trường api.input_field."""
-        return str(getattr(req, self.cfg.api.input_field))
+        """Body của request -> văn bản cho agent; mặc định trường api.input_field.
+
+        api.input_field nhiều trường: JSON object {trường: giá trị}, đúng dạng agent
+        nhận khi eval với goldset nhiều cột (GoldsetLoader.compose_input).
+        """
+        from skillops.evaluation.dataset import GoldsetLoader
+
+        field = self.cfg.api.input_field
+        if isinstance(field, str):
+            return str(getattr(req, field))
+        return GoldsetLoader.compose_input(req.model_dump(), field)
 
     def to_response(self, result: dict[str, Any]) -> Any:
         """Kết quả SkillService.invoke -> body trả về (khớp response_model nếu có)."""
@@ -121,20 +131,39 @@ class SkillAPI(metaclass=ConfigSingleton):
         """Body gửi tới invoke_path khi `skillops deploy` smoke test bản mới.
 
         Mặc định {api.input_field: text}; ghi đè khi request_model khác.
+        api.input_field nhiều trường: `text` là JSON object (input của goldset nhiều
+        cột) thì tách ra từng trường; câu thường thì đặt vào mọi trường.
         """
-        return {cfg.api.input_field: text}
+        field = cfg.api.input_field
+        if isinstance(field, str):
+            return {field: text}
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            return {f: data.get(f) for f in field}
+        return {f: text for f in field}
 
     # ---------- phần base ----------
     def _build_request_model(self) -> type[BaseModel]:
         """request_model của lớp; bỏ trống thì model một trường api.input_field."""
         field = self.cfg.api.input_field
+        names = [field] if isinstance(field, str) else list(field)
         if self.request_model is None:
-            namespace = {"__annotations__": {field: str}, "__module__": __name__}
+            # một trường: chuỗi; nhiều trường: giá trị JSON bất kỳ (như cột goldset)
+            kind: Any = str if isinstance(field, str) else Any
+            namespace = {
+                "__annotations__": {name: kind for name in names},
+                "__module__": __name__,
+            }
             return cast(type[BaseModel], type("InvokeRequest", (BaseModel,), namespace))
         uses_default_input = type(self).to_input is SkillAPI.to_input
-        if uses_default_input and field not in self.request_model.model_fields:
+        missing = [n for n in names if n not in self.request_model.model_fields]
+        if uses_default_input and missing:
             raise ValueError(
-                f"{type(self).__name__}.request_model thiếu trường {field!r} "
+                f"{type(self).__name__}.request_model thiếu trường "
+                f"{', '.join(repr(n) for n in missing)} "
                 "(api.input_field); thêm trường đó hoặc cài to_input()"
             )
         return self.request_model

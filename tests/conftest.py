@@ -1,31 +1,68 @@
 """Cấu hình chung cho test: không cần MLflow server, không cần API key.
 
-Biến môi trường phải được đặt TRƯỚC khi import skillops, vì skillops.config nạp .env ngay khi import
-(load_dotenv không ghi đè biến đã có nên các giá trị dưới đây thắng .env).
+Ví dụ chia theo vai trò: phat-trien-skill/skillops.yaml (người phát triển skill) và
+trien-khai/van-thu.yaml (người deploy). Config nội suy
+${MLFLOW_TRACKING_URI}, ${SKILL_MODEL}... từ biến môi trường đặt ở đây. Test nạp
+config với env_file=False để .env của máy không chen vào. skillops chỉ đọc các biến
+này lúc nạp config / cấu hình log, không đọc lúc import, nên đặt sau import được.
 """
 
+import json
 import os
-import sys
 from pathlib import Path
 
+import pytest
+
+from skillops.config import ConfigLoader
+from skillops.evaluation import ScorerFactory
+from skillops.utils import ConfigSingleton
+
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))  # để import được api.py, pipeline.py ở thư mục gốc
+EXAMPLE = ROOT / "examples" / "phan-loai-van-ban"
+DEV = EXAMPLE / "phat-trien-skill"  # người phát triển skill
+CONFIG = DEV / "skillops.yaml"
+PROJECTS = EXAMPLE / "trien-khai"  # người deploy
+PROJECT = PROJECTS / "van-thu.yaml"
+SKILL = "phan-loai-van-ban"
+SKILLS = {v: DEV / "skills" / v / "phan-loai-van-ban" for v in ("v1", "v2", "v3")}
 
 os.environ.update(
     {
         "SKILL_MODEL": "offline",
-        "MLFLOW_TRACKING_URI": "http://127.0.0.1:9",  # cổng không có gì: test nào lỡ gọi MLflow thật sẽ lỗi ngay
-        "MLFLOW_SKILL_NAME": "phan-loai-van-ban",
-        "MLFLOW_SKILL_ALIAS": "prod",
+        # cổng không có gì: test nào lỡ gọi MLflow thật sẽ lỗi ngay
+        "MLFLOW_TRACKING_URI": "http://127.0.0.1:9",
+        # Redis thật không bao giờ được gọi: test dùng fakeredis (fixture store)
+        "REDIS_URL": "redis://127.0.0.1:9/0",
+        "ROLLOUT_STRATEGY": "bluegreen",
+        "CANARY_STEP_INTERVAL_S": "30",
         "MLFLOW_DISABLE_AGENT_HINT": "1",
         "LOG_LEVEL": "DEBUG",
         "LOG_FORMAT": "text",
     }
 )
 
-import pytest  # noqa: E402  # pylint: disable=wrong-import-position
 
-SKILLS = {v: ROOT / "skills" / v / "phan-loai-van-ban" for v in ("v1", "v2", "v3")}
+@pytest.fixture(autouse=True)
+def fresh_singletons():
+    """Mỗi test bắt đầu với singleton theo config mới, bảng scorer gốc, Redis mới."""
+    from skillops.deploy.state import RedisClients
+
+    yield
+    ConfigSingleton.reset_all()
+    ScorerFactory.reset()
+    RedisClients.reset()
+
+
+@pytest.fixture
+def cfg():
+    """Config của ví dụ phân loại văn bản."""
+    return ConfigLoader().load(CONFIG, env_file=False)
+
+
+@pytest.fixture
+def serve_cfg(project):
+    """ServeConfig của skill ví dụ trong project van-thu (API ClassifyAPI)."""
+    return project.serve_config(SKILL)
 
 
 @pytest.fixture
@@ -36,7 +73,36 @@ def skill_dir():
 
 @pytest.fixture
 def eval_rows():
-    import json
-
-    lines = (ROOT / "data" / "eval.jsonl").read_text(encoding="utf-8").splitlines()
+    """Các dòng của goldset ví dụ."""
+    lines = (DEV / "data" / "eval.jsonl").read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines if line.strip()]
+
+
+@pytest.fixture
+def project():
+    """Config của project ví dụ van-thu (luồng ship)."""
+    from skillops.deploy.project import ProjectLoader
+
+    return ProjectLoader().load(PROJECT, env_file=False)
+
+
+@pytest.fixture
+def project_store(project):
+    """StateStore của project trên Redis giả trong bộ nhớ (fakeredis).
+
+    StateStore(project) ở mọi nơi nhận đúng bản này; heartbeat của API (đi qua
+    RedisClients theo redis_url) cũng ghi vào cùng Redis giả.
+    """
+    import fakeredis
+
+    from skillops.deploy.state import RedisClients, StateStore
+
+    client = fakeredis.FakeRedis(decode_responses=True)
+    RedisClients().put(project.redis_url, client)
+    return StateStore(project, client=client)
+
+
+@pytest.fixture
+def store(project_store):
+    """Trạng thái của skill ví dụ trong project van-thu (SkillState)."""
+    return project_store.skill(SKILL)

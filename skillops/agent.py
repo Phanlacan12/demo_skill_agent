@@ -10,36 +10,42 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from deepagents import create_deep_agent
 from deepagents.backends import LocalShellBackend
 from deepagents.backends.protocol import ExecuteResponse
 
-from skillops.config import OFFLINE_MODEL, Settings
-from skillops.utils import get_logger, preview
+from skillops.config import OFFLINE_MODEL, AgentConfig
+from skillops.utils import LogManager, Singleton, StructLogger
 
-log = get_logger(__name__)
+log = LogManager().get_logger(__name__)
 
-SYSTEM_PROMPT = "Bạn là trợ lý văn thư. Luôn dùng skill phù hợp và trả lời đúng định dạng skill yêu cầu."
-SCRIPT_TIMEOUT_S = 30
+SCRIPT_TIMEOUT_S = AgentConfig.script_timeout_s
 
 
 class SkillScriptBackend(LocalShellBackend):
-    """Backend của agent: đọc file trong thư mục skill (ảo, gốc là /skills/) và tool `execute` CHỈ chạy được
+    """Backend của agent: đọc file trong skill, tool `execute` chỉ chạy script.
+
+    Thư mục skill là thư mục ảo, gốc /skills/. Tool `execute` CHỈ chạy được
 
         python /skills/<skill>/scripts/<file>.py [tham số...]
 
-    Lệnh được tách bằng shlex và chạy thẳng bằng Python hiện tại (không qua shell), nên không
-    có `;`, `|`, `$()`... Mọi lệnh khác bị từ chối. Môi trường của script gần như rỗng (không có
-    biến của .env), có timeout. Đường dẫn script là đường dẫn ảo như trong danh sách skill.
+    Lệnh được tách bằng shlex và chạy thẳng bằng Python hiện tại (không qua shell),
+    nên không có `;`, `|`, `$()`... Mọi lệnh khác bị từ chối. Môi trường của script gần
+    như rỗng (không có biến của .env), có timeout. Đường dẫn script là đường dẫn ảo
+    như trong danh sách skill.
     """
 
     def __init__(self, root_dir: Path, timeout: int = SCRIPT_TIMEOUT_S):
+        """root_dir: thư mục tạm chứa skills/; timeout: giây cho mỗi script."""
         super().__init__(root_dir=root_dir, virtual_mode=True, timeout=timeout)
         self._skills_root = (Path(root_dir) / "skills").resolve()
 
     def _resolve_script(self, path: str) -> Path | None:
+        """Đường dẫn thật của script nếu là file .py trong scripts/ của skill."""
         script = (self._skills_root.parent / path.lstrip("/")).resolve()
         ok = (
             script.suffix == ".py"
@@ -50,16 +56,34 @@ class SkillScriptBackend(LocalShellBackend):
         return script if ok else None
 
     def execute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:
+        """Chạy script của skill; lệnh không đúng mẫu bị từ chối."""
         try:
             argv = shlex.split(command)
         except ValueError as e:
-            log.warning("skill.script.denied", "Lệnh không tách được", reason=str(e), command=preview(command))
+            log.warning(
+                "skill.script.denied",
+                "Lệnh không tách được",
+                reason=str(e),
+                command=StructLogger.preview(command),
+            )
             return ExecuteResponse(output=f"Lệnh không hợp lệ: {e}", exit_code=2)
-        script = self._resolve_script(argv[1]) if len(argv) >= 2 and argv[0] in ("python", "python3") else None
+        script = (
+            self._resolve_script(argv[1])
+            if len(argv) >= 2 and argv[0] in ("python", "python3")
+            else None
+        )
         if script is None:
-            log.warning("skill.script.denied", "Lệnh không phải script của skill, đã từ chối", command=preview(command))
+            log.warning(
+                "skill.script.denied",
+                "Lệnh không phải script của skill, đã từ chối",
+                command=StructLogger.preview(command),
+            )
             return ExecuteResponse(
-                output="Từ chối: chỉ được chạy `python /skills/<skill>/scripts/<file>.py ...`", exit_code=126
+                output=(
+                    "Từ chối: chỉ được chạy "
+                    "`python /skills/<skill>/scripts/<file>.py ...`"
+                ),
+                exit_code=126,
             )
         rel = script.relative_to(self._skills_root).as_posix()
         timeout = timeout or self._default_timeout
@@ -75,11 +99,24 @@ class SkillScriptBackend(LocalShellBackend):
                 env={"PATH": os.defpath, "PYTHONIOENCODING": "utf-8"},
             )
         except subprocess.TimeoutExpired:
-            log.error("skill.script.timeout", "Script chạy quá thời gian cho phép", script=rel, timeout_s=timeout)
-            return ExecuteResponse(output=f"Hết thời gian chạy script ({timeout}s)", exit_code=124)
+            log.error(
+                "skill.script.timeout",
+                "Script chạy quá thời gian cho phép",
+                script=rel,
+                timeout_s=timeout,
+            )
+            return ExecuteResponse(
+                output=f"Hết thời gian chạy script ({timeout}s)", exit_code=124
+            )
         duration_ms = round((time.perf_counter() - t0) * 1000, 1)
         if proc.returncode == 0:
-            log.debug("skill.script.run", "Đã chạy script", script=rel, exit_code=0, duration_ms=duration_ms)
+            log.debug(
+                "skill.script.run",
+                "Đã chạy script",
+                script=rel,
+                exit_code=0,
+                duration_ms=duration_ms,
+            )
         else:
             log.warning(
                 "skill.script.failed",
@@ -87,77 +124,149 @@ class SkillScriptBackend(LocalShellBackend):
                 script=rel,
                 exit_code=proc.returncode,
                 duration_ms=duration_ms,
-                stderr=preview(proc.stderr.strip(), 300),
+                stderr=StructLogger.preview(proc.stderr.strip(), 300),
             )
         out = proc.stdout + proc.stderr
         return ExecuteResponse(
-            output=out[: self._max_output_bytes], exit_code=proc.returncode, truncated=len(out) > self._max_output_bytes
+            output=out[: self._max_output_bytes],
+            exit_code=proc.returncode,
+            truncated=len(out) > self._max_output_bytes,
         )
 
-    async def aexecute(self, command: str, *, timeout: int | None = None) -> ExecuteResponse:  # noqa: ASYNC109
+    async def aexecute(
+        self, command: str, *, timeout: int | None = None
+    ) -> ExecuteResponse:
+        """Bản async của execute, chạy trong thread riêng."""
         return await asyncio.to_thread(self.execute, command, timeout=timeout)
 
 
-def make_model(name: str | None = None):
-    """Trả về model cho agent. `name` bỏ trống thì lấy SKILL_MODEL trong .env (Settings().skill_model).
+class ModelFactory(metaclass=Singleton):
+    """Singleton: tạo model cho agent từ tên trong AgentConfig.model."""
 
-    name == OFFLINE_MODEL -> model giả lập; ngược lại trả nguyên tên model LangChain để deepagents tự khởi tạo.
+    def create(self, name: str = OFFLINE_MODEL) -> Any:
+        """Model giả lập khi name là OFFLINE_MODEL.
+
+        Tên khác được trả nguyên (tên model LangChain) để deepagents khởi tạo.
+        """
+        if name == OFFLINE_MODEL:
+            from skillops.offline_model import OfflineSkillModel
+
+            return OfflineSkillModel()
+        return name
+
+
+@dataclass(frozen=True)
+class AgentResult:
+    """Kết quả một lần gọi agent.
+
+    text:       câu trả lời cuối cùng (nguyên văn);
+    output:     JSON tách được từ câu trả lời (agent.output=json); None nếu không
+                có JSON hoặc agent.output=text;
+    valid_json: tách được JSON object hay không.
     """
-    name = name or Settings().skill_model
-    if name == OFFLINE_MODEL:
-        from skillops.offline_model import OfflineSkillModel
 
-        return OfflineSkillModel()
-    return name
+    text: str
+    output: dict[str, Any] | None
+    valid_json: bool
+    latency_ms: float
+    steps: int
+
+    @property
+    def value(self) -> Any:
+        """Giá trị để chấm: output JSON nếu có, ngược lại câu trả lời nguyên văn."""
+        return self.output if self.output is not None else self.text
+
+    @staticmethod
+    def parse_json(content: str) -> dict[str, Any] | None:
+        """JSON object từ dấu { đầu tiên tới } cuối cùng trong câu trả lời.
+
+        LLM hay bọc JSON trong chữ hoặc trong khối ```json.
+        """
+        match = re.search(r"\{.*\}", content, re.S)
+        if match is None:
+            return None
+        try:
+            data = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return None
+        return data if isinstance(data, dict) else None
 
 
 class SkillAgent:
-    """Một deepagent dựng từ một thư mục skill (mỗi thư mục skill một instance, không phải singleton).
+    """Một deepagent dựng từ một thư mục skill (mỗi thư mục skill một instance).
 
-    agent = SkillAgent("skills/v3/phan-loai-van-ban")
-    agent.invoke("Báo cáo sự cố phần mềm")  # {"don_vi": ..., "ly_do": ..., "valid_json": True}
+    agent = SkillAgent("skills/v3/phan-loai-van-ban", AgentConfig(model="offline"))
+    agent.invoke("Báo cáo sự cố phần mềm").output   # {"don_vi": ..., "ly_do": ...}
     """
 
-    def __init__(self, skill_dir: str | Path):
+    def __init__(self, skill_dir: str | Path, config: AgentConfig | None = None):
+        """Kiểm cấu trúc skill, copy sang thư mục tạm rồi dựng deep agent.
+
+        config bỏ trống: AgentConfig mặc định (model giả lập).
+        """
         self.skill_dir = Path(skill_dir)
+        self.config = config or AgentConfig()
+        if (
+            not (self.skill_dir / "SKILL.md").is_file()
+            or not (self.skill_dir / "scripts").is_dir()
+        ):
+            log.error(
+                "agent.build.invalid_skill",
+                "Thư mục skill thiếu SKILL.md hoặc scripts/",
+                skill_dir=str(self.skill_dir),
+            )
+            raise ValueError(
+                f"{self.skill_dir} không đúng cấu trúc skill: "
+                "cần SKILL.md và thư mục scripts/"
+            )
         root = Path(tempfile.mkdtemp(prefix="skillroot_"))
         shutil.copytree(self.skill_dir, root / "skills" / self.skill_dir.name)
-        if not (self.skill_dir / "SKILL.md").is_file() or not (self.skill_dir / "scripts").is_dir():
-            log.error(
-                "agent.build.invalid_skill", "Thư mục skill thiếu SKILL.md hoặc scripts/", skill_dir=str(self.skill_dir)
-            )
-            raise ValueError(f"{self.skill_dir} không đúng cấu trúc skill: cần SKILL.md và thư mục scripts/")
         self.graph = create_deep_agent(
-            model=make_model(),
-            system_prompt=SYSTEM_PROMPT,
-            backend=SkillScriptBackend(root_dir=root),
+            model=ModelFactory().create(self.config.model),
+            system_prompt=self.config.system_prompt,
+            backend=SkillScriptBackend(
+                root_dir=root, timeout=self.config.script_timeout_s
+            ),
             skills=["/skills/"],
         )
-        log.debug("agent.build", "Đã dựng agent", skill_dir=str(self.skill_dir), model=Settings().skill_model)
+        log.debug(
+            "agent.build",
+            "Đã dựng agent",
+            skill_dir=str(self.skill_dir),
+            model=self.config.model,
+        )
 
-    def invoke(self, text: str) -> dict:
+    def invoke(self, text: str) -> AgentResult:
+        """Gọi agent với một văn bản, trả về câu trả lời và JSON tách được."""
         t0 = time.perf_counter()
         out = self.graph.invoke({"messages": [{"role": "user", "content": text}]})
         content = out["messages"][-1].content
-        content = content if isinstance(content, str) else "".join(b.get("text", "") for b in content)
+        content = (
+            content
+            if isinstance(content, str)
+            else "".join(b.get("text", "") for b in content)
+        )
         duration_ms = round((time.perf_counter() - t0) * 1000, 1)
-        match = re.search(r"\{.*\}", content, re.S)
-        try:
-            result = {**json.loads(match.group(0) if match else ""), "valid_json": True}
-        except json.JSONDecodeError:
+        output = (
+            AgentResult.parse_json(content) if self.config.output == "json" else None
+        )
+        result = AgentResult(
+            content, output, output is not None, duration_ms, len(out["messages"])
+        )
+        if self.config.output == "json" and output is None:
             log.warning(
                 "agent.output.invalid_json",
                 "Câu trả lời của agent không phải JSON",
                 duration_ms=duration_ms,
-                output=preview(content, 200),
+                output=StructLogger.preview(content, 200),
             )
-            return {"don_vi": None, "ly_do": content, "valid_json": False}
-        log.debug(
-            "agent.invoke",
-            "Agent đã trả lời",
-            duration_ms=duration_ms,
-            steps=len(out["messages"]),
-            text=preview(text),
-            don_vi=result.get("don_vi"),
-        )
+        else:
+            log.debug(
+                "agent.invoke",
+                "Agent đã trả lời",
+                duration_ms=duration_ms,
+                steps=result.steps,
+                text=StructLogger.preview(text),
+                output_keys=sorted(output) if output else None,
+            )
         return result

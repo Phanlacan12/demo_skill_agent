@@ -1,0 +1,30 @@
+# Project "thu-nghiem" của NGƯỜI DEPLOY: môi trường thử, gateway riêng ở cổng 8001.
+# Cùng skill nhưng đóng gói khác van-thu: không khai báo `skills`, nên dùng API gốc của skillops
+# (POST /v1/invoke {"text"} -> {output, raw, valid_json, skill_version}); smoke test lấy goldset từ run eval.
+# Dùng chung Redis với van-thu (khác tên project nên không đụng nhau); cổng gateway và dải cổng API khác
+# van-thu để chạy được cùng một máy.
+#   skillops --project thu-nghiem.yaml deploy --skill phan-loai-van-ban
+
+project: thu-nghiem
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+
+redis_url: ${REDIS_URL:-redis://localhost:6379/0}
+
+gateway:
+  host: 0.0.0.0
+  port: 8001
+
+api_port_range: 8201-8299
+
+rollout:
+  strategy: bluegreen
+  health_timeout_s: 120
+  smoke_samples: 1
+  drain_timeout_s: 10
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}
+  dir: logs

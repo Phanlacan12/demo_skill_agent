@@ -32,6 +32,17 @@ services:
     volumes:
       - minio_data:/data
 
+  redis:
+    # trạng thái service: routing của gateway, các tiến trình API, heartbeat, khóa rollout (skillops/state.py)
+    image: redis:7-alpine
+    container_name: skillops_redis
+    restart: always
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
   mlflow:
     image: python:3.11
     container_name: mlflow_server
@@ -79,3 +90,4 @@ services:
 volumes:
   postgres_data:
   minio_data:
+  redis_data:

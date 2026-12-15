@@ -1,0 +1,108 @@
+name: skillops
+
+# Chuẩn chung cho mọi thay đổi: cùng các bước với `make precommit` + `make test` trên máy dev.
+# Chạy cho MỌI pull request (vào bất kỳ nhánh nào), mỗi push vào main, và chạy tay.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MAX_LINES: 800            # mỗi file tối đa 800 dòng
+  MAX_CHANGE_LINES: 1500    # tổng số dòng thêm + xóa so với nhánh đích
+  BASE_BRANCH: main         # push: so với main; pull request: so với nhánh đích của PR
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11"]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check line count
+        shell: bash
+        run: |
+          echo "Mỗi file tối đa $MAX_LINES dòng (trừ README / tài liệu .md / dữ liệu goldset)"
+          failed=0
+          while IFS= read -r file; do
+            base="$(basename "$file")"
+            [[ "$base" =~ ^[Rr][Ee][Aa][Dd][Mm][Ee] ]] && continue
+            [[ "$file" == *.md || "$file" == *.jsonl || "$file" == *.png ]] && continue
+            line_count=$(wc -l < "$file")
+            if [ "$line_count" -gt "$MAX_LINES" ]; then
+              echo "::error file=$file::File $file có $line_count dòng, vượt ngưỡng $MAX_LINES."
+              failed=1
+            fi
+          done < <(git ls-files)
+          exit $failed
+
+      - name: Check lines of code changes
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            BASE_BRANCH=$(jq -r .pull_request.base.ref "$GITHUB_EVENT_PATH")
+          fi
+          echo "So sánh với '$BASE_BRANCH'"
+          git fetch origin "$BASE_BRANCH"
+
+          LAST_BASE_COMMIT=$(git rev-parse "origin/$BASE_BRANCH")
+          CURRENT_COMMIT=$(git rev-parse HEAD)
+          if [ "$LAST_BASE_COMMIT" = "$CURRENT_COMMIT" ]; then
+            DIFF_RANGE="HEAD^1..HEAD"
+          else
+            DIFF_RANGE="origin/$BASE_BRANCH...HEAD"
+          fi
+
+          # bỏ qua ví dụ (skill, goldset) và tài liệu .md
+          CHANGES=$(git diff --numstat "$DIFF_RANGE" \
+            | awk '$3 !~ /^examples\// && $3 !~ /\.md$/ {changed+=$1+$2} END {print changed+0}')
+
+          if [ "$CHANGES" -gt "$MAX_CHANGE_LINES" ]; then
+            echo "::error::Thay đổi quá lớn: $CHANGES dòng, tối đa $MAX_CHANGE_LINES dòng. Hãy tách PR."
+            exit 1
+          fi
+          echo "Số dòng thay đổi (không tính examples/, *.md): $CHANGES"
+
+      - name: Check no suppressed lint
+        shell: bash
+        run: |
+          # không tắt kiểm tra bằng comment: không noqa, pylint: disable, type: ignore
+          if git grep -nE '#[[:space:]]*(noqa|pylint:[[:space:]]*disable|type:[[:space:]]*ignore)' -- '*.py'; then
+            echo "::error::Không được tắt flake8 / pylint / mypy bằng comment; sửa code cho đạt chuẩn."
+            exit 1
+          fi
+
+      - name: Set up uv + Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+          cache-dependency-glob: |
+            setup.py
+            requirements*.txt
+
+      - name: Install dependencies
+        run: make venv PY_VERSION=${{ matrix.python-version }}
+
+      - name: Pre-commit (isort, black, yaml, end of file, trailing whitespace)
+        run: make precommit
+
+      - name: Make test
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "flake8"; make flake8
+          echo "mypy";   make mypy
+          echo "pytest"; make pytest
+          echo "pylint"; make pylint

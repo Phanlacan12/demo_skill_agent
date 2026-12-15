@@ -1,3 +1,6 @@
+# log tiến trình API do `skillops deploy` sinh ra (log.dir của file project)
+logs/
+
 # MLflow
 mlruns/
 mlartifacts/
@@ -111,6 +114,7 @@ tsfb_env/
 
 # data
 data
+!examples/*/data/
 !tests/data/
 tests/data/features
 

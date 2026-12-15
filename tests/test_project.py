@@ -1,9 +1,9 @@
 """ProjectLoader: config của project (người deploy), mỗi project một gateway."""
 
 import pytest
-from conftest import PROJECT, PROJECTS, SKILL
+from conftest import A2A_KEY, GROUP, PROJECT, PROJECTS, SKILL
 
-from skillops.config import ApiConfig, SkillConfig
+from skillops.config import A2AConfig, SkillConfig
 from skillops.deploy.project import (
     CanaryConfig,
     GatewayConfig,
@@ -20,8 +20,9 @@ def test_example_project_loads(project):
     """Project ví dụ: giá trị trong YAML và giá trị nội suy từ môi trường."""
     assert project.project == "van-thu"
     assert project.redis_url == "redis://127.0.0.1:9/0"  # REDIS_URL của conftest
-    assert project.gateway == GatewayConfig("0.0.0.0", 8000)
+    assert project.gateway == GatewayConfig("0.0.0.0", 8000, "http://gw.test:8000")
     assert project.gateway_url == "http://localhost:8000"
+    assert project.public_url == "http://gw.test:8000"  # GATEWAY_PUBLIC_URL
     assert project.api_port_range == (8101, 8199)
     assert project.rollout.strategy == RolloutStrategy.BLUEGREEN
     assert project.rollout.canary.steps == (10, 50, 100)
@@ -35,37 +36,50 @@ def test_example_project_loads(project):
         "tracking_uri": "http://127.0.0.1:9",
     }
     pkg = project.packaging(SKILL)
-    assert pkg.alias == "prod" and pkg.model is None
-    assert pkg.api == ApiConfig(cls="classify_api:ClassifyAPI", input_field="text")
-    assert len(pkg.smoke_texts) == 2
+    assert pkg.alias == "prod"
+    assert pkg.a2a == A2AConfig(
+        agent_code=SKILL,
+        agent_version="1.0.0",
+        max_active_tasks=2,
+        api_keys=(A2A_KEY,),  # A2A_KEY_OLD trống: bỏ
+        private_key_file="khoa/agent-llm.pem",
+    )
+    assert project.group(SKILL) == GROUP
 
 
 def test_serve_config_from_project(project):
-    """ServeConfig dựng từ project: API của project, agent theo version đã eval."""
+    """ServeConfig dựng từ project: định danh A2A của project, agent đã eval."""
     serve = project.serve_config(SKILL)
     assert serve.skill == SkillConfig(SKILL, "prod")
-    assert serve.api.cls == "classify_api:ClassifyAPI"
-    assert serve.agent is None and serve.model_override is None
+    assert serve.agent is None
+    assert serve.a2a.group == GROUP
+    assert serve.a2a.public_url == f"http://gw.test:8000/{SKILL}/1.0.0"
     assert serve.mlflow == project.mlflow and serve.root == PROJECTS
 
 
-def test_undeclared_skill_uses_base_api(project):
-    """Skill không khai báo trong `skills`: API gốc, alias prod."""
+def test_undeclared_skill_is_not_deployable(project):
+    """Skill không khai báo trong `skills`: alias prod, chưa đủ để deploy agent A2A."""
     assert project.packaging("skill-khac") == SkillPackaging()
     serve = project.serve_config("skill-khac")
-    assert serve.api == ApiConfig() and serve.skill.alias == "prod"
+    assert serve.skill.alias == "prod"
+    with pytest.raises(ValueError, match="agent_code, agent_version, api_keys"):
+        serve.a2a.require_deployable("skills.skill-khac.a2a")
+    project.a2a(SKILL).require_deployable("ok")  # skill ví dụ: đủ
 
 
 def test_skill_packaging_from_dict():
-    """skills.<tên>: alias, api (class -> cls), model, smoke_texts."""
+    """skills.<tên>: alias, a2a (số đọc từ chuỗi, khoá rỗng bỏ, agent_code mặc định)."""
     data = {
         **MINIMAL,
         "skills": {
             "a-b": {
                 "alias": "staging",
-                "api": {"class": "m:C", "input_field": "noi_dung"},
-                "model": "anthropic:x",
-                "smoke_texts": ["xin chào"],
+                "a2a": {
+                    "agent_version": "2.1.0-rc.1",
+                    "max_active_tasks": "3",
+                    "api_keys": [A2A_KEY, ""],
+                    "smoke_commands": ["smoke/1.yaml"],
+                },
             }
         },
         "log": {"dir": "nhat-ky"},
@@ -74,11 +88,15 @@ def test_skill_packaging_from_dict():
     pkg = cfg.packaging("a-b")
     assert pkg == SkillPackaging(
         "staging",
-        ApiConfig(cls="m:C", input_field="noi_dung"),
-        "anthropic:x",
-        ("xin chào",),
+        A2AConfig(
+            agent_code="a-b",
+            agent_version="2.1.0-rc.1",
+            max_active_tasks=3,
+            api_keys=(A2A_KEY,),
+            smoke_commands=("smoke/1.yaml",),
+        ),
     )
-    assert cfg.serve_config("a-b").model_override == "anthropic:x"
+    assert cfg.group("a-b") == "a-b@2.1.0-rc.1"
     assert cfg.log_path.name == "nhat-ky"
 
 
@@ -164,8 +182,10 @@ def test_port_range(raw, ports):
         ({**MINIMAL, "skills": ["x"]}, "mapping"),
         ({**MINIMAL, "skills": {"Sai Ten": {}}}, "đường dẫn trên gateway"),
         ({**MINIMAL, "skills": {"a": {"apii": {}}}}, "skills.a"),
-        ({**MINIMAL, "skills": {"a": {"api": {"cls2": 1}}}}, "skills.a.api"),
-        ({**MINIMAL, "skills": {"a": {"smoke_texts": "x"}}}, "smoke_texts"),
+        ({**MINIMAL, "skills": {"a": {"a2a": {"cls2": 1}}}}, "skills.a.a2a"),
+        ({**MINIMAL, "skills": {"a": {"a2a": {"agent_version": "v1"}}}}, "semver"),
+        ({**MINIMAL, "skills": {"a": {"a2a": {"api_keys": ["ngan"]}}}}, "32 ký tự"),
+        ({**MINIMAL, "skills": {"a": {"a2a": {"smoke_commands": "x"}}}}, "danh sách"),
         ({**MINIMAL, "log_dir": "logs"}, "mục không hỗ trợ"),
         ({**MINIMAL, "rollout": {"strategy": "rolling"}}, "rollout.strategy"),
         ({**MINIMAL, "api_port_range": "9000-8000"}, "api_port_range"),

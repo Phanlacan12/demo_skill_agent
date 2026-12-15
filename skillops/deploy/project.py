@@ -7,24 +7,28 @@ nằm trong tag của version).
     project: van-thu                    # tên project (namespace trong Redis)
     mlflow: {tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}}
     redis_url: ${REDIS_URL:-redis://localhost:6379/0}
-    gateway: {host: 0.0.0.0, port: 8000}
-    api_port_range: 8101-8199           # cổng cho các tiến trình API của project
+    gateway: {host: 0.0.0.0, port: 8000, public_url: http://gw.example:8000}
+    api_port_range: 8101-8199           # cổng cho các tiến trình agent của project
     rollout:
       strategy: bluegreen               # bluegreen | canary
       canary: {steps: [10, 50, 100], step_interval_s: 30}
-    skills:                             # cách đóng gói từng skill (tùy chọn)
-      phan-loai-van-ban:
+    skills:
+      doi-soat-yeu-cau:
         alias: prod
-        api: {class: "classify_api:ClassifyAPI", input_field: text}
-        model: anthropic:claude-sonnet-4-5   # thay model đã eval (tùy chọn)
-        smoke_texts: ["..."]                 # câu smoke test (tùy chọn)
-    log: {level: INFO, format: text, dir: logs}   # dir: log từng tiến trình API
+        a2a:                            # agent A2A mà BE thấy (A2AConfig)
+          agent_code: doi-soat-yeu-cau
+          agent_version: 1.0.0          # đổi khai báo của skill -> tăng
+          max_active_tasks: 2
+          api_keys: ["${A2A_KEY}", "${A2A_KEY_OLD:-}"]
+          private_key_file: ${AGENT_LLM_PRIVATE_KEY_FILE}
+          smoke_commands: [smoke/lenh-1.yaml]
+    log: {level: INFO, format: text, dir: logs}   # dir: log từng tiến trình agent
 
-    skillops --project van-thu.yaml deploy --skill phan-loai-van-ban
+    skillops --project van-thu.yaml deploy --skill doi-soat-yeu-cau
     skillops --project van-thu.yaml gateway
 
-Skill không khai báo trong `skills` vẫn deploy được: API gốc (/v1/invoke), alias
-prod, agent đã eval.
+BE đăng ký `<gateway.public_url>/<skill>/<agent_version>/` (docs/chuan-hoa-a2a.md,
+mục 2): một agent; bản build nào phục vụ là việc nội bộ của gateway.
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from skillops.config import (
-    ApiConfig,
+    A2AConfig,
     ConfigLoader,
     LogConfig,
     MlflowConfig,
@@ -110,10 +114,14 @@ class RolloutConfig:
 
 @dataclass(frozen=True)
 class GatewayConfig:
-    """Gateway riêng của project: điểm vào cố định cho client (mục `gateway`)."""
+    """Gateway riêng của project: mặt tiền của các agent (mục `gateway`).
+
+    public_url: địa chỉ BE gọi tới (ghi vào card); bỏ trống: http://host:port.
+    """
 
     host: str = "0.0.0.0"
     port: int = 8000
+    public_url: str = ""
 
 
 @dataclass(frozen=True)
@@ -125,18 +133,14 @@ class ProjectLogConfig(LogConfig):
 
 @dataclass(frozen=True)
 class SkillPackaging:
-    """Cách người deploy đóng gói một skill trong project (mục `skills.<tên>`).
+    """Một skill trong project (mục `skills.<tên>`).
 
-    alias:       alias trong Skill Registry được deploy khi không chỉ --version.
-    api:         lớp API (`class`, tìm theo thư mục chứa file project), input_field.
-    model:       thay model đã eval (vd key / provider của prod); trống: giữ nguyên.
-    smoke_texts: câu gọi thử bản mới; trống: lấy từ goldset trong run eval.
+    alias: alias trong Skill Registry được deploy khi không chỉ --version.
+    a2a:   agent A2A mà BE thấy: định danh, sức chứa, khoá, lệnh smoke.
     """
 
     alias: str = "prod"
-    api: ApiConfig = field(default_factory=ApiConfig)
-    model: str | None = None
-    smoke_texts: tuple[str, ...] = ()
+    a2a: A2AConfig = field(default_factory=A2AConfig)
 
 
 @dataclass(frozen=True)
@@ -163,26 +167,38 @@ class ProjectConfig(RootedPaths):
         return self.resolve(self.log.dir)
 
     def packaging(self, name: str) -> SkillPackaging:
-        """Cách đóng gói skill `name`; không khai báo: API gốc, alias prod."""
+        """Khai báo của skill `name`; không có: alias prod, chưa có mục a2a."""
         return self.skills.get(name) or SkillPackaging()
+
+    def a2a(self, name: str) -> A2AConfig:
+        """Mục a2a của skill, public_url = địa chỉ của nhóm trên gateway."""
+        a2a = self.packaging(name).a2a
+        url = f"{self.public_url}/{name}/{a2a.agent_version}"
+        return replace(a2a, public_url=url)
+
+    def group(self, name: str) -> str:
+        """Nhóm định tuyến hiện hành của skill: `<skill>@<agent_version>`."""
+        return f"{name}@{self.packaging(name).a2a.agent_version}"
+
+    @property
+    def public_url(self) -> str:
+        """Địa chỉ BE gọi gateway (gateway.public_url, mặc định gateway_url)."""
+        return (self.gateway.public_url or self.gateway_url).rstrip("/")
 
     def skill_config(self, name: str) -> SkillConfig:
         """Tên + alias của skill trong Skill Registry."""
         return SkillConfig(self.check_skill_name(name), self.packaging(name).alias)
 
     def serve_config(self, name: str) -> ServeConfig:
-        """ServeConfig để phục vụ skill `name` trong project.
+        """ServeConfig để phục vụ skill `name` thành agent A2A trong project.
 
-        agent=None: dùng agent đã eval (tag của version); model thay theo
-        `skills.<tên>.model`.
+        agent=None: agent đã eval (tag của version), LLM theo directLlm của lệnh.
         """
-        pkg = self.packaging(name)
         return ServeConfig(
             skill=self.skill_config(name),
             mlflow=self.mlflow,
-            api=pkg.api,
             agent=None,
-            model_override=pkg.model or None,
+            a2a=self.a2a(name),
             log=LogConfig(self.log.level, self.log.format),
             root=self.root,
         )
@@ -283,21 +299,20 @@ class ProjectLoader(metaclass=Singleton):
 
     @staticmethod
     def _skills(data: Any) -> dict[str, SkillPackaging]:
-        """Mục `skills`: tên skill -> SkillPackaging."""
+        """Mục `skills`: tên skill -> SkillPackaging (mục a2a đã kiểm)."""
         if data is None:
             return {}
         if not isinstance(data, Mapping):
-            raise ValueError("Mục `skills` phải là mapping: <tên skill>: {api: ...}")
+            raise ValueError("Mục `skills` phải là mapping: <tên skill>: {a2a: ...}")
         loader = ConfigLoader()
         out = {}
         for name, raw in data.items():
             where = f"skills.{name}"
             pkg = loader.section(SkillPackaging, raw, where)
-            pkg["api"] = loader.build_api(pkg.get("api"), f"{where}.api")
-            texts = pkg.get("smoke_texts") or ()
-            if isinstance(texts, str) or not all(isinstance(t, str) for t in texts):
-                raise ValueError(f"{where}.smoke_texts phải là danh sách chuỗi")
-            pkg["smoke_texts"] = tuple(texts)
+            a2a = loader.build_a2a(pkg.get("a2a"), f"{where}.a2a")
+            if not a2a.agent_code:
+                a2a = replace(a2a, agent_code=str(name))
+            pkg["a2a"] = a2a
             out[ProjectConfig.check_skill_name(str(name))] = SkillPackaging(**pkg)
         return out
 

@@ -21,6 +21,7 @@ agent riêng kế thừa `skillops.BaseAgent` vì đọc cả tài liệu lẫn 
 | Người deploy / vận hành, CI | [Luồng ship lên prod](docs/ship-len-prod.md) |
 | Cả hai (tra cứu) | [Lệnh skillops](docs/cli.md) · [Xử lý sự cố](docs/xu-ly-su-co.md) |
 | Người sửa thư viện skillops | [Phát triển thư viện](docs/phat-trien-thu-vien.md) · [Chuẩn log](docs/chuan-log.md) |
+| Tích hợp nền tảng Agent Review (A2A) | [Chuẩn hoá skillops theo hợp đồng A2A](docs/chuan-hoa-a2a.md) (đang thực hiện) |
 
 ## Hai vai trò, cô lập hẳn
 

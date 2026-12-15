@@ -1,7 +1,7 @@
 """RunRecipe: công thức eval ghi lên run MLflow (mlflow giả lập).
 
-Eval của người phát triển skill không biết gì về API: phần đóng gói API thuộc file
-project của người deploy (mô tả API: SkillAPIFactory.describe).
+Eval của người phát triển skill không biết gì về triển khai: định danh agent A2A
+thuộc file project của người deploy.
 """
 
 from pathlib import Path
@@ -9,11 +9,8 @@ from pathlib import Path
 import mlflow
 import pytest
 from conftest import DEV
-from fakes import FakeRegistry, VersionFactory
 
-from skillops.api import SkillAPIFactory
 from skillops.evaluation import CallableScorer, Evaluator, RunRecipe, ValidJson
-from skillops.service import SkillService
 
 
 class MlflowCalls:
@@ -47,14 +44,6 @@ def calls(monkeypatch):
     for name in ("log_dict", "log_artifact", "log_params", "log_input"):
         monkeypatch.setattr(mlflow, name, getattr(rec, name))
     return rec
-
-
-@pytest.fixture
-def service(serve_cfg, skill_dir):
-    """SkillService của project dùng registry giả, để dựng API không cần MLflow."""
-    v3 = VersionFactory.make(3, status="active")
-    registry = FakeRegistry([v3], alias_version=3, pull_dir=skill_dir)
-    return SkillService(serve_cfg, registry=registry)
 
 
 def test_eval_recipe(cfg):
@@ -106,23 +95,6 @@ def test_callable_scorer_source():
 def test_jsonable(raw, expected):
     """Tuple thành list, Path thành chuỗi, lớp thành "module:tên"."""
     assert RunRecipe.jsonable(raw) == expected
-
-
-def test_describe_api(serve_cfg, service):
-    """Mô tả API mà project đóng gói: lớp, route, OpenAPI request / response."""
-    spec = SkillAPIFactory().describe(serve_cfg)
-    assert spec["class"] == "classify_api:ClassifyAPI"
-    assert spec["base"] == "skillops.api:SkillAPI"
-    assert Path(spec["source"]).name == "classify_api.py"
-    assert spec["invoke_path"] == "/v1/classify"
-    paths = [r["path"] for r in spec["routes"]]
-    assert paths == ["/admin/reload", "/health", "/v1/classify"]
-    schemas = spec["openapi"]["components"]["schemas"]
-    assert (
-        "ClassifyResponse" in schemas
-        and "text" in schemas["InvokeRequest"]["properties"]
-    )
-    assert service.registry.calls == []  # chỉ dựng app, không pull skill
 
 
 def test_log_writes_recipe_and_dataset_only(cfg, calls):

@@ -25,6 +25,10 @@ PROJECTS = EXAMPLE / "trien-khai"  # người deploy
 PROJECT = PROJECTS / "van-thu.yaml"
 SKILL = "phan-loai-van-ban"
 SKILLS = {v: DEV / "skills" / v / "phan-loai-van-ban" for v in ("v1", "v2", "v3", "v4")}
+# agent A2A của skill trong project van-thu: nhóm định tuyến <skill>@<agent_version>
+AGENT_VERSION = "1.0.0"
+GROUP = f"{SKILL}@{AGENT_VERSION}"
+A2A_KEY = "k" * 43
 
 os.environ.update(
     {
@@ -38,6 +42,10 @@ os.environ.update(
         "MLFLOW_DISABLE_AGENT_HINT": "1",
         "LOG_LEVEL": "DEBUG",
         "LOG_FORMAT": "text",
+        # khối skills.<tên>.a2a của project ví dụ
+        "A2A_KEY": A2A_KEY,
+        "AGENT_LLM_PRIVATE_KEY_FILE": "khoa/agent-llm.pem",
+        "GATEWAY_PUBLIC_URL": "http://gw.test:8000",
     }
 )
 
@@ -61,7 +69,7 @@ def cfg():
 
 @pytest.fixture
 def serve_cfg(project):
-    """ServeConfig của skill ví dụ trong project van-thu (API ClassifyAPI)."""
+    """ServeConfig của skill ví dụ trong project van-thu (agent A2A)."""
     return project.serve_config(SKILL)
 
 
@@ -104,5 +112,5 @@ def project_store(project):
 
 @pytest.fixture
 def store(project_store):
-    """Trạng thái của skill ví dụ trong project van-thu (SkillState)."""
-    return project_store.skill(SKILL)
+    """Trạng thái của agent ví dụ trong project van-thu (nhóm GROUP, SkillState)."""
+    return project_store.skill(GROUP)

@@ -168,6 +168,8 @@ class EvalConfig:
             object {cột: giá trị}).
     expected_field: tên cột đáp án; danh sách cột hoặc mapping {khóa: cột} (đáp
             án là dict, scorer chọn khóa bằng expected_key); None: không có đáp án.
+    mode:   "text" (agent.invoke một câu) | "a2a" (mỗi mẫu là một lệnh mẫu, chạy
+            như một lượt A2A thật: skillops.evaluation.a2a_eval).
     """
 
     dataset: str | Path
@@ -179,22 +181,73 @@ class EvalConfig:
     log_source: bool = True
     log_dataset: bool = True
     trace: bool = False
+    mode: str = "text"
+
+
+EVAL_MODES = ("text", "a2a")
 
 
 @dataclass(frozen=True)
 class ApiConfig:
-    """Cách đóng gói skill thành API (người deploy khai báo trong file project).
+    """Địa chỉ nghe của tiến trình agent A2A (`skillops serve`)."""
 
-    `cls`: "module:Class" kế thừa `skillops.api.SkillAPI` (khóa `class` trong YAML).
-    Bỏ trống: SkillAPI gốc.
-    `input_field`: trường của request mang văn bản đưa cho agent; danh sách trường
-    thì agent nhận một JSON object {trường: giá trị} (cùng dạng với goldset nhiều cột).
-    """
-
-    cls: str | None = None
-    input_field: str | tuple[str, ...] = "text"
     host: str = "0.0.0.0"
     port: int = 8000
+
+
+SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+DEV_AGENT_VERSION = "0.0.0-dev"
+
+
+@dataclass(frozen=True)
+class A2AConfig:
+    """Agent A2A mà BE thấy (mục `skills.<tên>.a2a` của file project).
+
+    agent_code / agent_version: định danh trong card (docs/chuan-hoa-a2a.md, 2.4);
+        đổi phần khai báo của skill thì phải tăng agent_version.
+    max_active_tasks: sức chứa của agent (ghi đè limits.maxActiveTasks của khai
+        báo); mỗi bản build nhận tối đa ngần này task.
+    api_keys: X-API-Key nhận (≥ 32 ký tự; nhiều khoá khi xoay khoá).
+    private_key_file: khoá RSA bí mật mở directLlm.credential (PEM).
+    smoke_commands: lệnh mẫu (YAML) gửi thử bản mới khi deploy.
+    max_output_tokens: trần token ra của mỗi lời gọi LLM (lấy số nhỏ hơn với
+        directLlm.maxOutputTokens).
+    public_url: gốc URL công bố trong card (gateway tự điền khi deploy).
+    """
+
+    agent_code: str = ""
+    agent_version: str = ""
+    max_active_tasks: int | None = None
+    api_keys: tuple[str, ...] = ()
+    private_key_file: str | None = None
+    smoke_commands: tuple[str, ...] = ()
+    max_output_tokens: int = 8192
+    public_url: str = ""
+
+    @classmethod
+    def dev(cls, skill: str) -> A2AConfig:
+        """Định danh khi người viết skill chạy thử (`serve --config`)."""
+        return cls(agent_code=skill, agent_version=DEV_AGENT_VERSION)
+
+    @property
+    def group(self) -> str:
+        """Nhóm định tuyến trên gateway: một agentVersion của agent."""
+        return f"{self.agent_code}@{self.agent_version}"
+
+    def require_deployable(self, where: str) -> None:
+        """Đủ để deploy: định danh, khoá API, khoá bí mật; thiếu -> ValueError."""
+        missing = [
+            name
+            for name, value in (
+                ("agent_code", self.agent_code),
+                ("agent_version", self.agent_version),
+                ("api_keys", self.api_keys),
+                ("private_key_file", self.private_key_file),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError(f"{where} thiếu {', '.join(missing)}")
 
 
 @dataclass(frozen=True)
@@ -259,15 +312,16 @@ class SkillOpsConfig(RootedPaths):
         return replace(self, **changed)
 
     def serving(self, api: ApiConfig | None = None) -> ServeConfig:
-        """ServeConfig để dev thử API (`skillops --config S serve`).
+        """ServeConfig để dev thử agent A2A (`skillops --config S serve`).
 
-        Dùng agent trong config này; api bỏ trống: SkillAPI gốc (/v1/invoke).
+        Dùng agent (và model) trong config này; định danh A2AConfig.dev.
         """
         return ServeConfig(
             skill=self.skill,
             mlflow=self.mlflow,
             api=api or ApiConfig(),
             agent=self.agent,
+            a2a=A2AConfig.dev(self.skill.name),
             log=self.log,
             root=self.root,
         )
@@ -292,30 +346,31 @@ class SkillOpsConfig(RootedPaths):
 
 @dataclass(frozen=True)
 class ServeConfig(RootedPaths):
-    """Config để phục vụ một skill qua API (SkillRegistry, SkillService, SkillAPI).
+    """Config để phục vụ một skill thành agent A2A (SkillService, a2a.factory).
 
-    agent: None (khi deploy) -> lấy agent đã eval trong tag `agent` của version
-           được nạp; có giá trị (dev thử) -> dùng đúng agent đó.
-    model_override: người deploy thay model đã eval (vd key / provider của prod).
-    root: thư mục để import `api.cls` (thư mục chứa file project khi deploy).
+    agent: None (khi deploy) -> agent đã eval trong tag `agent` của version, LLM
+           theo directLlm của từng lệnh; có giá trị (dev thử) -> đúng agent đó,
+           LLM là model của nó.
+    a2a: định danh + bí mật của agent (file project; dev: A2AConfig.dev).
+    root: thư mục chứa file config (gốc của đường dẫn tương đối).
     """
 
     skill: SkillConfig
     mlflow: MlflowConfig = field(default_factory=MlflowConfig)
     api: ApiConfig = field(default_factory=ApiConfig)
     agent: AgentConfig | None = None
-    model_override: str | None = None
+    a2a: A2AConfig = field(default_factory=A2AConfig)
     log: LogConfig = field(default_factory=LogConfig)
     root: Path = field(default_factory=Path.cwd)
 
     def as_log_fields(self) -> dict:
-        """Các trường an toàn để ghi log (không có mật khẩu)."""
-        model = self.agent.model if self.agent else "theo tag agent của version"
+        """Các trường an toàn để ghi log (không có khoá)."""
+        model = self.agent.model if self.agent else "directLlm của lệnh"
         return {
             "tracking_uri": self.mlflow.tracking_uri,
             "skill": self.skill.uri(),
-            "api_class": self.api.cls or "skillops.api:SkillAPI",
-            "model": self.model_override or model,
+            "agent": self.a2a.group,
+            "model": model,
         }
 
 
@@ -483,6 +538,8 @@ class ConfigLoader(metaclass=Singleton):
         for flag in ("log_source", "log_dataset", "trace"):
             if isinstance(ev.get(flag), str):
                 ev[flag] = ev[flag].lower() in ("1", "true", "yes")
+        if ev.get("mode", "text") not in EVAL_MODES:
+            raise ValueError(f"eval.mode chỉ nhận {EVAL_MODES}")
         ev["scorers"] = tuple(ev.get("scorers") or ())
         ev["gate"] = dict(ev.get("gate") or {})
         if "input_field" in ev:
@@ -517,15 +574,23 @@ class ConfigLoader(metaclass=Singleton):
         )
         raise ValueError(f"{name} phải là {kinds}; nhận {value!r}")
 
-    def build_api(self, data: Any, name: str = "api") -> ApiConfig:
-        """Dựng ApiConfig từ một mục YAML (khóa `class` thành trường `cls`)."""
-        api = self.section(ApiConfig, data, name, rename={"class": "cls"})
-        self.cast_fields(api, port=int)
-        if "input_field" in api:
-            api["input_field"] = self.field_spec(
-                api["input_field"], f"{name}.input_field"
+    def build_a2a(self, data: Any, name: str = "a2a") -> A2AConfig:
+        """Dựng A2AConfig từ một mục YAML; kiểm khuôn agent_version, khoá."""
+        a2a = self.section(A2AConfig, data, name)
+        self.cast_fields(a2a, max_active_tasks=int, max_output_tokens=int)
+        for key in ("api_keys", "smoke_commands"):
+            raw = a2a.get(key) or ()
+            if isinstance(raw, str) or not all(isinstance(v, str) for v in raw):
+                raise ValueError(f"{name}.{key} phải là danh sách chuỗi")
+            a2a[key] = tuple(v for v in raw if v)
+        version = str(a2a.get("agent_version") or "")
+        if version and not SEMVER.match(version):
+            raise ValueError(
+                f"{name}.agent_version={version!r} phải là semver, vd 1.0.0"
             )
-        return ApiConfig(**api)
+        if short := [k for k in a2a.get("api_keys", ()) if len(k) < 32]:
+            raise ValueError(f"{name}.api_keys: {len(short)} khoá ngắn hơn 32 ký tự")
+        return A2AConfig(**a2a)
 
     def build_agent(self, data: Any, name: str = "agent") -> AgentConfig:
         """Dựng AgentConfig từ một mục YAML (khóa `class` thành trường `cls`)."""

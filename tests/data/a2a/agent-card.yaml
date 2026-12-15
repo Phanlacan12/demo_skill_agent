@@ -1,0 +1,63 @@
+# Phần khai báo card của một skill (a2a/agent-card.yaml trong thư mục skill), dùng cho test.
+# Không có agentCode / agentVersion: định danh do file project của người deploy quyết
+# (AgentCard.compose). Lấy từ agent-urd-sample 0.6.0, chỉ direct (docs/chuan-hoa-a2a.md, Q3).
+name: Kiểm URD theo biểu mẫu (test)
+description: Agent test của skillops theo hợp đồng A2A v1.
+supportedInterfaces:
+  - {url: "", protocolBinding: JSONRPC}
+securitySchemes:
+  arKey: {apiKeySecurityScheme: {location: header, name: X-API-Key}}
+security: [{arKey: []}]
+defaultInputModes: [application/json]
+defaultOutputModes: [application/json]
+skills:
+  - {id: score, name: Kiểm URD theo biểu mẫu, description: Đọc URD và đối chiếu từng mục, tags: [review, urd]}
+capabilities:
+  streaming: false
+  pushNotifications: true
+  extensions:
+    - uri: urn:agent-review:review:v1
+      required: true
+      params:
+        apiVersion: v1
+        providerFeatures: [structured_output]
+        llmAccess:
+          modes: [direct]
+          direct:
+            providerTypes: [anthropic_api, claude_cli]
+            needs: [apiKey, model, baseUrl]
+            credentialEncryption: {alg: RSA-OAEP-256+A256GCM}
+        operations:
+          - name: score
+            outputSlots:
+              - {name: result, maxBytes: 4194304, mediaType: application/json, required: true,
+                 label: Kết luận theo mục, display: table}
+              - {name: artifact-1, maxBytes: 1048576, mediaType: text/markdown, required: false,
+                 label: Báo cáo, display: markdown, fileName: bao-cao.md}
+        limits: {maxActiveTasks: 2, maxRequestBytes: 262144}
+        declaration:
+          declarationSchemaVersion: 1
+          displayName: Kiểm URD theo biểu mẫu (test)
+          integration: {mode: dynamic, code: URDTEST, description: Agent test của skillops}
+          jobTypes:
+            - {code: URD_FORM_REVIEW, name: Kiểm URD theo biểu mẫu, documentType: URD, modes: [review, self_check]}
+          inputs:
+            - {key: urd, label: Tài liệu URD, kind: file, purpose: subject, requirement: required,
+               formats: [docx, md], maxFiles: 1, maxMb: 1, docType: URD}
+            - key: code
+              label: Mã nguồn
+              kind: repo
+              purpose: other
+              requirement: recommended
+              repo: {refs: [ver2], access: [snapshot, pat, upload], maxRepos: 3, maxMb: 2}
+          options:
+            - {key: che-do-ai, label: Cách gửi AI, type: enum, values: [toan-van, theo-muc], default: toan-van,
+               required: false}
+          masking: {by: agent, kinds: [EMAIL, PHONE], description: "Che email, số điện thoại"}
+          outputs:
+            checklist: {criteriaSetId: urd-bieu-mau}
+            artifacts: [{kind: report, formats: [md], releaseDefault: true}]
+          criteriaSets: [{setId: urd-bieu-mau, kind: template, bundled: true}]
+          ai: {askGranularity: criterion, needsTools: false}
+          capabilities: {repoRead: true, rescore: false, publishChecklist: false, selfCheck: true, quotaResume: false}
+          eval: {config: "skillops test"}

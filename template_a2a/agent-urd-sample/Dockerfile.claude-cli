@@ -1,0 +1,13 @@
+# Agent mẫu + Claude Code CLI (chế độ directLlm claude_cli, hợp đồng A2A 1.4.0).
+# CLI lấy từ image gateway (bản native, không cần Node):
+#   docker build -t agent-urd-sample:0.6.0 . && \
+#   docker build -f Dockerfile.claude-cli --build-arg BASE=agent-urd-sample:0.6.0 -t agent-urd-sample:0.6.0 .
+ARG BASE=agent-urd-sample:0.6.0
+ARG CLI_IMAGE=ar-llm-gateway:cli
+FROM ${CLI_IMAGE} AS cli
+FROM ${BASE}
+USER root
+COPY --from=cli /usr/lib/node_modules/@anthropic-ai/claude-code /usr/lib/node_modules/@anthropic-ai/claude-code
+RUN ln -sf /usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude
+ENV HOME=/tmp CLAUDE_CONFIG_DIR=/tmp/.claude
+USER 10001:10001

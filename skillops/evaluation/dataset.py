@@ -119,11 +119,13 @@ class GoldsetLoader(metaclass=Singleton):
     def compose_input(cls, row: Mapping[str, Any], spec: InputFields) -> str:
         """Văn bản đưa cho agent: một cột -> giá trị cột; nhiều cột -> JSON object.
 
-        Dùng chung cho goldset và SkillAPI để lúc eval và lúc chạy API agent nhận
-        cùng một dạng đầu vào.
+        Ô kiểu dict / list (vd lệnh mẫu của eval.mode=a2a) thành JSON.
         """
         if isinstance(spec, str):
-            return str(row[spec])
+            value = row[spec]
+            if isinstance(value, (dict, list)):
+                return json.dumps(value, ensure_ascii=False, default=str)
+            return str(value)
         data = {c: None if cls._missing(row.get(c)) else row.get(c) for c in spec}
         return json.dumps(data, ensure_ascii=False, default=str)
 

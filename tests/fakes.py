@@ -3,12 +3,36 @@
 SkillRegistry (MLflow), Evaluator, các tiến trình API (launcher + HTTP) và đồng hồ.
 """
 
+import copy
+from functools import cache
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+import yaml
 
+from skillops.a2a.card import AgentCard
+from skillops.a2a.envelope import DirectKey, generate_keypair
 from skillops.config import SkillConfig
 from skillops.evaluation import EvalOutcome
+
+DECLARATION = Path(__file__).parent / "data" / "a2a" / "agent-card.yaml"
+
+
+@cache
+def card_key() -> DirectKey:
+    """Khoá agent dùng chung cho card giả (sinh một lần)."""
+    return DirectKey(generate_keypair()[0])
+
+
+def agent_card(code: str, version: str, max_active: int = 2) -> dict:
+    """Card hợp lệ như một tiến trình agent A2A trả ở A1."""
+    decl = copy.deepcopy(yaml.safe_load(DECLARATION.read_text(encoding="utf-8")))
+    card = AgentCard.compose(decl, code, version)
+    card.params["limits"]["maxActiveTasks"] = max_active
+    key = card_key()
+    card = card.with_direct_key(key.key_id, key.public_jwk, cli_available=True)
+    return card.render("http://gw.test:8000/a2a")
 
 
 class VersionFactory:
@@ -33,8 +57,6 @@ class FakeRegistry:
         self.versions = {v.version: v for v in versions}
         self.alias_version = alias_version
         self.pull_dir = pull_dir
-        # câu đầu của goldset trong run eval (ProjectRegistry.eval_inputs)
-        self.eval_texts = []
         self.calls = []
 
     def uri(self, ref=None):
@@ -62,11 +84,6 @@ class FakeRegistry:
         """Như ProjectRegistry.resolve: version nếu có, không thì version mang alias."""
         self.calls.append(("resolve", name, version))
         return self.get(version) if version is not None else self.get_by_alias()
-
-    def eval_inputs(self, sv, limit):
-        """Như ProjectRegistry.eval_inputs: câu đầu của goldset trong run eval."""
-        self.calls.append(("eval_inputs", sv.version, limit))
-        return list(self.eval_texts[:limit])
 
     def pull(self, version):
         """Trả về pull_dir, ghi lại lời gọi."""
@@ -104,16 +121,17 @@ class FakeEvaluator:
 
 
 class FakeCluster:
-    """Các "tiến trình API" giả: thay ProcessLauncher, `client()` trả lời HTTP.
+    """Các "tiến trình agent" giả: thay ProcessLauncher, `client()` trả lời HTTP.
 
     behavior[version] chỉnh cách một version trả lời: "ok" (mặc định), "down"
-    (không mở cổng), "crash" (thoát ngay sau khi bật), "wrong_digest",
-    "smoke_500".
+    (không mở cổng), "crash" (thoát ngay sau khi bật), "wrong_digest", "card_500"
+    (card lỗi), "other_card" (phần khai báo khác: maxActiveTasks khác).
     """
 
-    def __init__(self, digest="abc123def4567890"):
+    def __init__(self, digest="abc123def4567890", agent=("phan-loai-van-ban", "1.0.0")):
         """Chưa có tiến trình nào; pid giả bắt đầu từ 1001."""
         self.digest = digest
+        self.agent = agent
         self.behavior = {}
         self.procs = {}  # pid -> {deploy_id, version, port, running}
         self.calls = []
@@ -167,7 +185,7 @@ class FakeCluster:
         return next((p for p in procs if p["port"] == port and p["running"]), None)
 
     def handler(self, request):
-        """Trả lời /health và /v1/classify thay cho tiến trình ở cổng đích."""
+        """Trả lời /health và card thay cho tiến trình agent ở cổng đích."""
         proc = self._proc_at(request.url.port)
         if proc is None or self.behavior.get(proc["version"]) == "down":
             raise httpx.ConnectError("connection refused", request=request)
@@ -176,16 +194,17 @@ class FakeCluster:
             return httpx.Response(
                 200,
                 json={
+                    "status": "UP",
                     "version": proc["version"],
                     "digest": "ffff" if how == "wrong_digest" else self.digest,
                     "deployment_id": proc["deploy_id"],
                 },
             )
-        if request.url.path == "/v1/classify":
-            if how == "smoke_500":
+        if request.url.path == "/.well-known/agent-card.json":
+            if how == "card_500":
                 return httpx.Response(500, json={"detail": "boom"})
-            body = {"don_vi": "Phòng X", "ly_do": "", "skill_version": proc["version"]}
-            return httpx.Response(200, json=body)
+            other = 9 if how == "other_card" else 2
+            return httpx.Response(200, json=agent_card(*self.agent, max_active=other))
         return httpx.Response(404)
 
     def client(self):

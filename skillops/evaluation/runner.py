@@ -260,9 +260,14 @@ class Evaluator(metaclass=ConfigSingleton):
             import mlflow.langchain
 
             mlflow.langchain.autolog(log_traces=True, silent=True)
+        agent: Any = AgentFactory().build(skill_dir, cfg.agent, cfg.root)
+        if cfg.eval.mode == "a2a":
+            from skillops.evaluation.a2a_eval import A2AEvalAgent
+
+            agent = A2AEvalAgent(agent, skill_dir, cfg.root)
         try:
             rows, metrics = self.score_cases(
-                AgentFactory().build(skill_dir, cfg.agent, cfg.root),
+                agent,
                 self.load_cases(),
                 skill_dir,
                 EvalTracing(cfg.eval, enabled=cfg.eval.trace),
@@ -270,6 +275,8 @@ class Evaluator(metaclass=ConfigSingleton):
         finally:
             if cfg.eval.trace:
                 mlflow.langchain.autolog(disable=True, silent=True)
+            if hasattr(agent, "close"):
+                agent.close()
         mlflow.log_params(
             {
                 **meta.as_params(),

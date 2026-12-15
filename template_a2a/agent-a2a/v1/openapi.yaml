@@ -1,0 +1,429 @@
+openapi: 3.1.0
+info:
+  title: Agent Review — API tích hợp agent A2A
+  version: 1.10.0
+  description: |
+    Hợp đồng tích hợp agent vào nền tảng Agent Review theo **A2A 1.0**, extension `urn:agent-review:review:v1`.
+    Đây là phương án tích hợp chuẩn, thay contract 1.2.
+
+    | # | API | Bên gọi → bên nhận | Auth |
+    |---|---|---|---|
+    | A1 | `GET /.well-known/agent-card.json` | nền tảng → agent | mở |
+    | A0 | `GET /health` | nền tảng, k8s → agent | mở |
+    | A2 | `POST /a2a` · `SendMessage` | nền tảng → agent | `X-API-Key` |
+    | A3 | `POST /a2a` · `GetTask` | nền tảng → agent | `X-API-Key` |
+    | A4 | `POST /a2a` · `CancelTask` | nền tảng → agent | `X-API-Key` |
+    | P3 | webhook `statusUpdate` | agent → nền tảng | Bearer token của task |
+    | E1 | `GET` URL ký sẵn (`ref.url`, `archiveV2.url`) | agent → S3 | URL ký sẵn |
+    | E2 | `PUT` URL ký sẵn (`output.slots[].url`, `errorOutput.url`) | agent → S3 | URL ký sẵn |
+    | B4 | `POST {gatewayUrl}/api/v1/messages` | agent → LLM gateway (cách 1) | Bearer `runToken` — **đặc tả ở hợp đồng LLM gateway** `../../llm-gateway/v1/openapi.yaml` (chuẩn VNPT) |
+    | B5 | API của nhà cung cấp AI (`{baseUrl}/v1/messages`, Claude CLI…) | agent → nhà cung cấp (cách 2) | khoá của kết nối AI, mở từ `directLlm.credential` |
+
+    **Agent cài A0–A4**, gọi P3, E1, E2 và B4 hoặc B5. Mọi schema A2A nằm trong `a2a.schema.json`, kèm cùng thư mục.
+
+    **1.10.0 (12/12/2026, CR-contract-a2a-zip-source-delivery).** Mã nguồn dạng .zip người chạy tải lên; chỉ thêm trường
+    tuỳ chọn và nhánh mới, nghĩa trường cũ giữ nguyên:
+    - `Repository.origin` (`scm` mặc định | `upload`) và `Repository.archiveFormat` (`tar.gz` mặc định | `zip`). `origin: upload`
+      = một tệp .zip người chạy tải lên, nền tảng đã kiểm loại, giới hạn giải nén, quét mã độc rồi giao **nguyên trạng** qua
+      `archiveV2` (`archiveFormat: zip`); chỉ có V2, không có `scmConnectionId`, `refV1`, `commitV1`, `archiveV1`, `refV2`,
+      `cloneUrl`, `credential`, `scm`. `commitV2` là commit người chạy khai (40 / 64 hex), nền tảng chỉ kiểm khuôn.
+    - `scmConnectionId` chỉ bắt buộc khi `origin` ≠ `upload` (vắng `origin` = `scm`, như 1.9.0).
+    - `RunCommand.repositories`: có phần tử `origin: upload` thì mảng chỉ có một phần tử.
+    - `AgentDeclaration.inputs[].repo.access` thêm `upload`. Card không khai `upload` thì nền tảng không bao giờ gửi
+      `origin: upload` cho agent đó.
+    - Agent giải nén phòng thủ: đọc theo thư mục trung tâm, từ chối .zip khi local header khác thư mục trung tâm; từ chối
+      đường dẫn tuyệt đối, ký tự ổ đĩa, `..`, ký tự `\` trong tên, symlink / hardlink, mục mã hóa, hai mục trùng tên (kể cả
+      chỉ khác hoa / thường); tổng giải nén ≤ 1 GB và ≤ 2.000 tệp, đếm byte thật khi giải nén (không tin cỡ khai); vi phạm
+      hoặc .zip hỏng → `failed`, `input_invalid` / `INPUT-004`, `retryable: false`.
+    - Agent 1.9.0 không phải đổi; Agent Card, `protocolVersion` và extension URI giữ nguyên.
+
+    **1.9.0 (12/12/2026, CR-contract-a2a-nq-deviation-types).** Chỉ thêm giá trị enum, giá trị cũ giữ nguyên nghĩa:
+    - `ResultDocument.findings[].deviationType` thêm `version_mismatch` (lệch phiên bản), `missing_in_later_document`
+      (tài liệu trước có, tài liệu sau thiếu — URD có, SRS thiếu), `extra_in_later_document` (tài liệu sau thừa — SRS thừa)
+      cho agent đối chiếu hai tài liệu (NQ).
+    - `ResultDocument.findings[].fixLocation` thêm `approver_confirm` (Người phê duyệt; cặp Ghép chờ xác nhận / Mâu thuẫn).
+    - Nền tảng nhận schema 1.9.0 trước khi agent gửi giá trị mới. Agent 1.8.0 không phải đổi; Agent Card,
+      `protocolVersion` và extension URI giữ nguyên.
+
+    **1.8.0 (11/12/2026, CR-03).** Một thay đổi có trường bắt buộc mới, còn lại là ghi rõ quy tắc:
+    - **`knowledge[]` khuôn tối thiểu đóng băng** (`$defs/KnowledgeItem`): mỗi mục `{type, url, sha256, sizeBytes, expiresAt}`,
+      cả năm trường bắt buộc; `url` là URL ký sẵn chỉ đọc. Thay khuôn `{set, ref}` chưa đóng băng trước đây (theo quyết định
+      chủ dự án CR-03, vẫn ở `v1`). Nội dung, ngữ nghĩa từng loại gói (`type`) chốt ở mốc sau. Agent đóng gói sẵn
+      (`knowledge: []`) không phải đổi.
+    - **Hạn URL ký sẵn** (GET và PUT): cấp lúc giao việc, riêng mỗi lần thử, hết hạn tại `limits.deadline` (mặc định 4 giờ),
+      ≤ 24 giờ sau khi cấp, ≤ 7 ngày (SigV4). URL hết hạn → agent báo `INPUT-003` retryable, nền tảng giao lần thử mới.
+      Bỏ quy tắc cũ "GET ≤ 15 phút, cấp lại bằng task resume".
+    - **Số việc song song:** số lượt giao song song cho một phiên bản agent = min(`RUN_CONCURRENCY` của nền tảng,
+      `limits.maxActiveTasks` của card). `-32005` → nền tảng G2 phiên gateway vừa mở, trả lượt về hàng đợi có lùi thời
+      gian (không phải lỗi). Agent chạy nhiều bản (replica) **phải** dùng chung trạng thái task.
+    - **PAT:** PAT chỉ đọc **của người chạy**, giao theo từng lượt (SRS 3.4 QT-14); hết hiệu lực với agent tại
+      `limits.deadline`. Tài khoản dịch vụ ở mốc sau. Bỏ chữ cũ "tài khoản dịch vụ, không dùng PAT cá nhân".
+    - **Phiên gateway theo lần thử:** `sessionKey = {commandId}-{attempt}` (llm-gateway 1.1.0); mỗi lần thử một `runToken`.
+    - Dọn mô tả cũ trong schema (connector, `agent-llm-gateway`, `TASK-408` / `TASK-422`, `resume: true`, `costCapUsd`
+      bắt buộc với score/rescore, nhãn `operations`). Ví dụ dùng `http://ar-llm-gateway:9311`.
+
+    **1.7.0 (11/12/2026, CR-01) — phần A2A không đổi.** B4 chuyển sang hợp đồng riêng `llm-gateway/v1` 1.0.0 theo chuẩn
+    API VNPT (`ApiResponse<T>`, `transactionId`, SSE chuẩn), gộp với API phiên gateway. Thay đổi trong hợp đồng này chỉ là
+    bổ sung: `wire` / `wires` nhận thêm `vnpt_llm_v1` (gateway nền tảng chỉ phục vụ giá trị này); `anthropic_messages`
+    ngừng dùng cho gateway nền tảng (vẫn hợp lệ về schema). Agent dùng cách 2 (direct) không bị ảnh hưởng.
+
+    Quy tắc chính:
+    - `SendMessage` trả Task `TASK_STATE_SUBMITTED` ngay; công việc chạy nền.
+    - Idempotent theo `message.messageId` (`<commandId>-<attempt>`, `attempt` đếm từ 1). Lần thử mới (`attempt` + 1) có
+      task, webhook token, URL ký sẵn và phiên gateway mới; callback của lần thử cũ sau khi đã giao lần thử mới → nền
+      tảng trả 200 và bỏ qua.
+    - Số lượt song song cho một phiên bản agent = min(`RUN_CONCURRENCY` của nền tảng, `limits.maxActiveTasks` của card);
+      `maxActiveTasks` tính cho cả service, mọi bản chạy cộng lại. Agent chạy > 1 bản **phải** dùng chung trạng thái task
+      (idempotency, `GetTask`, `CancelTask`, đếm việc đang chạy), nếu không thì chạy đúng 1 bản.
+    - Thứ tự khi kết thúc: E2 (`result`, artifact hoặc `error.json`) → P3 `final: true`.
+    - Không log `runToken`, PAT, URL ký sẵn, token webhook, khoá AI, `X-API-Key`.
+    - Dữ liệu: nền tảng giao tài liệu, bản chụp kho **nguyên văn** qua URL ký sẵn (E1), không ẩn hộ; agent kiểm nhãn MẬT,
+      tự ẩn thông tin cá nhân theo `masking` của card trước khi gửi AI; bản đã ẩn không trả về nền tảng. Che dữ liệu cá
+      nhân là **nghĩa vụ của agent** ở cả hai cách gọi LLM: DLP của gateway chỉ chặn thuật ngữ agent khai (G3), không dò
+      dữ liệu cá nhân; cách 2 không có gateway. Kiểm ở bước nghiệm thu agent.
+    - URL ký sẵn (E1, E2): cấp lúc giao, riêng mỗi lần thử, hết hạn tại `limits.deadline` (≤ 24 giờ sau khi cấp).
+
+    **Có dùng LLM không: khai ở `llmAccess.modes`** (1.2.0) — `none` (không dùng: nền tảng không bắt chọn kết nối AI,
+    không mở phiên, lệnh không có `execution` / `directLlm`) · `gateway` · `direct`. Vắng `llmAccess` = `[gateway]`.
+
+    **Gọi LLM: hai cách, không thêm API** (1.1.0; chốt ở 1.5.0)
+
+    | | Cách 1 — qua LLM gateway (`gateway`, mặc định) | Cách 2 — agent tự gọi (`direct`) |
+    |---|---|---|
+    | Ai khai | nền tảng (mặc định) | người tạo agent khai trong card: `llmAccess.modes` có `direct`, `direct.providerTypes`, khoá **công khai** RSA ≥ 3072 bit |
+    | Khoá AI | khoá của kết nối AI người chạy tạo ở Cấu hình AI; nằm ở gateway, agent không thấy | **cùng khoá đó**; nền tảng mã hoá trong phong bì `RSA-OAEP-256+A256GCM` cho khoá công khai của agent |
+    | Lệnh mang | `execution` (`gatewayUrl`, `runToken`, model) | `directLlm` (`providerType`, `model`, `modelAllowlist`, `maxOutputTokens`, `baseUrl`, `dataBoundary`, `connectionId`, `credential`) |
+    | Agent gọi | B4 bằng `runToken` | B5 thẳng nhà cung cấp |
+    | Trần chi phí, DLP, usage | gateway chặn và đếm; agent vẫn báo usage | agent tự giữ `limits.costCapUsd`, tự che dữ liệu, **bắt buộc** báo usage |
+    | Trần lượt gọi AI toàn hệ thống (`AI_CALLS_GLOBAL_MAX`) | gateway áp chung mọi pod (529 khi chạm) | không áp được; agent tự giới hạn lời gọi song song |
+
+    - Model, loại LLM luôn theo kết nối AI người chạy chọn; agent không có khoá riêng.
+    - Agent mở phong bì bằng khoá bí mật của mình, kiểm `commandId`/`agentCode`/`agentVersion`/`exp` trong bản rõ.
+    - Card `[gateway, direct]`: nền tảng giao `directLlm` khi bật `AR_A2A_DIRECT_LLM`, loại kết nối thuộc
+      `providerTypes` và kết nối có khoá; không đủ thì đi gateway. Card chỉ `[direct]`: không đủ → lệnh không có
+      `execution` / `directLlm`, agent báo `invalid_command` kèm `userAction` (vd "Chọn kết nối AI có khoá API").
+
+    **Claude CLI (1.4.0):** `providerTypes` có `claude_cli` thì agent tự chạy Claude Code CLI
+    (`claude -p --output-format json`, không công cụ, không MCP), không qua gateway. Token của kết nối claude_cli đi
+    trong phong bì như khoá API. **1.5.0:** `direct.selfCredential` (agent dùng đăng nhập riêng khi kết nối không lưu
+    token) ngừng dùng, nền tảng bỏ qua; `directLlm.credential` bắt buộc.
+
+    **1.6.0 — B4 có hai dạng, cùng một API** (từ 1.7.0 đặc tả ở `llm-gateway/v1`, dạng sự kiện theo chuẩn VNPT): REST (`stream: false`, mặc định, trả một JSON) và luồng SSE
+    (`stream: true`, `text/event-stream`). Nên dùng SSE khi `max_tokens` > ~4000.
+    Gateway luôn gọi nhà cung cấp bằng luồng khi có thể; nhà cung cấp không có luồng (Claude CLI) → gateway tự phát
+    chuỗi sự kiện từ kết quả. Thêm mã 408 / 415 / 529 (từ 1.7.0: bảng mã ở `llm-gateway/v1`). Cách 2 (direct) không qua gateway:
+    agent tự áp giới hạn tương đương (trần thân gửi, trần kết quả đọc theo khối, số lời gọi song song, thử lại theo
+    `retry-after`, huỷ lời gọi khi task bị huỷ). Agent 1.5.0 không đổi gì vẫn hợp lệ.
+
+    **Usage (để nền tảng tính usage / chi phí)**
+    - `ResultDocument.usage` bắt buộc; `usage.byModel[]` = số **API LLM trả về** ở mỗi lần gọi, cộng theo model
+      (`inputTokens` không gồm cache, `cacheReadTokens`, `cacheCreationTokens`, `outputTokens`, `calls`). Không ước lượng.
+    - Lượt `directLlm`: `byModel` **bắt buộc** (gateway không đếm hộ), kể cả trong `error.json` khi lỗi sau khi đã gọi AI.
+    - Nền tảng tính tiền = `byModel` × bảng giá của kết nối AI; `costUsd` của agent chỉ để tham khảo.
+    - **1.3.0 — mọi nguồn usage đều về sổ của nền tảng, mỗi dòng có định danh.** Agent gửi `usage` **cộng dồn** ở ba chỗ:
+      khe `result`, `error.json` (lỗi / huỷ), và callback đang chạy `statusUpdate.metadata.usage` (lượt `directLlm`:
+      bắt buộc sau mỗi bước có gọi LLM; nền tảng dùng ảnh chụp cuối khi agent chết / bị huỷ / quá hạn).
+    - `byModel[].calls` = lần gọi thành công, `failedCalls` = lần lỗi; `durationMs` = tổng thời gian chờ API;
+      `requestIds` = id API trả về cho từng lần gọi (`msg_…`, `chatcmpl-…`), bắt buộc với `via: direct`.
+    - Gateway đếm độc lập theo phiên (G2 của `llm-gateway/v1`: `byModel` + `requestIds` khi đóng phiên); nền tảng lưu cả
+      hai nguồn, khớp nhau bằng `requestIds`.
+servers:
+  - url: http://agent-xxx-1-0-0:8080
+    description: service của một phiên bản agent (mỗi phiên bản một service)
+tags:
+  - name: Agent
+    description: API agent phải cài
+paths:
+  /.well-known/agent-card.json:
+    get:
+      tags: [Agent]
+      operationId: getAgentCard
+      summary: A1 — Agent Card
+      description: >-
+        Nền tảng đọc khi Kiểm tra, khi Đăng ký và trước mỗi lần giao việc. `supportedInterfaces[0].url` = `<AGENT_PUBLIC_URL>/a2a`.
+        Đổi bất kỳ trường nào phải tăng `version` / `agentVersion`.
+      security: []
+      responses:
+        '200':
+          description: card
+          content:
+            application/json:
+              schema: {$ref: 'a2a.schema.json#/$defs/AgentCard'}
+  /health:
+    get:
+      tags: [Agent]
+      operationId: health
+      summary: A0 — còn sống
+      security: []
+      responses:
+        '200':
+          description: sẵn sàng
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {status: {const: UP}}
+                required: [status]
+  /a2a:
+    post:
+      tags: [Agent]
+      operationId: jsonRpc
+      summary: A2–A4 — JSON-RPC 2.0 (SendMessage, GetTask, CancelTask)
+      description: |
+        - **SendMessage**: nhận lệnh `ar.run.v1` (một data part). Trả Task `SUBMITTED` ngay. Cùng `messageId` → trả task cũ.
+          Sai `agentCode`/`agentVersion` → `-32602`. Đủ `maxActiveTasks` → `-32005`: nền tảng G2 phiên gateway vừa mở cho
+          lượt này, trả lượt về hàng đợi có lùi thời gian và giao lại sau (không phải lỗi, không tăng `attempt`).
+        - **GetTask**: trạng thái hiện tại. Không có task → `-32001`. Nền tảng chỉ gọi khi quá hạn chót mà chưa có callback
+          kết thúc, và để thử khoá (id không tồn tại → HTTP 200 + `-32001` = khoá đúng; HTTP 401 = khoá sai). `-32001` với
+          task nền tảng đã giao = agent đã mất task (vd bản chạy khởi động lại): nền tảng xử lý như lượt không có kết quả.
+        - **CancelTask**: dừng càng sớm càng tốt → `TASK_STATE_CANCELED`, gửi P3 `final: true`.
+      security: [{arKey: []}]
+      parameters:
+        - {name: A2A-Version, in: header, schema: {const: '1.0'}}
+        - {name: A2A-Extensions, in: header, schema: {const: 'urn:agent-review:review:v1'}}
+      requestBody:
+        required: true
+        description: tối đa `limits.maxRequestBytes` của card (mặc định 256 KB)
+        content:
+          application/json:
+            schema: {$ref: 'a2a.schema.json#/$defs/JsonRpcRequest'}
+            examples:
+              SendMessage: {$ref: '#/components/examples/SendMessage'}
+              GetTask:
+                value: {jsonrpc: '2.0', id: rc-1, method: GetTask, params: {id: 7f0c2a1e}}
+              CancelTask:
+                value: {jsonrpc: '2.0', id: cc-1, method: CancelTask, params: {id: 7f0c2a1e}}
+      responses:
+        '200':
+          description: kết quả hoặc lỗi JSON-RPC (lỗi nghiệp vụ luôn HTTP 200)
+          content:
+            application/json:
+              schema: {$ref: 'a2a.schema.json#/$defs/JsonRpcResponse'}
+              examples:
+                submitted:
+                  value: {jsonrpc: '2.0', id: 7536709121192390894-1,
+                          result: {id: 7f0c2a1e, contextId: '7536709121192390894', kind: task,
+                                   status: {state: TASK_STATE_SUBMITTED, timestamp: '2026-12-10T08:30:00Z'}}}
+                busy:
+                  value: {jsonrpc: '2.0', id: 7536709121192390894-1, error: {code: -32005, message: busy}}
+                notFound:
+                  value: {jsonrpc: '2.0', id: rc-1, error: {code: -32001, message: task not found}}
+        '401':
+          description: sai hoặc thiếu X-API-Key
+        '413':
+          description: thân vượt maxRequestBytes
+webhooks:
+  statusUpdate:
+    post:
+      operationId: statusUpdate
+      summary: P3 — callback agent gửi về nền tảng
+      description: |
+        Gửi tới `pushNotificationConfig.url`, `Authorization: Bearer <authentication.credentials>`.
+        - Tiến độ (tuỳ chọn): `TASK_STATE_WORKING` + `metadata.progress`. Mỗi mốc mới đều được ghi; trong một mốc ≤ 1 tin/giây.
+        - Usage cộng dồn (1.3.0): `metadata.usage` — bắt buộc với lượt `directLlm` sau mỗi bước có gọi LLM; số không được giảm.
+        - Kết thúc: `COMPLETED` (sau khi PUT `result`) · `FAILED` (sau khi PUT `error.json`) · `CANCELED`, luôn `final: true`.
+        - Ít nhất một lần: 5xx / lỗi mạng → thử lại (vd 3 lần, giãn 1-3-5 s); 2xx / 4xx → dừng. Gửi lặp an toàn.
+        - Token chỉ hợp lệ với đúng task (đúng lần thử), hết hạn sau hạn chót + 1 giờ. Callback của lần thử cũ sau khi
+          nền tảng đã giao lần thử mới → 200, bỏ qua.
+      security: [{taskToken: []}]
+      requestBody:
+        required: true
+        content:
+          application/a2a+json:
+            schema: {$ref: 'a2a.schema.json#/$defs/StatusUpdateEvent'}
+            examples:
+              progress:
+                value: {statusUpdate: {taskId: 7f0c2a1e, final: false,
+                        status: {state: TASK_STATE_WORKING, timestamp: '2026-12-10T08:31:00Z'},
+                        metadata: {progress: {milestone: scoring_progress, done: 2, total: 9, stepLabel: Đối chiếu mục Phạm vi}}}}
+              progressWithUsage:
+                summary: 1.3.0 — lượt directLlm gửi kèm usage cộng dồn
+                value: {statusUpdate: {taskId: 7f0c2a1e, final: false,
+                        status: {state: TASK_STATE_WORKING, timestamp: '2026-12-10T08:31:40Z'},
+                        metadata: {progress: {milestone: scoring_progress, done: 5, total: 9},
+                                   usage: {inputTokens: 6100, outputTokens: 420, cacheReadTokens: 0, cacheCreationTokens: 0,
+                                           costUsd: 0, calls: 1, failedCalls: 0,
+                                           byModel: [{model: claude-sonnet-5-5, providerType: anthropic_api, via: direct,
+                                                      calls: 1, failedCalls: 0, inputTokens: 6100, outputTokens: 420,
+                                                      durationMs: 18400, requestIds: [msg_01J0A7B8C9D0E1F2G3H4J5K6M7]}]}}}}
+              completed:
+                value: {statusUpdate: {taskId: 7f0c2a1e, final: true,
+                        status: {state: TASK_STATE_COMPLETED, timestamp: '2026-12-10T08:32:19Z'},
+                        metadata: {slotsWritten: [result, artifact-1]}}}
+              failed:
+                value: {statusUpdate: {taskId: 7f0c2a1e, final: true,
+                        status: {state: TASK_STATE_FAILED, timestamp: '2026-12-10T08:31:05Z'}}}
+      responses:
+        '200': {description: đã nhận (kể cả tin lặp / task đã kết thúc — bỏ qua)}
+        '401': {description: token sai hoặc hết hạn — không gửi lại}
+        '404': {description: không có lượt chạy này — không gửi lại}
+        '413': {description: thân > 256 KB}
+  writeSlot:
+    put:
+      operationId: writeSlot
+      summary: E2 — ghi đầu ra lên URL ký sẵn
+      description: |
+        `PUT output.slots[name].url` (khe `result` bắt buộc, `artifact-n` tuỳ chọn) và `PUT errorOutput.url` khi lỗi.
+        Không vượt `maxBytes`. `Content-Type` = `application/json` hoặc `application/yaml` cho `result`;
+        artifact theo `mediaType` của khe.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - {$ref: 'a2a.schema.json#/$defs/ResultDocument'}
+                - {$ref: 'a2a.schema.json#/$defs/ErrorDocument'}
+            examples:
+              result: {$ref: '#/components/examples/Result'}
+              error: {$ref: '#/components/examples/Error'}
+          application/yaml:
+            schema: {$ref: 'a2a.schema.json#/$defs/ResultDocument'}
+          text/markdown:
+            schema: {type: string, description: artifact hiển thị markdown}
+      responses:
+        '200': {description: đã ghi}
+components:
+  securitySchemes:
+    arKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: |
+        Khoá API của **một phiên bản agent** (`agentCode@agentVersion`), bí mật dùng chung giữa nền tảng và phiên bản đó,
+        để agent biết lời gọi `/a2a` là của nền tảng. Không mã hoá dữ liệu, không phải khoá AI.
+        - Đội agent sinh 32 byte ngẫu nhiên (CSPRNG), mã base64url = 43 ký tự; đặt vào secret của agent (vd `AR_API_KEY`).
+          Nền tảng nhận 32–256 ký tự ASCII in được, không khoảng trắng (SRS V1.9 B23), lưu AES-256-GCM, chỉ hiện 4 ký tự cuối.
+        - Agent so bằng phép so thời gian hằng; thiếu / sai → HTTP 401 (thân JSON-RPC `-32001` được phép), không log khoá.
+        - Agent NÊN nhận tối đa hai khoá cùng lúc (hiện tại + sắp dùng) để đổi khoá không gián đoạn.
+        - Thử khoá: `GetTask` với id ngẫu nhiên → HTTP 200 + `-32001` = khoá đúng; HTTP 401 = khoá sai.
+        - Qua ranh giới mạng (ngoài cụm) bắt buộc HTTPS.
+    taskToken: {type: http, scheme: bearer, description: 'pushNotificationConfig.authentication.credentials của task'}
+  examples:
+    SendMessage:
+      summary: lệnh chạy ar.run.v1
+      value:
+        jsonrpc: '2.0'
+        id: 7536709121192390894-1
+        method: SendMessage
+        params:
+          message:
+            messageId: 7536709121192390894-1
+            role: ROLE_USER
+            parts:
+              - mediaType: application/json
+                data:
+                  schema: ar.run.v1
+                  operation: run
+                  agentCode: agent-urd-sample
+                  agentVersion: 0.4.0
+                  correlation: {jobId: T26121000001, commandId: '7536709121192390894', attempt: 1, mode: review,
+                                waybillNo: J-20261210-00001, jobType: URD_FORM_REVIEW}
+                  limits: {deadline: '2026-12-10T09:30:00Z'}
+                  inputs:
+                    - key: urd
+                      files:
+                        - {fileId: F1, name: urd.md, format: md,
+                           ref: {url: 'https://s3.example/ar-originals/T1/F1?X-Amz-Signature=…',
+                                 sha256: 5d41402abc4b2a76b9719d911017c592ae0f8d1e1c4b2a76b9719d911017c592, sizeBytes: 1830}}
+                  repositories:
+                    - {subsystemCode: PH1, scmConnectionId: S1, repositoryPath: nhom/order-svc, commitV2: 3f2a9c0d1e2b3a4f5e6d7c8b9a0f1e2d3c4b5a69,
+                       archiveV2: {url: 'https://s3.example/ar-work/T1/PH1-v2.tar.gz?X-Amz-Signature=…',
+                                   sha256: 9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de}}
+                  options: {che-do-ai: toan-van}
+                  knowledge: []
+                  execution:
+                    gatewayUrl: 'http://ar-llm-gateway:9311'
+                    runToken: rt_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+                    providerType: claude_cli
+                    wire: vnpt_llm_v1
+                    dataBoundary: external_masked
+                    models: {default: claude-sonnet-5-5}
+                    provider: {connectionId: C1, providerType: claude_cli, model: claude-sonnet-5-5, keySource: personal,
+                               region: external_masked}
+                  output:
+                    expiresAt: '2026-12-10T09:30:00Z'
+                    slots:
+                      - {name: result, url: 'https://s3.example/ar-exchange/T1/1/result?X-Amz-Signature=…',
+                         object: {bucket: ar-exchange, key: T1/1/result}, maxBytes: 4194304}
+                      - {name: artifact-1, url: 'https://s3.example/ar-artifacts/T1/1/artifact-1?X-Amz-Signature=…',
+                         object: {bucket: ar-artifacts, key: T1/1/artifact-1}, maxBytes: 1048576, mediaType: text/markdown}
+                  errorOutput: {url: 'https://s3.example/ar-exchange/T1/1/error.json?X-Amz-Signature=…', maxBytes: 65536}
+          configuration:
+            blocking: false
+            pushNotificationConfig:
+              url: 'http://platform:8820/api/v1/a2a/webhook/7536709121192390894'
+              token: tok_xxxxxxxx
+              authentication: {scheme: Bearer, credentials: tok_xxxxxxxx}
+    KnowledgeItem:
+      summary: một mục knowledge[] (1.8.0) — agent nhận gói
+      value:
+        type: checklist
+        url: 'https://s3.example/ar-exchange/knowledge/urd-bieu-mau/7Hk2/checklist.yaml?X-Amz-Signature=…'
+        sha256: 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
+        sizeBytes: 18342
+        expiresAt: '2026-12-10T09:30:00Z'
+    RepositoryPat:
+      summary: một kho giao bằng PAT của người chạy (card repo.access có pat)
+      value:
+        subsystemCode: PH1
+        scmConnectionId: S1
+        repositoryPath: nhom/order-svc
+        commitV2: 3f2a9c0d1e2b3a4f5e6d7c8b9a0f1e2d3c4b5a69
+        cloneUrl: 'https://gitlab.example/nhom/order-svc.git'
+        scm: {provider: gitlab}
+        credential: {kind: pat, secret: '<PAT chỉ đọc của người chạy>', expiresAt: '2026-12-10T09:30:00Z', scopes: [read_repository]}
+    DirectLlm:
+      summary: phần directLlm thay cho execution (chế độ direct)
+      value:
+        providerType: anthropic_api
+        model: claude-sonnet-5-5
+        baseUrl: 'https://api.anthropic.com'
+        dataBoundary: external_masked
+        credential: {keyId: urd-sample-k1, alg: RSA-OAEP-256+A256GCM, ciphertext: 'kq3…base64url…'}
+    Result:
+      summary: khe result (ResultDocument)
+      value:
+        jobId: T26121000001
+        commandId: '7536709121192390894'
+        mode: review
+        usage:
+          inputTokens: 12000
+          outputTokens: 900
+          cacheReadTokens: 0
+          cacheCreationTokens: 1800
+          calls: 1
+          failedCalls: 0
+          costUsd: 0
+          models: [claude-sonnet-5-5]
+          byModel:
+            - {model: claude-sonnet-5-5, providerType: claude_cli, via: gateway, calls: 1, failedCalls: 0,
+               inputTokens: 12000, outputTokens: 900, cacheReadTokens: 0, cacheCreationTokens: 1800,
+               durationMs: 41250, requestIds: [msg_01HZX3K9Q2V7W8Y5T4R3E2D1C0]}
+        items:
+          - criterionCode: BM-02
+            verdict: fail
+            source: ai
+            evidenceGrade: C
+            confidence: 0.6
+            model: claude-sonnet-5-5
+            reason: 'AI: Chưa nêu phần ngoài phạm vi. Luật kết luận đạt: URD có mục "2. Phạm vi".'
+            evidence:
+              - {docRef: URD, location: 'dòng 5 · mục "2. Phạm vi" (cấp 2)', quote: Hệ thống quản lý hồ sơ một cửa., citationValid: true}
+            fixSuggestion: 'Bổ sung danh sách ngoài phạm vi — Khuyến nghị bởi: AI claude-sonnet-5-5, theo hướng dẫn của Biểu mẫu URD 1.1.'
+            redLight: false
+            agentVersion: 0.4.0
+            criteriaSetVersion: '1.1'
+    Error:
+      summary: error.json (ar.error.v1)
+      value:
+        schema: ar.error.v1
+        errorCode: wrong_document_type
+        messageCode: AGT-101
+        stage: read
+        retryable: false
+        deleteOriginal: false
+        detail: Tệp không giống tài liệu URD
+        userAction: {kind: replace_input, actor: runner, inputKey: urd, title: Chọn đúng tài liệu URD,
+                     detail: Chọn đúng tệp URD rồi chạy lại}

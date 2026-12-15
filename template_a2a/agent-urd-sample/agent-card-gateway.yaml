@@ -1,0 +1,79 @@
+# Bản card gateway của agent mẫu: agent-urd-sample-gw 0.6.1 (hợp đồng agent-a2a/v1 1.8.0, llm-gateway/v1 1.2.0).
+# Cùng image, cùng bộ mã với agent-card.yaml; chọn bằng AGENT_CARD_FILE=agent-card-gateway.yaml.
+# Khác agent-card.yaml (agent-urd-sample 0.6.0, chỉ direct, kho bằng PAT) ở ba chỗ, để nghiệm thu nền tảng chạy đủ hai nửa:
+#   - llmAccess.modes: [gateway] + wires: [vnpt_llm_v1] — gọi LLM qua LLM gateway (cách 1), agent không cầm khoá AI;
+#   - repo.access: [snapshot, pat] — nhận bản chụp kho (archiveV2), hoặc tự clone bằng PAT khi nền tảng đặt
+#     AR_REPO_ACCESS=pat (khi đó nền tảng không tải mã kho https hộ agent);
+#   - agentCode / integration.code riêng (agent-urd-sample-gw / URDGW): hai card là hai agent, đăng ký song song được.
+# Lúc chạy agent chỉ điền supportedInterfaces[].url theo AGENT_PUBLIC_URL; mọi trường khác giữ nguyên như tệp này.
+name: Kiểm URD theo biểu mẫu (mẫu A2A, qua LLM gateway)
+description: >-
+  Agent mẫu A2A: kiểm URD theo biểu mẫu — luật kiểm đủ mục, AI (gọi qua LLM gateway của nền tảng bằng run token) đối chiếu
+  nội dung mục với hướng dẫn của biểu mẫu; kho mã chỉ lấy về, không chấm.
+version: 0.6.1
+supportedInterfaces:
+  - {url: "", protocolBinding: JSONRPC}        # điền lúc chạy: ${AGENT_PUBLIC_URL}/a2a
+securitySchemes:
+  arKey: {apiKeySecurityScheme: {location: header, name: X-API-Key}}
+security: [{arKey: []}]
+defaultInputModes: [application/json]
+defaultOutputModes: [application/json]
+skills:
+  - {id: score, name: Kiểm URD theo biểu mẫu, description: Đọc URD và đối chiếu từng mục với biểu mẫu, tags: [review, urd]}
+capabilities:
+  streaming: false
+  pushNotifications: true
+  extensions:
+    - uri: urn:agent-review:review:v1
+      required: true
+      params:
+        apiVersion: v1
+        agentCode: agent-urd-sample-gw
+        providerFeatures: [structured_output, prompt_cache]
+        wires: [vnpt_llm_v1]                           # B4 theo hợp đồng llm-gateway/v1 (chuẩn API VNPT)
+        llmAccess:
+          modes: [gateway]                             # chỉ qua LLM gateway: lệnh mang execution (gatewayUrl, runToken)
+        agentVersion: 0.6.1
+        operations:
+          - name: score
+            outputSlots:
+              - {name: result, maxBytes: 4194304, mediaType: application/json, required: true,
+                 label: Kết luận theo mục biểu mẫu, display: table}
+              - {name: artifact-1, maxBytes: 1048576, mediaType: text/markdown, required: false,
+                 label: Báo cáo kiểm biểu mẫu, display: markdown, fileName: bao-cao-bieu-mau.md}
+        limits: {maxActiveTasks: 2, maxRequestBytes: 262144}   # 1 bản chạy (task giữ trong bộ nhớ)
+        declaration:
+          declarationSchemaVersion: 1
+          agentCode: agent-urd-sample-gw
+          agentVersion: 0.6.1
+          displayName: Kiểm URD theo biểu mẫu (mẫu A2A, qua LLM gateway)
+          integration:
+            mode: dynamic
+            code: URDGW
+            description: Agent mẫu A2A gọi LLM qua LLM gateway — kiểm URD theo biểu mẫu; kho mã chỉ lấy về, không chấm.
+          jobTypes:
+            - {code: URD_FORM_REVIEW, name: Kiểm URD theo biểu mẫu, documentType: URD, modes: [review, self_check]}
+          inputs:
+            - {key: urd, label: Tài liệu URD, kind: file, purpose: subject, requirement: required,
+               formats: [docx, md], maxFiles: 1, maxMb: 50, docType: URD}
+            - {key: bieu-mau, label: Biểu mẫu URD, kind: file, purpose: reference, requirement: recommended,
+               formats: [docx, md], maxFiles: 1, maxMb: 20,
+               description: Không tải thì dùng biểu mẫu URD đóng sẵn trong agent}
+            - key: code
+              label: Mã nguồn
+              kind: repo
+              purpose: other
+              requirement: required
+              description: Agent chỉ lấy kho về đúng commit và báo thành công, không chấm
+              repo: {refs: [ver2], access: [snapshot, pat], maxRepos: 3, maxMb: 1024}
+          options:
+            - {key: che-do-ai, label: Cách gửi AI, type: enum, values: [toan-van, theo-muc], default: toan-van,
+               required: false}         # toan-van: toàn văn + mọi tiêu chí một lần; theo-muc: mỗi mục một lần
+          masking: {by: agent, kinds: [EMAIL, PHONE], description: "Che email, số điện thoại trong trích dẫn"}
+          outputs:
+            checklist: {criteriaSetId: urd-bieu-mau}          # = setId trong bieu-mau-urd.yaml
+            artifacts: [{kind: report, formats: [md], releaseDefault: true}]
+          criteriaSets: [{setId: urd-bieu-mau, kind: template, bundled: true}]
+          ai: {askGranularity: criterion, needsTools: false}    # AI kết luận từng tiêu chí (uỷ quyền), agent parse
+          capabilities: {repoRead: true, rescore: false, publishChecklist: false, selfCheck: true, quotaResume: false}
+          eval: {config: "agent mẫu — luật + AI đối chiếu, không có bộ gold"}

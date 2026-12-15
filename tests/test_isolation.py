@@ -1,4 +1,4 @@
-"""Hai vai trò cô lập: người deploy chỉ cần file project (+ lớp API của mình).
+"""Hai vai trò cô lập: người deploy chỉ cần file project.
 
 Chép riêng thư mục trien-khai/ của ví dụ sang thư mục tạm (không có skillops.yaml,
 goldset, scorer hay skills/ của người phát triển skill) rồi deploy / status / serve
@@ -6,13 +6,12 @@ từ đó. Mọi lần đọc config của skill đều bị chặn để chắc
 """
 
 import shutil
-from types import SimpleNamespace
 
 import pytest
 from fakes import FakeClock, FakeCluster, FakeRegistry, VersionFactory
 from mlflow.exceptions import MlflowException
 
-from skillops.api import SkillAPIFactory
+from skillops.a2a.card import DIGEST_TAG
 from skillops.config import AGENT_TAG, AgentConfig, ConfigLoader
 from skillops.deploy.deployer import Deployer
 from skillops.deploy.deps import DeployDeps
@@ -20,15 +19,20 @@ from skillops.deploy.project import ProjectLoader
 from skillops.deploy.registry import ProjectRegistry
 
 SKILL = "phan-loai-van-ban"
-EVALUATED = {"eval_run_id": "run-9", AGENT_TAG: AgentConfig().to_tag()}
+GROUP = f"{SKILL}@1.0.0"
+EVALUATED = {
+    "eval_run_id": "run-9",
+    AGENT_TAG: AgentConfig().to_tag(),
+    DIGEST_TAG: "d" * 64,
+}
 
 
 @pytest.fixture
 def deploy_dir(tmp_path, monkeypatch):
-    """Chỉ những gì người deploy giữ: file project và lớp API, ở thư mục riêng."""
+    """Chỉ những gì người deploy giữ: các file project, ở thư mục riêng."""
     from conftest import PROJECTS
 
-    for name in ("van-thu.yaml", "thu-nghiem.yaml", "classify_api.py"):
+    for name in ("van-thu.yaml", "thu-nghiem.yaml"):
         shutil.copy(PROJECTS / name, tmp_path / name)
 
     def no_skill_config(*_args, **_kwargs):
@@ -46,7 +50,7 @@ def project(deploy_dir):
 
 
 def test_deploy_with_project_only(project, project_store, deploy_dir):
-    """deploy + status chỉ với file project; API của project nạp từ thư mục đó."""
+    """deploy + status chỉ với file project (định danh agent lấy từ đó)."""
     cluster, clock = FakeCluster(), FakeClock()
     v1 = VersionFactory.make(1, EVALUATED, status="active")
     deps = DeployDeps(
@@ -60,13 +64,11 @@ def test_deploy_with_project_only(project, project_store, deploy_dir):
     deployer = Deployer(project, deps)
     res = deployer.deploy(SKILL)
     assert res.ok and res.version == 1
-    deps.state.skill(SKILL).traffic.heartbeat(res.deploy_id)
+    deps.state.skill(GROUP).traffic.heartbeat(res.deploy_id)
     status = deployer.status()
     assert status["warnings"] == []
-    assert status["skills"][SKILL]["api"] == "classify_api:ClassifyAPI"
-    api_cls = SkillAPIFactory().load_class(project.serve_config(SKILL))
-    assert api_cls.invoke_path == "/v1/classify"
-    assert api_cls.__module__ == "classify_api" and project.root == deploy_dir
+    assert status["skills"][GROUP]["agent"] == GROUP
+    assert project.root == deploy_dir
 
 
 def test_launcher_command_uses_project(project, deploy_dir):
@@ -93,11 +95,10 @@ class StateFor:
 
 # ---------- ProjectRegistry: MLflow của project, không cần config của skill ------
 class FakeClient:
-    """MlflowClient giả: version, alias, run eval và artifact goldset."""
+    """MlflowClient giả: version theo số và theo alias."""
 
-    def __init__(self, dataset_dir):
-        """dataset_dir: thư mục "tải về" của eval/dataset."""
-        self.dataset_dir = dataset_dir
+    def __init__(self):
+        """Chưa có lời gọi nào."""
         self.calls = []
 
     def get_skill_version(self, name, version):
@@ -112,28 +113,11 @@ class FakeClient:
             raise MlflowException("không có alias")
         return VersionFactory.make(2, EVALUATED)
 
-    @staticmethod
-    def get_run(run_id):
-        """Run eval có param eval_input_field."""
-        assert run_id == "run-9"
-        return SimpleNamespace(
-            data=SimpleNamespace(params={"eval_input_field": "text"})
-        )
-
-    def download_artifacts(self, run_id, path, dst):
-        """Trả thư mục goldset đã chuẩn bị."""
-        self.calls.append(("download", run_id, path, dst))
-        return str(self.dataset_dir)
-
 
 @pytest.fixture
-def client(tmp_path):
-    """Client giả với goldset 3 câu trong eval/dataset."""
-    folder = tmp_path / "dataset"
-    folder.mkdir()
-    rows = [f'{{"text": "câu {i}", "label": "x"}}' for i in range(3)]
-    (folder / "eval.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
-    return FakeClient(folder)
+def client():
+    """MlflowClient giả."""
+    return FakeClient()
 
 
 def test_registry_resolves_by_name(project, client):
@@ -152,23 +136,3 @@ def test_registry_missing_alias_is_none(project, client):
 
     staging = replace(project, skills={SKILL: SkillPackaging(alias="staging")})
     assert ProjectRegistry(staging, client=client).resolve(SKILL) is None
-
-
-def test_eval_inputs_from_eval_run(project, client):
-    """Câu smoke test lấy từ goldset đã lưu trong run eval của version."""
-    reg = ProjectRegistry(project, client=client)
-    sv = VersionFactory.make(1, EVALUATED)
-    assert reg.eval_inputs(sv, 2) == ["câu 0", "câu 1"]
-    assert reg.eval_inputs(VersionFactory.make(1), 2) == []  # chưa eval
-    assert reg.eval_inputs(sv, 0) == []
-
-
-def test_eval_inputs_when_artifact_missing(project, client, tmp_path):
-    """Run eval không lưu goldset (log_dataset: false) -> []."""
-    empty = tmp_path / "rong"
-    empty.mkdir()
-    client.dataset_dir = empty
-    sv = VersionFactory.make(1, EVALUATED)
-    assert not ProjectRegistry(project, client=client).eval_inputs(sv, 2)
-    client.dataset_dir = tmp_path / "khong-co"
-    assert not ProjectRegistry(project, client=client).eval_inputs(sv, 2)

@@ -1,168 +1,321 @@
-"""Gateway của project: định tuyến /<skill>/... theo routing trong Redis (fakeredis)."""
+"""Gateway = mặt tiền của agent: BE chỉ thấy MỘT agent (docs/chuan-hoa-a2a.md, mục 2).
+
+Hai bản build A2A thật (A2ACore + app JSON-RPC của skillops) đứng sau gateway; Redis
+giả (fakeredis). BE giả chỉ gọi địa chỉ của gateway và kiểm 8 bất biến I1–I8: card
+và health, xác thực, idempotent theo messageId, affinity task khi đổi bản / canary,
+sức chứa, mã lỗi của hợp đồng. Mọi response và callback được kiểm theo schema.
+"""
+
+import json
 
 import httpx
 import pytest
-import redis
-from conftest import SKILL
+from conftest import A2A_KEY, GROUP, SKILL
+from fakes import agent_card
 from fastapi.testclient import TestClient
 
+from skillops.a2a.card import AgentCard
+from skillops.a2a.core import A2ACore, Outcome, RpcCode, State
+from skillops.a2a.schema import ContractSchema
+from skillops.a2a.server import ServerSettings, create_app
 from skillops.deploy.gateway import Gateway, GatewayApp
+from skillops.deploy.state import DeployStatus
 
-STABLE = ("v1-a", "http://127.0.0.1:8101", 1)
-CANARY = ("v2-b", "http://127.0.0.1:8102", 2)
-P = f"/{SKILL}"  # tiền tố của skill trên gateway
+BASE = f"/{SKILL}/1.0.0"
+AGENT = (SKILL, "1.0.0")
 
 
-class Upstreams:
-    """Hai API giả theo cổng; `down` là tập cổng không kết nối được."""
+class Build:
+    """Một bản build agent A2A thật; task giữ ở SUBMITTED cho tới khi `finish`."""
+
+    def __init__(self, deploy_id, port, version):
+        """Card của agent (cùng khai báo cho mọi bản build), lõi task, app JSON-RPC."""
+        self.deploy_id, self.port, self.version = deploy_id, port, version
+        self.callbacks = []
+        self.pending = []
+        self.core = A2ACore(
+            AgentCard(agent_card(*AGENT)),
+            lambda task: Outcome(True, ("result",)),
+            lambda push: self,
+            start=self.pending.append,
+        )
+        settings = ServerSettings(f"http://127.0.0.1:{port}", (A2A_KEY,))
+        self.client = TestClient(create_app(settings, self.core))
+        self.up = True
+
+    def send(self, body):
+        """Notifier: ghi lại callback."""
+        self.callbacks.append(body)
+
+    def finish(self):
+        """Chạy hết các task đang chờ."""
+        while self.pending:
+            self.pending.pop(0)()
+
+    @property
+    def url(self):
+        """Địa chỉ nội bộ của bản build."""
+        return f"http://127.0.0.1:{self.port}"
+
+
+class Cluster:
+    """Chuyển request httpx của gateway tới đúng bản build theo cổng."""
 
     def __init__(self):
-        """Chưa cổng nào hỏng, chưa nhận request nào."""
-        self.down = set()
-        self.seen = []
+        """Chưa có bản nào."""
+        self.builds = {}
+
+    def add(self, deploy_id, port, version):
+        """Thêm một bản build."""
+        self.builds[port] = Build(deploy_id, port, version)
+        return self.builds[port]
 
     def handler(self, request):
-        """Trả về cổng và body đã nhận; /boom trả 500."""
-        if request.url.port in self.down:
+        """Gửi tới TestClient của bản ở cổng đích; bản đã tắt: lỗi kết nối."""
+        build = self.builds.get(request.url.port)
+        if build is None or not build.up:
             raise httpx.ConnectError("refused", request=request)
-        self.seen.append(
-            (request.url.port, request.url.path, request.headers.get("x-request-id"))
+        r = build.client.request(
+            request.method,
+            request.url.path,
+            content=request.content,
+            headers=dict(request.headers),
         )
-        if request.url.path == "/boom":
-            return httpx.Response(500, json={"detail": "boom"})
-        body = {"port": request.url.port, "body": request.content.decode()}
-        return httpx.Response(200, json=body)
+        return httpx.Response(r.status_code, content=r.content, headers=r.headers)
 
 
 @pytest.fixture
-def upstreams():
-    """API giả phía sau gateway."""
-    return Upstreams()
-
-
-@pytest.fixture(autouse=True)
-def registered(project_store):
-    """Skill ví dụ đã được deploy vào project (gateway nhận /<skill>/...)."""
-    project_store.register(SKILL)
+def cluster():
+    """Các bản build A2A thật."""
+    return Cluster()
 
 
 @pytest.fixture
-def make_client(project, project_store, upstreams):
-    """Dựng TestClient của gateway; rand cố định để chọn canary chắc chắn."""
+def make_gateway(project, project_store, cluster):
+    """Gateway của project; rand cố định để chọn canary có chủ đích."""
 
     def make(rand=0.5):
-        """Gateway với rand trả về giá trị cho trước."""
-        http = httpx.Client(transport=httpx.MockTransport(upstreams.handler))
-        gateway = Gateway(project, state=project_store, http=http, rand=lambda: rand)
-        return TestClient(GatewayApp(project, gateway).build())
+        """TestClient của gateway (BE chỉ gọi tới đây)."""
+        http = httpx.Client(transport=httpx.MockTransport(cluster.handler))
+        gw = Gateway(project, state=project_store, http=http, rand=lambda: rand)
+        return TestClient(GatewayApp(project, gw).build())
 
     return make
 
 
-def test_unknown_skill_returns_404(make_client):
-    """Skill chưa được deploy vào project: 404, kèm danh sách skill của project."""
-    r = make_client().post("/khac/v1/classify", json={"text": "x"})
-    assert r.status_code == 404 and r.json()["skills"] == [P]
-    assert make_client().get("/").status_code == 404
-
-
-def test_no_stable_returns_503(make_client):
-    """Skill có trong project nhưng chưa có bản nào phục vụ: 503."""
-    assert make_client().post(f"{P}/v1/classify", json={"text": "x"}).status_code == 503
-
-
-def test_forwards_to_stable(make_client, store, upstreams):
-    """Chuyển tiếp nguyên query, body, request_id; trả header upstream."""
-    store.set_stable(*STABLE)
-    r = make_client().post(
-        f"{P}/v1/classify?a=1", json={"text": "x"}, headers={"X-Request-ID": "rid-1"}
+def deploy(store, build, role="stable", weight=0):
+    """Ghi bản build vào Redis như deployer: deploy record, routing, card."""
+    store.put_deploy(
+        build.deploy_id,
+        version=build.version,
+        url=build.url,
+        port=build.port,
+        status=DeployStatus.LIVE,
     )
-    assert r.status_code == 200
-    assert r.json() == {"port": 8101, "body": '{"text":"x"}'}
-    assert r.headers["X-Upstream-Deployment"] == "v1-a"
-    assert r.headers["X-Upstream-Version"] == "1"
-    assert r.headers["X-Request-ID"] == "rid-1"
-    assert upstreams.seen == [(8101, "/v1/classify", "rid-1")]  # đã cắt tiền tố
-    assert store.traffic.inflight("v1-a") == 0
-    assert store.traffic.counts("v1-a") == (1, 0)
+    if role == "stable":
+        store.set_stable(build.deploy_id, build.url, build.version)
+    else:
+        store.set_canary(build.deploy_id, build.url, build.version, weight)
+    store.front.set_card(agent_card(*AGENT))
 
 
-@pytest.mark.parametrize(
-    "rand, weight, port",
-    [(0.05, 10, 8102), (0.5, 10, 8101), (0.99, 100, 8102), (0.0, 0, 8101)],
-)
-def test_canary_weight(make_client, store, rand, weight, port):
-    """canary_weight % request đi tới canary."""
-    store.set_stable(*STABLE)
-    store.set_canary(*CANARY, weight)
-    assert make_client(rand).get(f"{P}/health").json()["port"] == port
+@pytest.fixture
+def agent(project_store, store, cluster, make_gateway):
+    """Nhóm phan-loai-van-ban@1.0.0 có bản v1 stable; trả (gateway, v1)."""
+    project_store.register(GROUP)
+    v1 = cluster.add("v1-a", 8101, 1)
+    deploy(store, v1)
+    return make_gateway(), v1
 
 
-def test_switch_takes_effect_on_next_request(make_client, store):
-    """Đổi routing trong Redis: request kế tiếp đi bản mới."""
-    store.set_stable(*STABLE)
-    client = make_client()
-    assert client.get(f"{P}/health").json()["port"] == 8101
-    store.set_stable(*CANARY)
-    assert client.get(f"{P}/health").json()["port"] == 8102
+def rpc(method, params, rid="1"):
+    """Thân JSON-RPC."""
+    return {"jsonrpc": "2.0", "id": rid, "method": method, "params": params}
 
 
-def test_dead_canary_falls_back_to_stable(make_client, store, upstreams):
-    """Canary không kết nối được: thử lại sang stable, lỗi tính cho canary."""
-    store.set_stable(*STABLE)
-    store.set_canary(*CANARY, 100)
-    upstreams.down.add(8102)
-    r = make_client().get(f"{P}/health")
-    assert r.status_code == 200 and r.json()["port"] == 8101
-    assert store.traffic.counts("v2-b") == (1, 1)
-    assert store.traffic.inflight("v2-b") == 0 and store.traffic.inflight("v1-a") == 0
+def send_params(mid="m-1", version="1.0.0"):
+    """params của SendMessage với lệnh ar.run.v1 hợp lệ."""
+    cmd = {
+        "schema": "ar.run.v1",
+        "operation": "run",
+        "agentCode": SKILL,
+        "agentVersion": version,
+        "correlation": {"jobId": "J1", "commandId": "100000000000000101", "attempt": 1},
+        "limits": {"deadline": "2030-01-01T00:00:00Z"},
+        "inputs": [],
+        "output": {
+            "expiresAt": "2030-01-01T00:00:00Z",
+            "slots": [{"name": "result", "url": "http://s3/r", "maxBytes": 1024}],
+        },
+        "errorOutput": {"url": "http://s3/e", "maxBytes": 1024},
+    }
+    return {
+        "message": {
+            "messageId": mid,
+            "role": "ROLE_USER",
+            "parts": [{"mediaType": "application/json", "data": cmd}],
+        },
+        "configuration": {"pushNotificationConfig": {"url": "http://cb", "token": "t"}},
+    }
 
 
-def test_dead_stable_returns_502(make_client, store, upstreams):
-    """Stable không kết nối được và không còn bản nào khác: 502."""
-    store.set_stable(*STABLE)
-    upstreams.down.add(8101)
-    assert make_client().get(f"{P}/health").status_code == 502
+def call(gw, method, params, key=A2A_KEY, path=BASE):
+    """BE gọi /a2a của agent qua gateway; trả (HTTP status, JSON)."""
+    r = gw.post(f"{path}/a2a", json=rpc(method, params), headers={"X-API-Key": key})
+    return r.status_code, r.json()
 
 
-def test_5xx_counted_as_error(make_client, store):
-    """Lỗi 5xx của API được tính là lỗi (đánh giá canary)."""
-    store.set_stable(*STABLE)
-    assert make_client().get(f"{P}/boom").status_code == 500
-    assert store.traffic.counts("v1-a") == (1, 1)
+def check(body):
+    """Response JSON-RPC đúng hợp đồng."""
+    ContractSchema().check("JsonRpcResponse", body)
+    return body
 
 
-def test_uses_last_routing_when_redis_fails(
-    make_client, store, project_store, monkeypatch
-):
-    """Redis lỗi: dùng routing đọc được lần cuối, bỏ qua bộ đếm."""
-    store.set_stable(*STABLE)
-    client = make_client()
-    assert client.get(f"{P}/health").status_code == 200
-
-    def broken(*_args, **_kwargs):
-        """Redis mất kết nối."""
-        raise redis.ConnectionError("down")
-
-    for name in ("hgetall", "incr", "decr"):  # cả danh sách skill lẫn routing
-        monkeypatch.setattr(project_store.r, name, broken)
-    assert client.get(f"{P}/health").json()["port"] == 8101
+# ---------- I1, I2: card + health ----------
+def test_card_and_health_are_the_agent(agent):
+    """Card do gateway trả, interface trỏ về gateway; health UP."""
+    gw, _ = agent
+    card = gw.get(f"{BASE}/.well-known/agent-card.json").json()
+    ContractSchema().check("AgentCard", card)
+    assert card["supportedInterfaces"] == [
+        {"url": f"http://gw.test:8000{BASE}/a2a", "protocolBinding": "JSONRPC"}
+    ]
+    assert gw.get(f"{BASE}/health").json()["status"] == "UP"
+    # bí danh /<skill>/ trỏ agent_version hiện hành của project
+    alias = gw.get(f"/{SKILL}/.well-known/agent-card.json").json()
+    assert alias == card
 
 
-def test_gateway_health(make_client, store):
-    """GET /gateway/health trả routing hiện tại."""
-    store.set_stable(*STABLE)
-    body = make_client().get("/gateway/health").json()
-    assert body["ok"] and body["project"] == "van-thu"
-    assert body["skills"][SKILL]["stable"]["deploy_id"] == "v1-a"
+def test_unknown_agent_and_down_agent(project_store, store, make_gateway):
+    """Agent chưa deploy: 404; nhóm có nhưng không còn bản: health DOWN, -32005."""
+    gw = make_gateway()
+    assert gw.get(f"{BASE}/health").status_code == 404
+    project_store.register(GROUP)
+    store.front.set_card(agent_card(*AGENT))
+    assert gw.get(f"{BASE}/health").status_code == 503
+    status, body = call(gw, "SendMessage", send_params())
+    assert status == 200 and check(body)["error"]["code"] == RpcCode.BUSY
 
 
-def test_two_skills_in_one_project(make_client, store, project_store):
-    """Hai skill cùng project: mỗi tiền tố đi tới API của skill đó."""
-    project_store.register("tom-tat")
-    store.set_stable(*STABLE)
-    project_store.skill("tom-tat").set_stable("v7-c", "http://127.0.0.1:8103", 7)
-    client = make_client()
-    assert client.get(f"{P}/health").json()["port"] == 8101
-    r = client.get("/tom-tat/health")
-    assert r.json()["port"] == 8103 and r.headers["X-Upstream-Version"] == "7"
+# ---------- I3, I8: xác thực, khuôn ----------
+@pytest.mark.parametrize("key", ["", "sai" * 15])
+def test_wrong_key_like_agent(agent, key):
+    """Sai / thiếu X-API-Key: 401 + -32001, như agent mẫu."""
+    status, body = call(agent[0], "GetTask", {"id": "x"}, key=key)
+    assert status == 401 and body["error"]["code"] == RpcCode.TASK_NOT_FOUND
+
+
+def test_protocol_errors_use_contract_codes(agent):
+    """Sai agentVersion -32602; phương thức lạ -32601; thân quá lớn 413."""
+    gw, _ = agent
+    _, body = call(gw, "SendMessage", send_params(version="9.9.9"))
+    assert check(body)["error"]["code"] == RpcCode.INVALID_PARAMS
+    _, body = call(gw, "Ping", {})
+    assert body["error"]["code"] == RpcCode.METHOD_NOT_FOUND
+    big = send_params()
+    big["message"]["parts"][0]["data"]["options"] = {"x": "a" * 300000}
+    assert call(gw, "SendMessage", big)[0] == 413
+
+
+# ---------- I4, I5: một agent dù có nhiều bản build ----------
+def test_tasks_stay_with_their_build_across_switch(agent, store, cluster):
+    """Đổi bản (blue-green): task cũ vẫn ở bản cũ; task mới sang bản mới; BE không
+    thấy gì khác (card giữ nguyên)."""
+    gw, v1 = agent
+    card_before = gw.get(f"{BASE}/.well-known/agent-card.json").content
+    _, body = call(gw, "SendMessage", send_params("m-1"))
+    old_task = check(body)["result"]["id"]
+    assert body["result"]["status"]["state"] == State.SUBMITTED
+
+    v2 = cluster.add("v2-b", 8102, 2)
+    deploy(store, v2)  # mọi task mới sang v2
+    store.update_deploy(v1.deploy_id, status=DeployStatus.DRAINING)
+
+    _, body = call(gw, "SendMessage", send_params("m-2"))
+    new_task = body["result"]["id"]
+    assert v2.core.registry.get(new_task) and not v1.core.registry.get(new_task)
+    # gửi lặp messageId cũ sau khi đổi bản: vẫn đúng task cũ (I4)
+    _, body = call(gw, "SendMessage", send_params("m-1"))
+    assert body["result"]["id"] == old_task
+    # GetTask / CancelTask của task cũ về đúng bản cũ (I5)
+    v1.finish()
+    _, body = call(gw, "GetTask", {"id": old_task})
+    assert check(body)["result"]["status"]["state"] == State.COMPLETED
+    _, body = call(gw, "CancelTask", {"id": new_task})
+    assert body["result"]["status"]["state"] == State.CANCELED
+    assert v2.core.registry.get(new_task).canceled
+    assert gw.get(f"{BASE}/.well-known/agent-card.json").content == card_before
+    for cb in v1.callbacks + v2.callbacks:
+        ContractSchema().check("StatusUpdateEvent", cb)
+
+
+@pytest.fixture
+def canary(project_store, store, cluster):
+    """Nhóm có v1 stable và v2 canary 10%; trả (v1, v2)."""
+    project_store.register(GROUP)
+    v1, v2 = cluster.add("v1-a", 8101, 1), cluster.add("v2-b", 8102, 2)
+    deploy(store, v1)
+    deploy(store, v2, role="canary", weight=10)
+    return v1, v2
+
+
+@pytest.mark.parametrize("rand, expect", [(0.05, "v2-b"), (0.5, "v1-a")])
+def test_canary_splits_only_new_tasks(canary, store, make_gateway, rand, expect):
+    """Canary 10%: task mới chia theo rand; GetTask luôn về bản giữ task."""
+    v1, v2 = canary
+    gw = make_gateway(rand)
+    _, body = call(gw, "SendMessage", send_params())
+    task = body["result"]["id"]
+    owner = next(b for b in (v1, v2) if b.core.registry.get(task))
+    assert owner.deploy_id == expect
+    store.set_canary(None, None, None, 0)  # rút canary: task đã giao vẫn hỏi được
+    _, body = call(gw, "GetTask", {"id": task})
+    assert body["result"]["id"] == task
+
+
+def test_lost_build_means_lost_task(agent):
+    """Bản giữ task đã chết: GetTask -32001 (nền tảng giao lại theo hợp đồng)."""
+    gw, v1 = agent
+    _, body = call(gw, "SendMessage", send_params())
+    task = body["result"]["id"]
+    v1.up = False
+    _, body = call(gw, "GetTask", {"id": task})
+    assert check(body)["error"]["code"] == RpcCode.TASK_NOT_FOUND
+    _, body = call(gw, "GetTask", {"id": "khong-co"})
+    assert body["error"]["code"] == RpcCode.TASK_NOT_FOUND
+
+
+def test_new_task_falls_back_to_stable(project_store, store, cluster, make_gateway):
+    """Canary được chọn nhưng không nối được: thử stable (chưa gửi nên an toàn)."""
+    project_store.register(GROUP)
+    v1, v2 = cluster.add("v1-a", 8101, 1), cluster.add("v2-b", 8102, 2)
+    deploy(store, v1)
+    deploy(store, v2, role="canary", weight=100)
+    v2.up = False
+    gw = make_gateway(0.0)
+    _, body = call(gw, "SendMessage", send_params())
+    assert v1.core.registry.get(body["result"]["id"])
+    req, err = store.traffic.counts("v2-b")
+    assert (req, err) == (1, 1)  # lỗi của canary được đếm (đánh giá canary)
+    v1.up = False
+    _, body = call(gw, "SendMessage", send_params("m-9"))
+    assert body["error"]["code"] == RpcCode.BUSY
+
+
+# ---------- I6: sức chứa ----------
+def test_busy_build_is_busy_agent(agent):
+    """Bản build đủ maxActiveTasks: BE nhận -32005 như từ agent mẫu."""
+    gw, _ = agent
+    for mid in ("a", "b"):
+        assert "result" in call(gw, "SendMessage", send_params(mid))[1]
+    _, body = call(gw, "SendMessage", send_params("c"))
+    assert body["error"]["code"] == RpcCode.BUSY
+
+
+def test_gateway_routes(agent):
+    """/gateway/health liệt kê agent; đường dẫn lạ: 404 kèm danh sách agent."""
+    gw, _ = agent
+    health = gw.get("/gateway/health").json()
+    assert health["ok"] and GROUP in health["agents"]
+    r = gw.get("/khong-co/a2a")
+    assert r.status_code == 404 and json.loads(r.content)["agents"] == [GROUP]

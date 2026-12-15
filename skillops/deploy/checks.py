@@ -1,9 +1,10 @@
 """Các bước kiểm tra bản mới trước khi (và trong lúc) nhận traffic.
 
-wait_healthy  chờ /health trả đúng version + digest như trong Skill Registry
-              (bản đã chấm = bản chạy) và đúng deployment_id
-smoke         gọi thử route gọi skill: skills.<tên>.smoke_texts của project, không
-              có thì vài câu đầu của goldset lưu trong run eval của version
+wait_healthy  chờ /health {status: UP} đúng version + digest như trong Skill
+              Registry (bản đã chấm = bản chạy) và đúng deployment_id
+card          card A2A của bản mới hợp lệ theo hợp đồng, đúng agentCode@agentVersion
+smoke         chạy thử lệnh mẫu skills.<tên>.a2a.smoke_commands qua nền tảng giả
+              (skillops.a2a.smoke): COMPLETED, result đúng schema
 watch_canary  trong mỗi bước canary: tiến trình còn sống, tỉ lệ lỗi dưới ngưỡng
 probe         hỏi /health một bản đang chạy (dùng cho status)
 """
@@ -14,6 +15,8 @@ from typing import Any
 
 import httpx
 
+from skillops.a2a.card import AgentCard
+from skillops.a2a.schema import ContractSchema
 from skillops.deploy.deps import DeployDeps
 from skillops.deploy.project import ProjectConfig
 from skillops.deploy.state import RolloutError, SkillState
@@ -22,7 +25,6 @@ from skillops.utils import LogManager
 log = LogManager().get_logger(__name__)
 
 POLL_S = 0.5
-SMOKE_FALLBACK_TEXT = "ping"
 
 __all__ = ["RolloutChecks", "RolloutError"]
 
@@ -83,7 +85,9 @@ class RolloutChecks:
     def _check_health(
         new: dict[str, str], version: int, digest: str, body: dict[str, Any]
     ) -> None:
-        """/health phải là đúng tiến trình, đúng version và digest."""
+        """/health phải là A0 {status: UP}, đúng tiến trình, version và digest."""
+        if body.get("status") != "UP":
+            raise RolloutError(f"/health của bản mới không UP: {str(body)[:200]}")
         if body.get("deployment_id") != new["id"]:
             raise RolloutError(
                 f"Cổng {new['port']} đang là tiến trình khác "
@@ -100,49 +104,44 @@ class RolloutChecks:
         """Đường dẫn file log của tiến trình (để báo lỗi)."""
         return self.cfg.relpath(self.deps.launcher.log_file(new["id"]))
 
-    # ---------- smoke test ----------
-    def smoke_texts(self, sv: Any) -> list[str]:
-        """Câu gọi thử, tối đa rollout.smoke_samples.
-
-        Thứ tự: skills.<tên>.smoke_texts của project, goldset trong run eval của
-        version `sv`, cuối cùng một câu mẫu.
-        """
-        limit = self.cfg.rollout.smoke_samples
-        if texts := list(self.cfg.packaging(self.name).smoke_texts):
-            return texts[:limit]
-        if texts := self.deps.registry.eval_inputs(sv, limit):
-            return texts
-        log.warning(
-            "deploy.smoke.fallback",
-            "Không có câu smoke test (project hay run eval), dùng một câu mẫu",
-        )
-        return [SMOKE_FALLBACK_TEXT]
-
-    def smoke(self, new: dict[str, str], version: int, sv: Any) -> None:
-        """Gọi thẳng route gọi skill của bản mới (không qua gateway)."""
-        from skillops.api import SkillAPIFactory
-
-        api_cls = SkillAPIFactory().load_class(self.serve)
-        texts = self.smoke_texts(sv)
-        for i, text in enumerate(texts, 1):
-            body = api_cls.smoke_request(self.serve, text)
-            try:
-                r = self.deps.http.post(f"{new['url']}{api_cls.invoke_path}", json=body)
-            except httpx.TransportError as e:
-                raise RolloutError(
-                    f"Smoke test câu {i}: lỗi kết nối {type(e).__name__}"
-                ) from e
-            content_type = r.headers.get("content-type", "")
-            out = r.json() if content_type.startswith("application/json") else None
-            served = (
-                out.get("skill_version", version) if isinstance(out, dict) else None
+    # ---------- card + smoke test ----------
+    def card(self, new: dict[str, str]) -> AgentCard:
+        """Card của bản mới: hợp lệ theo hợp đồng, đúng định danh của project."""
+        try:
+            r = self.deps.http.get(f"{new['url']}/.well-known/agent-card.json")
+        except httpx.TransportError as e:
+            raise RolloutError(f"Không đọc được card: {type(e).__name__}") from e
+        if r.status_code != 200:
+            raise RolloutError(f"Card của bản mới: HTTP {r.status_code}")
+        body = r.json()
+        if errors := ContractSchema().errors("AgentCard", body):
+            raise RolloutError("Card sai hợp đồng A2A: " + "; ".join(errors[:3]))
+        card = AgentCard(body)
+        a2a = self.serve.a2a
+        if (card.code, card.version) != (a2a.agent_code, a2a.agent_version):
+            raise RolloutError(
+                f"Card là {card.code}@{card.version}, project khai {a2a.group}"
             )
-            if r.status_code != 200 or served != version:
-                raise RolloutError(
-                    f"Smoke test câu {i} không đạt: HTTP {r.status_code} "
-                    f"{str(out)[:200]}"
-                )
-        log.info("deploy.smoke.ok", "Smoke test đạt", samples=len(texts))
+        return card
+
+    def smoke(self, new: dict[str, str]) -> None:
+        """Chạy thử lệnh mẫu thẳng vào bản mới (chưa qua gateway)."""
+        from skillops.a2a.smoke import SmokeError, SmokeRunner
+
+        a2a = self.serve.a2a
+        if not a2a.smoke_commands:
+            log.warning(
+                "deploy.smoke.none",
+                "Không có skills.<tên>.a2a.smoke_commands: chỉ kiểm health + card",
+            )
+            return
+        runner = SmokeRunner(a2a, self.cfg.root, self.deps.http)
+        limit = self.cfg.rollout.smoke_samples
+        try:
+            done = runner.run(new["url"], a2a.smoke_commands[:limit])
+        except SmokeError as e:
+            raise RolloutError(f"Smoke test không đạt: {e}") from e
+        log.info("deploy.smoke.ok", "Smoke test đạt", samples=done)
 
     # ---------- canary ----------
     def watch_canary(self, new: dict[str, str], weight: int) -> None:

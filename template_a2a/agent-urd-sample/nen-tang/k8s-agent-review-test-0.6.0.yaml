@@ -1,0 +1,62 @@
+# agent-urd-sample 0.6.0 trên cụm thử nghiệm (namespace agent-review-test, node worker-07).
+# 0.6.0 KHÔNG dùng LLM gateway (card llmAccess.modes: [direct], hợp đồng agent-a2a/v1 1.8.0): agent tự gọi nhà cung cấp
+# AI bằng khoá của kết nối AI người chạy chọn, nền tảng mã hoá giao trong directLlm.credential. Vì vậy:
+#   - nền tảng phải bật AR_A2A_DIRECT_LLM=1 (configmap platform-env), nếu không mọi lượt chạy báo lỗi thiếu kết nối AI;
+#   - agent cần khoá RSA riêng (≥ 3072 bit) trong Secret agent-urd-sample-llm, thiếu thì không khởi động;
+#   - agent cần ra mạng tới nhà cung cấp AI (api.anthropic.com…); image có Claude CLI cho kết nối claude_cli.
+# Không có LLM_GATEWAY_URL, không có đăng nhập Claude riêng (selfCredential ngừng dùng).
+#   kubectl -n agent-review-test create secret generic agent-urd-sample-llm \
+#     --from-file=agent-llm.pem=<khoá bí mật RSA> --dry-run=client -o yaml | kubectl apply -f -
+#   skopeo copy … docker-daemon:localhost:5000/agent-review/agent-urd-sample:0.6.0 \
+#     docker://10.171.132.151:30815/agent-review/agent-urd-sample:0.6.0
+#   kubectl -n agent-review-test apply -f nen-tang/k8s-agent-review-test-0.6.0.yaml
+# Đăng ký trên web: Quản trị agent › Kết nối agent, địa chỉ http://agent-urd-sample-0-6-0:8080.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-urd-sample-0-6-0
+  namespace: agent-review-test
+  labels: {app: agent-urd-sample, version: "0.6.0"}
+spec:
+  replicas: 1                                  # task A2A giữ trong bộ nhớ của pod
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: agent-urd-sample, version: "0.6.0"}}
+  template:
+    metadata:
+      labels: {app: agent-urd-sample, version: "0.6.0"}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: worker-07}
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001,
+                        seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: agent
+          image: localhost:30815/agent-review/agent-urd-sample:0.6.0
+          imagePullPolicy: Always
+          ports: [{containerPort: 8080, name: http}]
+          env:
+            - name: AR_API_KEY
+              valueFrom: {secretKeyRef: {name: agent-review-env, key: A2A_API_KEY}}
+            - {name: AGENT_PUBLIC_URL, value: "http://agent-urd-sample-0-6-0:8080"}
+            - {name: AGENT_LLM_PRIVATE_KEY_FILE, value: /run/secrets/agent-llm.pem}   # mở directLlm.credential
+            - {name: AI_MAX_INPUT_CHARS, value: "0"}                        # gửi nguyên văn, theo ngữ cảnh model
+            - {name: AI_TIMEOUT_S, value: "960"}
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 20}
+          securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: llm-key, mountPath: /run/secrets/agent-llm.pem, subPath: agent-llm.pem, readOnly: true}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 4Gi}}
+        - {name: llm-key, secret: {secretName: agent-urd-sample-llm, defaultMode: 0440}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-urd-sample-0-6-0
+  namespace: agent-review-test
+spec:
+  selector: {app: agent-urd-sample, version: "0.6.0"}
+  ports: [{name: http, port: 8080, targetPort: http}]

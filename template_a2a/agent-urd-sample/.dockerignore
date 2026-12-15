@@ -1,0 +1,10 @@
+# Danh sách cho phép: chỉ những gì image cần
+*
+!app.py
+!agent-card.yaml
+!agent-card-gateway.yaml
+!bieu-mau-urd.yaml
+!requirements.txt
+!urd_agent/**
+**/__pycache__
+**/*.pyc

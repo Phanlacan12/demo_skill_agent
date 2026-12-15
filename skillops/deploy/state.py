@@ -4,12 +4,15 @@ Mỗi project có bảng các skill đã deploy vào nó:
 
     skillops:<project>:skills   hash  tên skill -> JSON (config, uri, thời điểm)
 
-Mỗi skill trong project có tiền tố riêng `skillops:<project>:<tên skill>:`:
+Mỗi nhóm `<skill>@<agentVersion>` có tiền tố riêng `skillops:<project>:<nhóm>:`:
 
-    routing            hash    bản stable/canary nhận traffic, % canary, version trước
+    routing            hash    bản stable/canary nhận task mới, % canary, version trước
+    card               string  card của agent (nhóm <skill>@<agentVersion>)
+    msg:<id>, task:<id> string affinity: messageId / taskId -> deploy_id (TTL)
     deploy:<id>        hash    một tiến trình API: version, digest, url, pid, status
     deploys            set     các deploy_id đã biết
-    alive:<id>         string  heartbeat do chính tiến trình API ghi, tự hết hạn
+    alive:<id>         string  heartbeat do chính tiến trình agent ghi, tự hết hạn
+    tasks:<id>         string  số task (active/completed/failed) trong heartbeat
     inflight:<id>      counter số request gateway đang chuyển tới bản đó (drain)
     req:<id>, err:<id> counter số request / số lỗi qua gateway (đánh giá canary)
     rollout            hash    lần triển khai gần nhất: chiến lược, giai đoạn, lỗi
@@ -139,9 +142,21 @@ class TrafficCounters:
         self.r = r
         self.key = key
 
-    def heartbeat(self, deploy_id: str, ttl: int = HEARTBEAT_TTL_S) -> None:
-        """API báo còn sống: key tự hết hạn sau ttl giây."""
+    def heartbeat(
+        self,
+        deploy_id: str,
+        tasks: dict[str, int] | None = None,
+        ttl: int = HEARTBEAT_TTL_S,
+    ) -> None:
+        """Agent báo còn sống (+ số task theo nhóm): key tự hết hạn sau ttl giây."""
         self.r.set(self.key("alive", deploy_id), SkillState.now_iso(), ex=ttl)
+        if tasks is not None:
+            self.r.set(self.key("tasks", deploy_id), json.dumps(tasks), ex=ttl)
+
+    def tasks(self, deploy_id: str) -> dict[str, int] | None:
+        """Số task agent báo trong heartbeat gần nhất (None nếu đã hết hạn)."""
+        raw = self.r.get(self.key("tasks", deploy_id))
+        return json.loads(raw) if raw else None
 
     def last_heartbeat(self, deploy_id: str) -> str | None:
         """Thời điểm heartbeat gần nhất, None nếu đã hết hạn."""
@@ -169,6 +184,32 @@ class TrafficCounters:
         """(số request, số lỗi) mà gateway đã chuyển tới bản này."""
         req, err = self.r.mget(self.key("req", deploy_id), self.key("err", deploy_id))
         return int(req or 0), int(err or 0)
+
+
+class FrontState:
+    """Phần mặt tiền agent của một nhóm: card, affinity (một phần của SkillState)."""
+
+    def __init__(self, r: Any, key: Callable[..., str]) -> None:
+        """r: client Redis; key: hàm dựng key có tiền tố của SkillState."""
+        self.r = r
+        self.key = key
+
+    def set_card(self, card: dict[str, Any]) -> None:
+        """Card của nhóm (agent mà BE thấy), ghi lúc deploy bản đạt kiểm tra."""
+        self.r.set(self.key("card"), json.dumps(card, ensure_ascii=False))
+
+    def get_card(self) -> dict[str, Any] | None:
+        """Card của nhóm; None nếu chưa deploy bản nào."""
+        raw = self.r.get(self.key("card"))
+        return json.loads(raw) if raw else None
+
+    def set_affinity(self, kind: str, key: str, deploy_id: str, ttl: int) -> None:
+        """`msg:<messageId>` / `task:<taskId>` -> bản đã nhận, tự hết hạn sau ttl."""
+        self.r.set(self.key(kind, key), deploy_id, ex=ttl)
+
+    def get_affinity(self, kind: str, key: str) -> str | None:
+        """Bản đã nhận messageId / task (None nếu không có / đã hết hạn)."""
+        return self.r.get(self.key(kind, key)) if key else None
 
 
 class RedisClients(metaclass=Singleton):
@@ -218,22 +259,23 @@ class StateStore(metaclass=ConfigSingleton):
             self._skills[name] = SkillState(self.r, self.key(name) + ":")
         return self._skills[name]
 
-    def register(self, name: str) -> None:
-        """Ghi skill vào project (gateway bắt đầu nhận /<tên skill>/...)."""
-        serve = self.cfg.serve_config(name)
+    def register(self, group: str) -> None:
+        """Ghi nhóm `<skill>@<agentVersion>` vào project (gateway nhận agent đó)."""
+        skill, _, version = group.partition("@")
         info = {
-            "uri": serve.skill.uri(),
-            "api": serve.api.cls or "skillops.api:SkillAPI",
+            "skill": skill,
+            "agent_version": version,
+            "uri": self.cfg.skill_config(skill).uri(),
             "registered_at": SkillState.now_iso(),
         }
-        self.r.hset(self.key("skills"), name, json.dumps(info, ensure_ascii=False))
+        self.r.hset(self.key("skills"), group, json.dumps(info, ensure_ascii=False))
 
     def unregister(self, name: str) -> None:
         """Bỏ skill khỏi project (gateway trả 404 cho /<tên skill>/...)."""
         self.r.hdel(self.key("skills"), name)
 
     def skills(self) -> dict[str, dict[str, Any]]:
-        """Các skill đã deploy vào project: tên -> {uri, api, registered_at}."""
+        """Các nhóm đã deploy: `<skill>@<agentVersion>` -> {skill, uri, ...}."""
         raw = self.r.hgetall(self.key("skills"))
         return {name: json.loads(info) for name, info in sorted(raw.items())}
 
@@ -259,6 +301,7 @@ class SkillState:
         self.r = r
         self.prefix = prefix
         self.traffic = TrafficCounters(self.r, self.key)
+        self.front = FrontState(self.r, self.key)
 
     @staticmethod
     def now_iso() -> str:

@@ -2,7 +2,7 @@
 
 import fakeredis
 import pytest
-from conftest import PROJECTS, SKILL
+from conftest import GROUP, PROJECTS, SKILL
 
 from skillops.deploy.project import ProjectLoader
 from skillops.deploy.state import (
@@ -18,21 +18,40 @@ from skillops.deploy.state import (
 def test_store_is_config_singleton(project, project_store, store):
     """StateStore(project) ở chỗ khác nhận đúng bản của fixture; key theo project."""
     assert StateStore(project) is project_store
-    assert project_store.skill(SKILL) is store
-    assert store.key("routing") == "skillops:van-thu:phan-loai-van-ban:routing"
+    assert project_store.skill(GROUP) is store
+    assert store.key("routing") == "skillops:van-thu:phan-loai-van-ban@1.0.0:routing"
     assert project_store.ping()
 
 
 def test_register_skill(project_store):
-    """deploy ghi skill vào project (theo tên, không có gì của người dev)."""
+    """deploy ghi nhóm <skill>@<agentVersion> vào project (không có gì của dev)."""
     assert not project_store.skills()
-    project_store.register(SKILL)
-    info = project_store.skills()[SKILL]
+    project_store.register(GROUP)
+    info = project_store.skills()[GROUP]
     assert "config" not in info
     assert info["uri"] == "skills:/phan-loai-van-ban@prod"
-    assert info["api"] == "classify_api:ClassifyAPI"
-    project_store.unregister(SKILL)
+    assert (info["skill"], info["agent_version"]) == (SKILL, "1.0.0")
+    project_store.unregister(GROUP)
     assert not project_store.skills()
+
+
+def test_front_state_card_and_affinity(store):
+    """Card của nhóm và affinity msg: / task: (tự hết hạn)."""
+    assert store.front.get_card() is None
+    store.front.set_card({"name": "agent"})
+    assert store.front.get_card() == {"name": "agent"}
+    store.front.set_affinity("task", "t1", "v2-abc", ttl=60)
+    assert store.front.get_affinity("task", "t1") == "v2-abc"
+    assert store.r.ttl(store.key("task", "t1")) <= 60
+    assert store.front.get_affinity("task", "") is None
+
+
+def test_heartbeat_carries_task_counts(store):
+    """Heartbeat kèm số task (deployer dùng để drain)."""
+    store.traffic.heartbeat("d1")
+    assert store.traffic.tasks("d1") is None
+    store.traffic.heartbeat("d1", {"active": 2, "completed": 5})
+    assert store.traffic.tasks("d1") == {"active": 2, "completed": 5}
 
 
 def test_two_projects_share_one_redis():

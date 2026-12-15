@@ -1,4 +1,4 @@
-"""Deployer: deploy skill vào project -> dựng API mới -> kiểm tra -> chuyển traffic.
+"""Deployer: deploy bản build mới của agent -> kiểm tra -> chuyển task mới -> drain.
 
 Chạy trên Redis giả (fakeredis), launcher + HTTP giả (FakeCluster), đồng hồ giả.
 """
@@ -6,9 +6,10 @@ Chạy trên Redis giả (fakeredis), launcher + HTTP giả (FakeCluster), đồ
 import json
 
 import pytest
-from conftest import PROJECT, SKILL
+from conftest import GROUP, PROJECT, SKILL
 from fakes import FakeClock, FakeCluster, FakeRegistry, VersionFactory
 
+from skillops.a2a.card import DIGEST_TAG
 from skillops.cli import SkillOpsCLI
 from skillops.config import AGENT_TAG, AgentConfig
 from skillops.deploy.deployer import Deployer, RolloutError
@@ -16,8 +17,13 @@ from skillops.deploy.deps import DeployDeps
 from skillops.deploy.project import ProjectLoader
 from skillops.deploy.state import RolloutLocked
 
-# version đã eval chính thức: có metric và agent đã eval (tag `agent`)
-PROD = {"accuracy": "1.0", "valid_json_rate": "1.0", AGENT_TAG: AgentConfig().to_tag()}
+# version đã eval chính thức: có metric, agent đã eval (tag `agent`), khai báo A2A
+PROD = {
+    "accuracy": "1.0",
+    "valid_json_rate": "1.0",
+    AGENT_TAG: AgentConfig().to_tag(),
+    DIGEST_TAG: "d" * 64,
+}
 
 
 @pytest.fixture
@@ -94,16 +100,31 @@ def test_first_deploy(deployer, store, cluster):
 
 
 def test_bluegreen_switch_then_stop_old(deployer, store, registry, cluster):
-    """Blue-green: chuyển 100% sang bản mới, drain rồi tắt bản cũ."""
+    """Blue-green: task mới sang bản mới; bản cũ hết task thì tắt ngay."""
     first = deployer.deploy(SKILL)
     registry.alias_version = 2  # promote v2
-    store.traffic.incr_inflight(first.deploy_id)  # một request đang chạy trên bản cũ
+    store.traffic.heartbeat(first.deploy_id, {"active": 0})
     res = deployer.deploy(SKILL)
     assert res.ok and res.version == 2
     assert stable_version(store) == 2
     assert store.get_routing().previous_version == 1
     assert statuses(store) == {first.deploy_id: "stopped", res.deploy_id: "live"}
-    assert cluster.running_versions() == [2]  # tắt bản cũ sau khi hết giờ drain
+    assert cluster.running_versions() == [2]
+
+
+def test_old_build_keeps_running_tasks(deployer, store, registry, cluster):
+    """Bản cũ còn task (heartbeat): để DRAINING, không giết task; hết task thì reap."""
+    first = deployer.deploy(SKILL)
+    registry.alias_version = 2
+    store.traffic.heartbeat(first.deploy_id, {"active": 1})
+    res = deployer.deploy(SKILL)
+    assert res.ok and stable_version(store) == 2
+    assert statuses(store) == {first.deploy_id: "draining", res.deploy_id: "live"}
+    assert cluster.running_versions() == [1, 2]  # task trên bản cũ vẫn chạy tiếp
+    store.traffic.heartbeat(first.deploy_id, {"active": 0})
+    deployer.status(SKILL)  # status (và deploy) dọn bản DRAINING đã hết task
+    assert statuses(store)[first.deploy_id] == "stopped"
+    assert cluster.running_versions() == [2]
 
 
 def test_same_version_is_noop(deployer, cluster):
@@ -111,7 +132,7 @@ def test_same_version_is_noop(deployer, cluster):
     first = deployer.deploy(SKILL)
     again = deployer.deploy(SKILL)
     assert again.ok and again.deploy_id == first.deploy_id
-    prefix = "skillops:van-thu:phan-loai-van-ban:"
+    prefix = f"skillops:van-thu:{GROUP}:"
     starts = [c for c in cluster.calls if c[0] == "start"]
     assert starts == [("start", SKILL, 1, 8101, prefix)]
 
@@ -122,11 +143,11 @@ def test_same_version_is_noop(deployer, cluster):
         ("down", "không sẵn sàng"),
         ("crash", "đã thoát"),
         ("wrong_digest", "kỳ vọng version=2"),
-        ("smoke_500", "Smoke test"),
+        ("card_500", "Card"),
     ],
 )
 def test_bad_new_version_keeps_old(deployer, store, behavior, reason):
-    """Bản mới hỏng ở health / smoke: tắt bản mới, routing giữ nguyên."""
+    """Bản mới hỏng ở health / card: tắt bản mới, routing giữ nguyên."""
     cluster = deployer.deps.launcher
     first = deployer.deploy(SKILL)
     deployer.deps.registry.alias_version = 2
@@ -236,12 +257,36 @@ def test_invalid_strategy(deployer):
 
 
 def test_first_deploy_registers_skill(deployer, project_store):
-    """Deploy thành công thì skill vào project: gateway nhận /<tên skill>/..."""
+    """Deploy thành công: nhóm vào project, card của nhóm ghi vào Redis (gateway)."""
     assert not project_store.skills()
     deployer.deploy(SKILL)
-    info = project_store.skills()[SKILL]
-    assert info["uri"] == "skills:/phan-loai-van-ban@prod"
-    assert info["api"] == "classify_api:ClassifyAPI" and "config" not in info
+    info = project_store.skills()[GROUP]
+    assert info["uri"] == "skills:/phan-loai-van-ban@prod" and "config" not in info
+    card = project_store.skill(GROUP).front.get_card()
+    params = card["capabilities"]["extensions"][0]["params"]
+    assert (params["agentCode"], params["agentVersion"]) == (SKILL, "1.0.0")
+
+
+def test_declaration_change_needs_new_agent_version(deployer, store, registry, cluster):
+    """Bản build mới có phần khai báo khác nhóm đang chạy: từ chối, bản cũ giữ."""
+    deployer.deploy(SKILL)
+    registry.alias_version = 2
+    cluster.behavior[2] = "other_card"
+    res = deployer.deploy(SKILL)
+    assert (
+        not res.ok and "tăng skills.phan-loai-van-ban.a2a.agent_version" in res.message
+    )
+    assert stable_version(store) == 1
+
+
+def test_version_without_declaration_is_refused(deployer, registry, cluster):
+    """Version không có a2a/agent-card.yaml (thiếu tag): không dựng tiến trình nào."""
+    registry.versions[4] = VersionFactory.make(
+        4, {k: v for k, v in PROD.items() if k != DIGEST_TAG}
+    )
+    with pytest.raises(RolloutError, match="a2a/agent-card.yaml"):
+        deployer.deploy(SKILL, version=4)
+    assert not [c for c in cluster.calls if c[0] == "start"]
 
 
 def test_failed_first_deploy_not_registered(deployer, project_store, cluster):
@@ -254,17 +299,15 @@ def test_failed_first_deploy_not_registered(deployer, project_store, cluster):
 def test_status(deployer, store, registry, cluster):
     """status: routing, API đang chạy, cảnh báo khi API chết / lệch alias."""
     assert deployer.status()["skills"] == {}  # project chưa có skill nào
-    one = deployer.status(SKILL)["skills"][SKILL]
+    one = deployer.status(SKILL)["skills"][GROUP]
     assert "Chưa có bản nào nhận traffic" in one["warnings"][0]
     first = deployer.deploy(SKILL)
     store.traffic.heartbeat(first.deploy_id)
     st = deployer.status()  # cả project: chỉ cần file project
     assert st["project"] == "van-thu" and st["warnings"] == []
-    sk = st["skills"][SKILL]
-    assert (
-        sk["route"] == f"/{SKILL}" and sk["skill"] == "skills:/phan-loai-van-ban@prod"
-    )
-    assert sk["api"] == "classify_api:ClassifyAPI"
+    sk = st["skills"][GROUP]
+    assert sk["agent_url"] == f"http://gw.test:8000/{SKILL}/1.0.0"
+    assert sk["skill"] == "skills:/phan-loai-van-ban@prod" and sk["agent"] == GROUP
     assert sk["prod_version"] == 1 and sk["routing"]["stable"]["version"] == 1
     [d] = sk["deployments"]
     assert d["status"] == "live" and d["health"]["ok"]
@@ -273,7 +316,7 @@ def test_status(deployer, store, registry, cluster):
     registry.alias_version = 2  # promote nhưng chưa deploy
     cluster.procs[int(d["pid"])]["running"] = False  # API chết
     warnings = deployer.status()["warnings"]
-    assert any(w.startswith(f"{SKILL}: ") for w in warnings)
+    assert any(w.startswith(f"{GROUP}: ") for w in warnings)
     assert any("không trả lời /health" in w for w in warnings)
     assert any("@prod là v2 nhưng đang phục vụ v1" in w for w in warnings)
 
@@ -287,7 +330,7 @@ def test_status_when_mlflow_down(deployer, registry):
         raise OSError("connection refused")
 
     registry.resolve = down
-    sk = deployer.status()["skills"][SKILL]
+    sk = deployer.status()["skills"][GROUP]
     assert sk["prod_version"] is None and sk["routing"]["stable"]["version"] == 1
 
 
@@ -299,23 +342,11 @@ def test_deploy_needs_official_eval(deployer, registry, cluster):
     assert not [c for c in cluster.calls if c[0] == "start"]
 
 
-def test_smoke_texts_order(deployer, registry, project):
-    """Câu smoke: smoke_texts của project, không có thì goldset của run eval."""
-    checks = deployer.skill(SKILL).checks
-    sv = registry.get(1)
-    assert checks.smoke_texts(sv) == list(project.packaging(SKILL).smoke_texts)
-    other = deployer.skill("skill-khac").checks  # không khai báo trong project
-    registry.eval_texts = ["a", "b", "c", "d"]
-    assert other.smoke_texts(sv) == ["a", "b", "c"]  # rollout.smoke_samples = 3
-    registry.eval_texts = []
-    assert other.smoke_texts(sv) == ["ping"]
-
-
 def test_undeploy(deployer, store, project_store, cluster):
     """undeploy: tắt mọi API, xóa routing, gỡ skill khỏi project."""
     deployer.deploy(SKILL)
     stopped = deployer.undeploy()
-    assert list(stopped) == [SKILL] and len(stopped[SKILL]) == 1
+    assert list(stopped) == [GROUP] and len(stopped[GROUP]) == 1
     assert store.get_routing().stable is None
     assert cluster.running_versions() == [] and not project_store.skills()
 
@@ -353,11 +384,11 @@ def test_cli_deploy_status_undeploy(capsys):
     assert code == 0 and out["ok"]
     assert (out["project"], out["skill"], out["version"]) == ("van-thu", SKILL, 1)
     code, out = run_cli(capsys, *project, "status")
-    assert code == 0 and list(out["skills"]) == [SKILL]
+    assert code == 0 and list(out["skills"]) == [GROUP]
     code, out = run_cli(capsys, *project, "status", "--skill", SKILL)
-    assert code == 0 and out["skills"][SKILL]["prod_version"] == 1
+    assert code == 0 and out["skills"][GROUP]["prod_version"] == 1
     code, out = run_cli(capsys, *project, "undeploy")
-    assert code == 0 and list(out["stopped"]) == [SKILL]
+    assert code == 0 and list(out["stopped"]) == [GROUP]
     code, out = run_cli(capsys, *project, "status")
     assert out["skills"] == {}
 

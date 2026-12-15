@@ -1,7 +1,8 @@
-# Project "van-thu" của NGƯỜI DEPLOY: gateway riêng ở cổng 8000.
+# Project "van-thu" của NGƯỜI DEPLOY: gateway riêng ở cổng 8000, là mặt tiền A2A của agent.
 # File này đủ để deploy: không cần skillops.yaml, goldset hay scorer của người phát triển skill.
 # Skill lấy từ MLflow theo tên + version; agent đã eval nằm trong tag của version.
-#   skillops --project van-thu.yaml gateway                                  # client gọi /<tên skill>/...
+# BE đăng ký agent ở <gateway.public_url>/<skill>/<agent_version>/ (docs/chuan-hoa-a2a.md, mục 2).
+#   skillops --project van-thu.yaml gateway
 #   skillops --project van-thu.yaml deploy --skill phan-loai-van-ban         # mặc định version mang @prod
 #   skillops --project van-thu.yaml status | rollback --skill ... | undeploy
 # ${VAR:-mặc định} lấy từ biến môi trường hoặc .env. Đường dẫn tương đối tính theo thư mục chứa file này.
@@ -17,6 +18,7 @@ redis_url: ${REDIS_URL:-redis://localhost:6379/0}
 gateway:
   host: 0.0.0.0
   port: 8000                   # mỗi project một cổng gateway
+  public_url: ${GATEWAY_PUBLIC_URL:-}   # địa chỉ BE gọi (ghi vào card); trống: http://localhost:8000
 
 api_port_range: 8101-8199      # cổng cho các tiến trình API của project, chỉ mở 127.0.0.1;
                                # các project chạy cùng máy nên dùng dải không chồng nhau
@@ -33,17 +35,17 @@ rollout:
   drain_timeout_s: 30          # chờ request đang chạy trên bản cũ xong rồi tắt
   request_timeout_s: 120       # timeout mỗi request smoke test; agent Claude CLI mất vài lượt claude -p
 
-# Cách đóng gói từng skill thành API trong project này. Skill không khai báo: API gốc /v1/invoke.
+# Agent A2A của từng skill trong project (BE thấy một agent cho mỗi agent_version).
 skills:
   phan-loai-van-ban:
     alias: prod                # version được deploy khi không chỉ --version
-    api:
-      class: "classify_api:ClassifyAPI"   # classify_api.py cạnh file này: POST /v1/classify
-      input_field: text
-    # model: anthropic:claude-sonnet-4-5  # thay model đã eval (vd key / provider của prod); bỏ trống: giữ nguyên
-    smoke_texts:               # câu gọi thử bản mới; bỏ trống: lấy từ goldset trong run eval
-      - "Báo cáo sự cố phần mềm eOffice không gửi được văn bản"
-      - "Đề nghị thanh toán kinh phí tổ chức hội thảo quý IV"
+    a2a:
+      agent_code: phan-loai-van-ban
+      agent_version: 1.0.0     # đổi a2a/agent-card.yaml của skill -> tăng, BE đăng ký lại
+      max_active_tasks: 2      # sức chứa của agent (mỗi bản build nhận tối đa ngần này)
+      api_keys: ["${A2A_KEY:-}", "${A2A_KEY_OLD:-}"]          # X-API-Key (≥ 32 ký tự), 2 khoá khi xoay
+      private_key_file: ${AGENT_LLM_PRIVATE_KEY_FILE:-}   # khoá RSA mở directLlm.credential
+      smoke_commands: []       # lệnh mẫu (YAML) chạy thử bản mới; trống: chỉ kiểm health + card
 
 log:
   level: ${LOG_LEVEL:-INFO}

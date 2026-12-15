@@ -1,5 +1,7 @@
 """Dựng deepagent từ một thư mục skill."""
 
+from __future__ import annotations
+
 import asyncio
 import hashlib
 import importlib.util
@@ -17,7 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 from deepagents import create_deep_agent
@@ -28,6 +30,9 @@ from langchain_core.messages import ToolMessage
 
 from skillops.config import API_MODEL, CLAUDE_CLI_MODEL, OFFLINE_MODEL, AgentConfig
 from skillops.utils import LogManager, Singleton, StructLogger
+
+if TYPE_CHECKING:
+    from skillops.a2a.runtime import ReviewResult, RunContext
 
 log = LogManager().get_logger(__name__)
 
@@ -448,6 +453,18 @@ class BaseAgent(ABC):
     def predict(self, text: str) -> dict[str, Any] | str | Prediction:
         """Trả lời một input: dict (JSON), str (câu trả lời) hoặc Prediction."""
 
+    def review(self, ctx: RunContext) -> ReviewResult:
+        """Chấm một lượt A2A (docs/chuan-hoa-a2a.md, H4); TaskExecutor lo phần còn lại.
+
+        Mặc định (cầu nối cho agent chỉ có predict): gửi mô tả lượt
+        (`task_prompt`) cho predict, lấy `items` / `findings` trong JSON trả về.
+        """
+        from skillops.a2a.runtime import ReviewResult, task_prompt
+
+        pred = self.predict(task_prompt(ctx, ctx.work))
+        value = pred.value if isinstance(pred, Prediction) else pred
+        return ReviewResult.parse(value)
+
     # ---------- base (FINAL) ----------
     def invoke(self, text: str) -> AgentResult:
         """Gọi predict, đo thời gian, dựng AgentResult và ghi log."""
@@ -552,19 +569,8 @@ class SkillAgent(BaseAgent):
         super().__init__(skill_dir, config, root)
         self.spec = SkillSpec.load(self.skill_dir)
         tmp = Path(tempfile.mkdtemp(prefix="skillroot_"))
-        shutil.copytree(self.skill_dir, tmp / "skills" / self.skill_dir.name)
         self.model = self.create_model()
-        self.graph = create_deep_agent(
-            model=self.model,
-            system_prompt=self.config.system_prompt,
-            backend=SkillScriptBackend(
-                root_dir=tmp, timeout=self.config.script_timeout_s
-            ),
-            skills=["/skills/"],
-            middleware=(
-                [AllowedToolsMiddleware(self.spec.tools)] if self.spec.tools else []
-            ),
-        )
+        self.graph = self.build_graph(tmp, self.model)
         log.debug(
             "agent.build",
             "Đã dựng agent",
@@ -587,9 +593,27 @@ class SkillAgent(BaseAgent):
     def create_model(self) -> Any:
         """Chat model (hoặc tên model LangChain) cho create_deep_agent."""
 
-    def predict(self, text: str) -> Prediction:
-        """Chạy deepagent, trả câu trả lời cuối cùng và số message."""
-        out = self.graph.invoke({"messages": [{"role": "user", "content": text}]})
+    def build_graph(self, root: Path, model: Any) -> Any:
+        """Deepagent trên sandbox gốc `root` (skill chép vào root/skills/)."""
+        target = root / "skills" / self.skill_dir.name
+        if not target.exists():
+            shutil.copytree(self.skill_dir, target)
+        return create_deep_agent(
+            model=model,
+            system_prompt=self.config.system_prompt,
+            backend=SkillScriptBackend(
+                root_dir=root, timeout=self.config.script_timeout_s
+            ),
+            skills=["/skills/"],
+            middleware=(
+                [AllowedToolsMiddleware(self.spec.tools)] if self.spec.tools else []
+            ),
+        )
+
+    @staticmethod
+    def run_graph(graph: Any, text: str) -> Prediction:
+        """Chạy deepagent một lượt, trả câu trả lời cuối cùng và số message."""
+        out = graph.invoke({"messages": [{"role": "user", "content": text}]})
         content = out["messages"][-1].content
         content = (
             content
@@ -597,6 +621,20 @@ class SkillAgent(BaseAgent):
             else "".join(b.get("text", "") for b in content)
         )
         return Prediction(content, len(out["messages"]))
+
+    def predict(self, text: str) -> Prediction:
+        """Chạy deepagent, trả câu trả lời cuối cùng và số message."""
+        return self.run_graph(self.graph, text)
+
+    def review(self, ctx: RunContext) -> ReviewResult:
+        """Một lượt A2A: deepagent riêng của lượt, sandbox gốc = thư mục tạm của lượt
+        (/skills, /inputs, /repos), model = LLM của lượt (directLlm)."""
+        from skillops.a2a.runtime import ReviewResult, task_prompt
+
+        prompt = task_prompt(ctx, Path("/"))  # đường dẫn ảo của sandbox
+        graph = self.build_graph(ctx.work, ctx.llm)
+        pred = self.run_graph(graph, prompt)
+        return ReviewResult.parse(AgentResult.parse_json(str(pred.value)))
 
 
 class ApiSkillAgent(SkillAgent):

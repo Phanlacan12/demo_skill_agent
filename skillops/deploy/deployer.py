@@ -1,20 +1,22 @@
-"""Triển khai bản mới không gián đoạn: dựng API mới, kiểm tra, chuyển traffic, tắt cũ.
+"""Triển khai bản build mới của một agent không gián đoạn (docs/chuan-hoa-a2a.md).
 
-    launch   bật tiến trình API mới ghim đúng version (ProcessLauncher)
-    health   chờ /health trả đúng version + digest như trong Skill Registry
-    smoke    gọi thử route gọi skill (smoke_texts của project / goldset của run eval)
-    switch   bluegreen: chuyển 100% một lần | canary: tăng dần theo canary.steps,
-             lỗi vượt ngưỡng thì rút lại
-    drain    rút bản cũ khỏi routing, chờ request đang chạy về 0 (drain_timeout_s)
-    stop     tắt tiến trình API cũ
+Mỗi agent mà BE thấy là một nhóm `<skill>@<agentVersion>` trên gateway; các bước
+diễn ra bên trong nhóm, BE không thấy:
+
+    launch   bật tiến trình agent mới ghim đúng version (ProcessLauncher)
+    health   chờ /health {status: UP} đúng version + digest như trong Skill Registry
+    smoke    card hợp lệ, cùng khai báo với nhóm; chạy thử lệnh mẫu (smoke_commands)
+    switch   bluegreen: mọi task mới sang bản mới | canary: tăng dần theo
+             canary.steps, lỗi vượt ngưỡng thì rút lại; ghi card của nhóm
+    drain    bản cũ không nhận task mới, vẫn trả lời GetTask / CancelTask; chờ số
+             task đang chạy về 0 (drain_timeout_s), quá hạn thì để DRAINING
+    stop     tắt bản cũ khi hết task (`reap` dọn các bản DRAINING về sau)
 
 Hỏng ở launch / health / smoke / canary: tắt bản mới, routing GIỮ NGUYÊN, bản cũ
-tiếp tục phục vụ. Mọi trạng thái nằm trong Redis của project (StateStore). Deploy
-thành công thì skill được đăng ký vào project: gateway của project nhận
-/<tên skill>/...
+tiếp tục phục vụ. Mọi trạng thái nằm trong Redis của project (StateStore).
 
 Chỉ cần config của project + tên skill: version lấy từ MLflow (alias hoặc
---version), agent đã eval nằm trong tag của version, lớp API do project khai báo.
+--version), agent đã eval nằm trong tag của version, định danh ở skills.<tên>.a2a.
 
     from skillops.deploy.deployer import Deployer
 
@@ -27,11 +29,12 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from skillops.a2a.card import DIGEST_TAG, AgentCard
 from skillops.config import AGENT_TAG
 from skillops.deploy.checks import RolloutChecks
 from skillops.deploy.deps import DeployDeps
 from skillops.deploy.project import ProjectConfig, RolloutStrategy
-from skillops.deploy.state import DeployStatus, RolloutError
+from skillops.deploy.state import DeployStatus, RolloutError, SkillState
 from skillops.utils import ConfigSingleton, LogManager
 
 log = LogManager().get_logger(__name__)
@@ -94,15 +97,26 @@ class Deployer(metaclass=ConfigSingleton):
         return self.skill(name).rollback(strategy)
 
     def names(self, name: str | None) -> list[str]:
-        """Tên skill cần xử lý: skill được chỉ định, không thì mọi skill của project."""
-        return [name] if name else list(self.deps.state.skills())
+        """Các nhóm `<skill>@<agentVersion>` cần xử lý.
+
+        name có `@`: đúng nhóm đó; tên skill: mọi nhóm của skill (kèm nhóm hiện hành
+        trong project); bỏ trống: mọi nhóm của project.
+        """
+        groups = list(self.deps.state.skills())
+        if not name:
+            return groups
+        if "@" in name:
+            return [name]
+        mine = [g for g in groups if g.split("@", 1)[0] == name]
+        current = self.cfg.group(name)
+        return mine if current in mine else [*mine, current]
 
     def undeploy(self, name: str | None = None) -> dict[str, list[str]]:
-        """Tắt API và gỡ skill khỏi project (bỏ trống: mọi skill của project)."""
+        """Tắt agent và gỡ khỏi project (skill, `skill@version`, bỏ trống: tất cả)."""
         return {n: self._undeploy(n) for n in self.names(name)}
 
     def _undeploy(self, name: str) -> list[str]:
-        """Tắt mọi API của một skill, xóa routing, gỡ khỏi project."""
+        """Tắt mọi bản của một nhóm, xóa routing, gỡ khỏi gateway."""
         store = self.deps.state
         state = store.skill(name)
         with state.rollout_lock(60):
@@ -125,13 +139,18 @@ class Deployer(metaclass=ConfigSingleton):
         from skillops.deploy.status import StatusReport
 
         skills = {}
-        for n in self.names(name):
-            state = self.deps.state.skill(n)
-            report = StatusReport(self.cfg, n, self.deps, state).build(history)
-            skills[n] = {"route": f"/{n}", **report}
+        for group in self.names(name):
+            state = self.deps.state.skill(group)
+            reap(self.deps, state)
+            skill, _, version = group.partition("@")
+            report = StatusReport(self.cfg, skill, self.deps, state).build(history)
+            skills[group] = {
+                "agent_url": f"{self.cfg.public_url}/{skill}/{version}",
+                **report,
+            }
         return {
             "project": self.cfg.project,
-            "gateway": self.cfg.gateway_url,
+            "gateway": self.cfg.public_url,
             "skills": skills,
             "warnings": [
                 f"{n}: {w}" for n, st in skills.items() for w in st["warnings"]
@@ -151,8 +170,10 @@ class SkillRollout:
         self.deps = deps
         self.name = cfg.check_skill_name(name)
         self.skill = cfg.skill_config(self.name)
-        self.state = deps.state.skill(self.name)
+        self.group = cfg.group(self.name)
+        self.state = deps.state.skill(self.group)
         self.checks = RolloutChecks(cfg, deps, self.name, self.state)
+        self.new_card: AgentCard | None = None
 
     # ================= triển khai =================
     def deploy(
@@ -173,6 +194,16 @@ class SkillRollout:
                 f"{AGENT_TAG}): người phát triển chạy skillops eval --version "
                 f"{target_version}"
             )
+        if DIGEST_TAG not in target.tags:
+            raise RolloutError(
+                f"{self.skill.uri(target_version)} không có a2a/agent-card.yaml "
+                "(thiếu tag declaration_digest): chưa chạy được thành agent A2A"
+            )
+        try:
+            self.cfg.a2a(self.name).require_deployable(f"skills.{self.name}.a2a")
+        except ValueError as e:
+            raise RolloutError(str(e)) from None
+        reap(self.deps, self.state)
         with (
             state.rollout_lock(self._lock_ttl()),
             LogManager.bind_context(
@@ -190,7 +221,7 @@ class SkillRollout:
                     "Bản này đang phục vụ rồi, không làm gì",
                     deploy_id=old["id"],
                 )
-                self.deps.state.register(self.name)
+                self.deps.state.register(self.group)
                 return self._result(True, target_version, old["id"], "đang phục vụ sẵn")
             if strategy == RolloutStrategy.CANARY and not old_ok:
                 # chưa có bản cũ, hoặc bản cũ đã chết: chia traffic chỉ sinh lỗi
@@ -277,7 +308,7 @@ class SkillRollout:
                 self._abort(new, e)
                 raise
             self._switch(new, version)
-            self.deps.state.register(self.name)
+            self.deps.state.register(self.group)
             if old:
                 self._phase("drain")
                 self._retire(old)
@@ -329,7 +360,15 @@ class SkillRollout:
         self._phase("health")
         self.checks.wait_healthy(new, version, digest)
         self._phase("smoke")
-        self.checks.smoke(new, version, target)
+        new_card = self.checks.card(new)
+        if (cur := state.front.get_card()) is not None:
+            if AgentCard(cur).digest != new_card.digest:
+                raise RolloutError(
+                    f"Bản mới có phần khai báo A2A khác {self.group} đang phục vụ: "
+                    f"tăng skills.{self.name}.a2a.agent_version (BE đăng ký lại)"
+                )
+        self.new_card = new_card
+        self.checks.smoke(new)
         state.update_deploy(new["id"], status=DeployStatus.HEALTHY)
         if strategy == RolloutStrategy.CANARY:
             self._canary(new, version)
@@ -355,6 +394,8 @@ class SkillRollout:
         """Bản mới thành stable, nhận 100% traffic."""
         state = self.state
         self._phase("switch")
+        if self.new_card is not None:
+            state.front.set_card(self.new_card.raw)
         state.set_stable(new["id"], new["url"], version)
         state.update_deploy(
             new["id"], status=DeployStatus.LIVE, live_at=state.now_iso()
@@ -406,32 +447,61 @@ class SkillRollout:
             )
 
     def _retire(self, old: dict[str, str]) -> None:
-        """Bản cũ đã ra khỏi routing: chờ request đang chạy xong rồi tắt."""
-        state, traffic = self.state, self.state.traffic
+        """Bản cũ đã ra khỏi routing (không nhận task mới): chờ task đang chạy xong.
+
+        Task chạy nền sau khi HTTP đã trả, nên đếm task trong heartbeat chứ không
+        chỉ request đang chuyển. Hết drain_timeout_s mà còn task: để DRAINING (vẫn
+        trả lời GetTask / CancelTask qua affinity), `reap` tắt về sau.
+        """
+        state = self.state
         state.update_deploy(old["id"], status=DeployStatus.DRAINING)
         self.deps.sleep(SWITCH_GRACE_S)
         deadline = self.deps.clock() + self.cfg.rollout.drain_timeout_s
-        while (
-            left := traffic.inflight(old["id"])
-        ) > 0 and self.deps.clock() < deadline:
-            self.deps.sleep(0.2)
+        while (left := busy(state, old["id"])) > 0 and self.deps.clock() < deadline:
+            self.deps.sleep(0.5)
         if left:
             log.warning(
-                "deploy.drain.timeout",
-                "Hết thời gian chờ, vẫn còn request đang chạy",
-                inflight=left,
+                "deploy.drain.pending",
+                "Bản cũ còn task đang chạy: để DRAINING, tắt sau khi hết task",
+                old_deploy=old["id"],
+                busy=left,
             )
-        pid = int(old["pid"]) if old.get("pid") else None
-        stopped = self.deps.launcher.stop(pid, int(old["port"]))
-        state.update_deploy(
-            old["id"], status=DeployStatus.STOPPED, stopped_at=state.now_iso()
-        )
-        state.add_event("deploy.stop", deploy_id=old["id"], version=old.get("version"))
-        log.info(
-            "deploy.stop",
-            "Đã tắt API cũ",
-            old_deploy=old["id"],
-            old_version=old.get("version"),
-            inflight_left=left,
-            stopped=stopped,
-        )
+            state.add_event("deploy.draining", deploy_id=old["id"], busy=left)
+            return
+        stop(self.deps, state, old)
+
+
+def busy(state: SkillState, deploy_id: str) -> int:
+    """Số việc còn dở của một bản: task đang chạy (heartbeat) + request đang chuyển.
+
+    Heartbeat đã hết hạn (bản đã chết): chỉ còn request đang chuyển.
+    """
+    tasks = state.traffic.tasks(deploy_id) or {}
+    return int(tasks.get("active", 0)) + state.traffic.inflight(deploy_id)
+
+
+def stop(deps: DeployDeps, state: SkillState, d: dict[str, str]) -> None:
+    """Tắt một bản và ghi STOPPED."""
+    pid = int(d["pid"]) if d.get("pid") else None
+    stopped = deps.launcher.stop(pid, int(d["port"]))
+    state.update_deploy(
+        d["id"], status=DeployStatus.STOPPED, stopped_at=state.now_iso()
+    )
+    state.add_event("deploy.stop", deploy_id=d["id"], version=d.get("version"))
+    log.info(
+        "deploy.stop",
+        "Đã tắt bản build cũ",
+        old_deploy=d["id"],
+        old_version=d.get("version"),
+        stopped=stopped,
+    )
+
+
+def reap(deps: DeployDeps, state: SkillState) -> list[str]:
+    """Tắt các bản DRAINING đã hết việc; trả các deploy_id đã tắt."""
+    done = []
+    for d in state.active_deploys():
+        if d.get("status") == DeployStatus.DRAINING and busy(state, d["id"]) == 0:
+            stop(deps, state, d)
+            done.append(d["id"])
+    return done

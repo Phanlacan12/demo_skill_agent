@@ -1,0 +1,55 @@
+# Biểu mẫu URD đóng sẵn: mỗi mục là một tiêu chí.
+#   aliases      cách gọi khác của tiêu đề (khớp sau khi bỏ số mục, không phân biệt hoa thường)
+#   keywords     từ khoá tìm trong thân văn bản khi không có tiêu đề riêng (→ Cần người xem)
+#   guidance     nội dung mục cần có (đưa vào cách sửa)
+#   recommendedBy  ai / văn bản nào khuyến nghị cách sửa — sửa cho đúng quy định của đơn vị
+setId: urd-bieu-mau
+version: "1.1"
+owner: Ban CLGSP
+recommendedBy: Biểu mẫu URD urd-bieu-mau 1.1 (Ban CLGSP)
+sections:
+  - code: BM-01
+    title: Giới thiệu
+    aliases: [giới thiệu, mục đích, tổng quan]
+    keywords: [mục đích tài liệu]
+    guidance: Mục đích tài liệu, bối cảnh dự án, đối tượng đọc.
+  - code: BM-02
+    title: Phạm vi
+    aliases: [phạm vi]
+    keywords: [trong phạm vi, ngoài phạm vi]
+    guidance: Phạm vi hệ thống — trong / ngoài phạm vi, các phân hệ liên quan.
+  - code: BM-03
+    title: Thuật ngữ và viết tắt
+    aliases: [thuật ngữ, viết tắt, định nghĩa]
+    keywords: [viết tắt]
+    guidance: Bảng thuật ngữ, từ viết tắt và giải nghĩa.
+  - code: BM-04
+    title: Đối tượng sử dụng
+    aliases: [đối tượng sử dụng, người dùng, vai trò, tác nhân]
+    keywords: [người dùng, vai trò]
+    guidance: Danh sách nhóm người dùng / vai trò và nhu cầu chính của từng nhóm.
+  - code: BM-05
+    title: Quy trình nghiệp vụ
+    aliases: [quy trình, luồng nghiệp vụ]
+    keywords: [quy trình, luồng]
+    guidance: Mô tả quy trình nghiệp vụ hiện tại / mong muốn, có sơ đồ luồng và các bước chính.
+  - code: BM-06
+    title: Yêu cầu chức năng
+    aliases: [yêu cầu chức năng]
+    keywords: [chức năng]
+    guidance: Danh sách yêu cầu chức năng có mã, mô tả, mức ưu tiên.
+  - code: BM-07
+    title: Yêu cầu phi chức năng
+    aliases: [phi chức năng]
+    keywords: [hiệu năng, bảo mật, khả dụng]
+    guidance: Yêu cầu hiệu năng, bảo mật, khả dụng, tương thích — có chỉ tiêu đo được.
+  - code: BM-08
+    title: Ràng buộc và giả định
+    aliases: [ràng buộc, giả định]
+    keywords: [ràng buộc, giả định]
+    guidance: Ràng buộc kỹ thuật / pháp lý / ngân sách và các giả định đã thống nhất.
+  - code: BM-09
+    title: Tiêu chí nghiệm thu
+    aliases: [nghiệm thu, tiêu chí chấp nhận]
+    keywords: [nghiệm thu]
+    guidance: Tiêu chí nghiệm thu đo được cho từng nhóm yêu cầu.

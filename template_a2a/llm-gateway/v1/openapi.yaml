@@ -1,0 +1,755 @@
+openapi: 3.1.0
+info:
+  title: Agent Review — API LLM gateway (chuẩn VNPT)
+  version: 1.2.0
+  description: |
+    Hợp đồng của **LLM gateway** (`ar-llm-gateway`), thành phần của nền tảng Agent Review. Theo chuẩn API VNPT
+    (`0-governance/standards/vnpt-tier-1/api-standards.md`): mọi phản hồi là `ApiResponse<T>`, `transactionId` ở mọi
+    phản hồi, `messageCode` máy đọc được, `message` để người đọc.
+
+    Ra đời 11/12/2026 (CR-01) từ hai nguồn, cả hai ngừng dùng:
+    - API phiên `llm-gateway-session` 1.2.0 (nội dung giữ nguyên, sửa mô tả, `transactionId` theo Snowflake);
+    - mục B4 `/v1/messages` dạng Anthropic của hợp đồng `agent-a2a/v1` ≤ 1.6.0 (đổi sang `ApiResponse<T>` và SSE chuẩn).
+
+    **1.2.0 (12/12/2026, CR-contract-llmgw-471-on-b4) — chỉ bổ sung, không đổi trường cũ:**
+    - **B4** trả 502 `LLMGW-471` khi nhà cung cấp từ chối khoá / token của kết nối (401 / 403 từ nhà cung cấp) lúc đang
+      chạy (SRS V1.9 mục 2.2.3.1.3 tình huống 4: tiến trình Lỗi, kết nối chuyển Lỗi xác thực). Trước 1.2.0 ca này trả
+      502 `LLMGW-502`. Mã HTTP không đổi, schema không đổi; agent không thử lại với `LLMGW-471`.
+
+    **1.1.0 (11/12/2026, CR-03) — chỉ bổ sung, không đổi trường cũ:**
+    - **G4** `POST /internal/v1/connection-tests`: nền tảng kiểm tra một kết nối AI (SRS V1.9 mục 2.2.3 "Kiểm tra kết nối")
+      — lấy danh sách mô hình AI từ nhà cung cấp và gọi thử một lần rất nhỏ; trả kết quả từng bước. Mã mới `LLMGW-471`,
+      `LLMGW-472`.
+    - **`sessionKey` = `{commandId}-{attempt}`** (`attempt` = lần thử của lượt, đếm từ 1, = `correlation.attempt` của lệnh
+      A2A; trùng `message.messageId`). Bỏ dạng cũ "commandId + chỉ số phương án dự phòng" (dự phòng ngoài phạm vi).
+      Trước khi mở phiên của lần thử n+1, nền tảng **phải** G2 phiên của lần thử n.
+    - Ghi rõ: xử lý `-32005` (agent bận) phía nền tảng, thời gian chờ REST với `claude_cli` (qua ingress), trần lượt gọi AI
+      đồng thời toàn hệ thống, phạm vi DLP của gateway.
+
+    | # | API | Bên gọi → bên nhận | Cổng | Auth |
+    |---|---|---|---|---|
+    | G1 | `PUT /internal/v1/llm-sessions/{sessionKey}` — mở / mở lại phiên | nền tảng (dispatcher) → gateway | 9310 | Keycloak client credentials, scope `llm.session.write` |
+    | G2 | `DELETE /internal/v1/llm-sessions/{sessionKey}` — đóng phiên, nhận usage | nền tảng → gateway | 9310 | như G1 |
+    | G3 | `POST /internal/v1/llm-sessions/current/deny-terms` — thêm thuật ngữ chặn DLP | agent → gateway | 9311 | Bearer `runToken` |
+    | B4 | `POST /api/v1/messages` — gọi mô hình AI, REST hoặc SSE | agent → gateway | 9311 | Bearer `runToken` |
+    | G4 | `POST /internal/v1/connection-tests` — kiểm tra kết nối AI: danh sách mô hình + gọi thử (1.1.0) | nền tảng → gateway | 9310 | như G1 |
+
+    Hai cổng tách theo mạng: 9310 chỉ mạng nội bộ của nền tảng; 9311 cho agent. Agent nhận `gatewayUrl` (cổng 9311) và
+    `runToken` trong `execution` của lệnh A2A `ar.run.v1`, với `execution.wire = vnpt_llm_v1` (hợp đồng `agent-a2a/v1`
+    ≥ 1.7.0; bản đi kèm 1.8.0).
+
+    ### Phiên theo lần thử (1.1.0)
+    - Mỗi lần thử (`attempt`) của một lệnh có **một phiên riêng**: `sessionKey = {commandId}-{attempt}`, `runToken` mới.
+    - Trước khi G1 phiên của lần thử n+1, nền tảng G2 phiên của lần thử n (lấy usage, thu hồi `runToken` cũ). Không dùng
+      lại phiên / `runToken` giữa các lần thử.
+    - Nền tảng G1 rồi mới `SendMessage`. Agent trả `-32005` (bận) → nền tảng G2 phiên vừa mở và trả lượt về hàng đợi có
+      lùi thời gian (không phải lỗi); lần giao sau là lần giao lại của **cùng** `attempt`, mở lại phiên bằng G1 với
+      `runToken` mới (phiên cũ đã đóng nên không có 409).
+
+    ### Phong bì `ApiResponse<T>`
+    - Thành công: `statusCode` 200, `messageCode` `API-00000`, `status` `OK`, `data` = kết quả.
+    - Lỗi: `statusCode` = mã HTTP, `messageCode` theo bảng mã dưới, `data` vắng; lỗi kiểm dữ liệu có `messageFields`.
+    - `transactionId`: Snowflake 16–19 chữ số dạng chuỗi, mỗi yêu cầu một mã. Bên gọi gửi `X-Transaction-Id` thì gateway
+      dùng lại cho nhật ký (vẫn trả `transactionId` của mình); trả kèm header `X-Transaction-Id`.
+
+    ### B4 dạng luồng SSE (`stream: true`)
+    - Lỗi **trước khi** mở luồng (phiên, kiểm thân, quá tải…) → trả JSON `ApiResponse` lỗi như REST,
+      `Content-Type: application/json`.
+    - Mở luồng → `200`, `Content-Type: text/event-stream`. Mỗi sự kiện: `event: <tên>`, `id: <số tăng dần từ 1>`,
+      `data: <một ApiResponse<T> JSON trên một dòng>`, dòng trống. Cả luồng dùng chung một `transactionId`.
+    - Sự kiện: `message_start` (`data`: `MessageStart`) · `delta` (`data`: `MessageDelta`) · `message_end`
+      (`data`: `MessageEnd`, có `usage`) · `error` (`ApiResponse` lỗi, không có `data`).
+    - Giữ kết nối: dòng chú thích `: ping` mỗi 15 giây khi chưa có dữ liệu (không phải sự kiện).
+    - Mỗi luồng kết thúc bằng **đúng một** `message_end` hoặc `error`, rồi gateway đóng. Không hỗ trợ nối lại
+      (`Last-Event-ID` bị bỏ qua).
+    - Agent ngắt kết nối giữa luồng → gateway huỷ lời gọi nhà cung cấp, quyết toán số token đã thấy.
+    - Phía nhà cung cấp: gateway gọi bằng luồng khi nhà cung cấp có; nhà cung cấp không có luồng (Claude CLI, bản giả)
+      → gateway phát `message_start`, một `delta`, `message_end` từ kết quả. Agent không thấy định dạng riêng của
+      nhà cung cấp nào.
+
+    ### Trần mặc định (SRS V1.9 mục 2.3.15)
+    Thân 32 MB · đọc thân 30 giây · JSON lồng ≤ 64 tầng · không nhận thân nén (`Content-Encoding`) · `max_tokens` ≤
+    `maxOutputTokens` của phiên · số yêu cầu đồng thời mỗi phiên có trần (429) · ngân sách bộ nhớ toàn tiến trình và hàng
+    chờ nhà cung cấp có trần (529 + `Retry-After`) · kết quả nhà cung cấp, stdout của CLI đọc theo khối có trần (502).
+
+    **Trần lượt gọi AI đồng thời toàn hệ thống** (SRS `AI_CALLS_GLOBAL_MAX`, mặc định 40): chỉ áp được cho cách 1 (qua
+    gateway) — gateway đếm lời gọi B4 đang chạy **chung cho mọi pod** (bộ đếm dùng chung, không phải đếm riêng từng pod);
+    chạm trần → 529 `LLMGW-529` + `Retry-After`. Cách 2 (agent tự gọi, A2A `directLlm`) không qua gateway nên không nằm
+    trong trần này; agent tự giới hạn số lời gọi song song của mình.
+
+    ### Thời gian chờ REST với `claude_cli` (1.1.0)
+    Một lời gọi Claude CLI ở gateway có thể chạy tới 900 giây. B4 REST (`stream: false`) **im lặng** suốt thời gian đó.
+    - Mọi chặng giữa agent và cổng 9311 (ingress, proxy, service mesh) phải đặt thời gian chờ đọc ≥ 960 giây
+      (vd ingress nginx `proxy-read-timeout: 960`); agent đặt thời gian chờ đọc ≥ 960 giây cho B4 REST.
+    - Nên dùng SSE (`stream: true`) với kết nối `claude_cli`: dòng `: ping` mỗi 15 giây giữ kết nối qua ingress.
+    - Agent bị ngắt giữa chừng rồi gọi lại sẽ tính tiền / hạn mức hai lần — thử lại có giới hạn.
+
+    ### Phạm vi DLP của gateway
+    DLP ở gateway chỉ chặn **thuật ngữ do agent khai qua G3** và quy tắc chặn cố định của gateway; gateway **không** dò tìm
+    dữ liệu cá nhân (PII) trong văn bản. Che dữ liệu cá nhân trước khi gửi AI là **nghĩa vụ của agent** (`masking` của
+    card, hợp đồng A2A), kiểm ở bước nghiệm thu agent. Cách 2 (direct) không có DLP của gateway.
+
+    ### Bảng mã (`messageCode`)
+    | HTTP | messageCode | Nghĩa | Agent làm gì |
+    |---|---|---|---|
+    | 200 | API-00000 | thành công | — |
+    | 400 | API-00422 | thân sai trường / kiểu (kèm `messageFields`) | sửa yêu cầu, không thử lại nguyên văn |
+    | 400 | LLMGW-400 | thân đúng kiểu nhưng vượt hình dạng: JSON lồng quá sâu, quá nhiều tin / khối, base64 quá cỡ, prompt quá dài | chia nhỏ |
+    | 401 | LLMGW-001 | `runToken` không biết / phiên đã đóng / hết hạn | dừng gọi AI; báo lỗi lượt |
+    | 401 | LLMGW-401 | token client (G1, G2) sai / hết hạn / `aud` khác | — (nền tảng) |
+    | 402 | LLMGW-402 | hết trần chi phí của phiên (chỉ kết nối tính tiền theo dùng) | ngừng hỏi AI, giữ kết quả phần luật |
+    | 403 | LLMGW-403 | thiếu scope `llm.session.write` (G1, G2) | — (nền tảng) |
+    | 403 | LLMGW-431 | DLP chặn: văn bản còn thông tin bị cấm / thuật ngữ chặn | sửa phần che, không thử lại nguyên văn |
+    | 408 | LLMGW-408 | gửi thân quá chậm (quá 30 giây) | thử lại có giới hạn |
+    | 409 | LLMGW-409 | `sessionKey` đã có với `runToken` khác (G1) | — (nền tảng) |
+    | 413 | LLMGW-413 | thân vượt trần | chia nhỏ |
+    | 415 | LLMGW-415 | thân nén hoặc `Content-Type` không phải `application/json` | sửa yêu cầu |
+    | 422 | LLMGW-422 | giải bản mã khoá thất bại / `providerType`, `wire`, model ngoài allowlist (G1) | — (nền tảng) |
+    | 422 | LLMGW-423 | `dataBoundary = vnpt_internal` mà endpoint không nội bộ (G1) | — (nền tảng) |
+    | 429 | API-00429 | quá nhiều yêu cầu đồng thời / quá tần suất, kèm `Retry-After` | thử lại sau `Retry-After`, có giới hạn |
+    | 429 | LLMGW-461 | nhà cung cấp hết hạn mức (gói thuê bao Claude: 5 giờ / 7 ngày), kèm `Retry-After` nếu biết | ngừng hỏi AI; báo lỗi lượt kèm `userAction` "Chờ hạn mức gói thuê bao được làm mới hoặc chọn kết nối AI khác" |
+    | 502 | LLMGW-502 | nhà cung cấp lỗi / trả kết quả quá cỡ / CLI in quá nhiều (trừ khoá bị từ chối → `LLMGW-471`, 1.2.0); G4: không tới được endpoint của kết nối | thử lại có giới hạn |
+    | 504 | LLMGW-504 | nhà cung cấp quá thời gian | thử lại có giới hạn |
+    | 529 | LLMGW-529 | gateway hết ngân sách bộ nhớ hoặc hàng chờ nhà cung cấp đầy, kèm `Retry-After` | thử lại sau `Retry-After` (không phải lỗi của agent) |
+    | 500 | API-00500 | lỗi không lường trước của gateway | thử lại có giới hạn |
+    | 502 | LLMGW-471 | nhà cung cấp từ chối khoá / token của kết nối (401 / 403 từ nhà cung cấp); B4: lúc đang chạy (1.2.0); G4: trong kết quả (HTTP 200, 1.1.0) | không thử lại; báo lỗi lượt (nền tảng: tiến trình Lỗi `MSG-12`, kết nối chuyển Lỗi xác thực; G4: "Khoá không hợp lệ") |
+    | — | LLMGW-472 | (1.1.0, chỉ trong kết quả G4) mô hình AI cần gọi thử không có với khoá này (nhà cung cấp trả 404 / không có trong danh sách) | — (nền tảng: chọn mô hình khác) |
+
+    G4 trả mã của **bước hỏng** trong `data.messageCode` (HTTP 200, xem G4): `LLMGW-502` không tới được nhà cung cấp ·
+    `LLMGW-504` quá thời gian · `LLMGW-471` khoá bị từ chối · `LLMGW-472` mô hình không có · `LLMGW-461` hết hạn mức.
+    Lỗi của chính yêu cầu G4 (thân sai `API-00422`, token client `LLMGW-401` / `LLMGW-403`, giải bản mã khoá hay
+    `providerType` không hỗ trợ `LLMGW-422`, endpoint không nội bộ khi `vnpt_internal` `LLMGW-423`, gọi quá dày
+    `API-00429`) trả `ApiResponse` lỗi như G1.
+
+    Không log `runToken`, khoá AI, bản mã khoá, nội dung prompt. Nền tảng ánh xạ `messageCode` sang thông báo của SRS
+    (danh mục 3.2) để hiện cho người dùng.
+servers:
+  - url: http://ar-llm-gateway:9310
+    description: cổng phiên (G1, G2) — chỉ mạng nội bộ của nền tảng
+  - url: http://ar-llm-gateway:9311
+    description: cổng agent (G3, B4) — `execution.gatewayUrl`
+tags:
+  - name: Phiên
+    description: nền tảng mở / đóng phiên LLM cho một lượt chạy
+  - name: Agent
+    description: API agent gọi bằng `runToken`
+  - name: Kết nối
+    description: nền tảng kiểm tra kết nối AI (1.1.0)
+paths:
+  /internal/v1/llm-sessions/{sessionKey}:
+    parameters:
+      - $ref: '#/components/parameters/SessionKey'
+      - $ref: '#/components/parameters/TransactionId'
+    put:
+      tags: [Phiên]
+      operationId: putLlmSession
+      summary: G1 — mở / mở lại phiên (idempotent theo sessionKey, cùng runToken)
+      description: |
+        Dispatcher gọi trước khi gửi `SendMessage` cho agent, chỉ khi lệnh có `execution`. Gateway khởi động lại thì
+        nền tảng PUT lại với cùng `runToken`. Khoá thật chỉ giải trong bộ nhớ gateway, hết hạn cùng phiên.
+        `sessionKey = {commandId}-{attempt}` (1.1.0): mỗi lần thử một phiên, `runToken` mới. Trước khi mở phiên của lần
+        thử n+1, nền tảng **phải** G2 phiên của lần thử n. PUT cùng `sessionKey` với `runToken` khác khi phiên còn mở → 409
+        `LLMGW-409`; sau G2 thì PUT lại cùng `sessionKey` là mở phiên mới (dùng khi giao lại sau `-32005`).
+      servers: [{url: 'http://ar-llm-gateway:9310'}]
+      security: [{platformClient: [llm.session.write]}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LlmSession'}
+      responses:
+        '200':
+          description: đã mở / cập nhật
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - {type: object, properties: {data: {$ref: '#/components/schemas/LlmSessionInfo'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/ErrorRetry'}
+    delete:
+      tags: [Phiên]
+      operationId: deleteLlmSession
+      summary: G2 — đóng phiên, nhận usage (bắt buộc khi lượt kết thúc / huỷ / quá hạn; idempotent)
+      description: |
+        Nền tảng gọi trong cùng bước đóng lượt chạy; lỗi → vòng đối soát gọi lại. Sau khi đóng, `runToken` → 401
+        LLMGW-001 ở mọi pod gateway trong ≤ 1 giây. Cũng gọi khi (1.1.0): trước khi mở phiên của lần thử kế tiếp; agent
+        trả `-32005` (bận) cho `SendMessage` vừa gửi — phiên vừa mở được đóng, lượt về hàng đợi.
+      servers: [{url: 'http://ar-llm-gateway:9310'}]
+      security: [{platformClient: [llm.session.write]}]
+      responses:
+        '200':
+          description: đã đóng; `data` = usage phiên do gateway tự đếm; `null` khi phiên không còn (đã đóng / hết hạn)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - type: object
+                    properties:
+                      data:
+                        oneOf: [{type: 'null'}, {$ref: '#/components/schemas/LlmSessionUsage'}]
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/ErrorRetry'}
+  /internal/v1/connection-tests:
+    post:
+      tags: [Kết nối]
+      operationId: postConnectionTest
+      summary: G4 — kiểm tra kết nối AI (danh sách mô hình + gọi thử một lần) (1.1.0)
+      description: |
+        Nền tảng gọi khi người dùng bấm **Kiểm tra kết nối** (SRS V1.9 mục 2.2.3, SCR-34), cho kết nối đã lưu hoặc kết
+        nối đang thêm / sửa (chưa lưu). Mọi lời gọi tới nhà cung cấp, kể cả lần kiểm này, đi qua gateway.
+
+        **Khoá đi như G1:** nền tảng lấy khoá của kết nối (đã lưu, giải ở phía máy chủ; hoặc khoá người dùng vừa nhập), mã
+        lại trong `credentialEnvelope` cho khoá công khai của gateway. Gateway giải trong bộ nhớ, **không lưu**, xoá ngay
+        sau lần kiểm. Không mở phiên, không có `runToken`, không tính vào usage của lượt chạy nào.
+
+        **Các bước, theo thứ tự** (bước hỏng thì dừng; trường của các bước sau là `null`):
+        1. `reachable` — tới được endpoint của nhà cung cấp (DNS, TLS, allowlist đường ra). Hỏng → `LLMGW-502`
+           (`LLMGW-504` khi quá thời gian).
+        2. `authOk` — nhà cung cấp nhận khoá. 401 / 403 → `LLMGW-471`; hết hạn mức → `LLMGW-461`.
+        3. `models` — các mô hình AI khoá dùng được, lấy từ nhà cung cấp (Anthropic, OpenAI, máy chủ nội bộ:
+           `GET /v1/models`; Google Gemini: `models.list`) → `modelsSource: provider`. Loại không có API danh sách
+           (`claude_cli`) → danh mục cố định của gateway, `modelsSource: gateway_catalog` (không phải lỗi).
+        4. `testCall` — gọi thử `model` (vắng → mô hình đầu tiên của danh sách) một lần với lời nhắn cố định rất ngắn
+           của gateway, `maxTokens` ≤ 16, không có dữ liệu người dùng. Mô hình không có → `LLMGW-472`.
+        Với `claude_cli`, bước 1–2 được xét bằng chính lần gọi thử (CLI chạy được, token được nhận).
+
+        **Kết quả:** kiểm xong (đạt hay không) → HTTP 200, `data` = `ConnectionTestResult`; `data.ok = true` khi mọi bước
+        đạt — nền tảng chỉ cho lưu kết nối khi `ok`. Hỏng ở bước nào thì `data.failedStep` + `data.messageCode`.
+        Lỗi của chính yêu cầu (thân sai, token client, giải bản mã khoá, `providerType` không hỗ trợ, endpoint không
+        nội bộ khi `vnpt_internal`, gọi quá dày) → `ApiResponse` lỗi như G1.
+
+        Thời gian: mỗi bước ≤ 30 giây (gọi thử `claude_cli` ≤ 120 giây); cả lần kiểm ≤ 180 giây. Không log khoá, bản mã
+        khoá, nội dung trả lời của lần gọi thử.
+      servers: [{url: 'http://ar-llm-gateway:9310'}]
+      security: [{platformClient: [llm.session.write]}]
+      parameters:
+        - $ref: '#/components/parameters/TransactionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectionTest'}
+            example:
+              connectionId: C1
+              providerType: anthropic_api
+              credentialEnvelope: {keyId: ar-llm-gateway-k1, alg: RSA-OAEP-256+A256GCM, ciphertext: 'kq3Xb7Lm0pQr8sT1uVw2xYz4AbCdEfGh'}
+              endpoint: 'https://api.anthropic.com'
+              dataBoundary: external_masked
+              model: claude-sonnet-5-5
+      responses:
+        '200':
+          description: đã kiểm — xem `data.ok`; hỏng ở bước nào thì `data.failedStep` + `data.messageCode`
+          headers:
+            X-Transaction-Id: {schema: {type: string, pattern: '^[0-9]{16,19}$'}}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - {type: object, properties: {data: {$ref: '#/components/schemas/ConnectionTestResult'}}}
+              examples:
+                passed:
+                  summary: đạt mọi bước
+                  value:
+                    statusCode: 200
+                    messageCode: API-00000
+                    message: Thành công
+                    status: OK
+                    transactionId: '7281946283741930'
+                    data:
+                      ok: true
+                      reachable: true
+                      authOk: true
+                      modelsSource: provider
+                      models: [{id: claude-sonnet-5-5, displayName: Claude Sonnet 5.5}, {id: claude-haiku-5-5, displayName: Claude Haiku 5.5}]
+                      testCall: {ok: true, model: claude-sonnet-5-5, latencyMs: 812, usage: {inputTokens: 12, outputTokens: 3}}
+                      latencyMs: 1290
+                      checkedAt: '2026-12-11T09:15:02Z'
+                keyRejected:
+                  summary: nhà cung cấp từ chối khoá
+                  value:
+                    statusCode: 200
+                    messageCode: API-00000
+                    message: Thành công
+                    status: OK
+                    transactionId: '7281946283741931'
+                    data:
+                      ok: false
+                      reachable: true
+                      authOk: false
+                      models: null
+                      testCall: null
+                      failedStep: auth
+                      messageCode: LLMGW-471
+                      latencyMs: 240
+                      checkedAt: '2026-12-11T09:16:40Z'
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/ErrorRetry'}
+  /internal/v1/llm-sessions/current/deny-terms:
+    post:
+      tags: [Agent]
+      operationId: postDenyTerms
+      summary: G3 — agent thêm thuật ngữ chặn DLP cho phiên của mình
+      description: |
+        Phiên suy từ `Authorization: Bearer <runToken>`; `runToken` không bao giờ nằm ở đường dẫn / query. Chỉ thêm,
+        không đọc lại được. Gateway chặn (403 LLMGW-431) mọi B4 sau đó có chứa thuật ngữ này.
+      servers: [{url: 'http://ar-llm-gateway:9311'}]
+      security: [{runToken: []}]
+      parameters:
+        - $ref: '#/components/parameters/TransactionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DenyTerms'}
+      responses:
+        '200':
+          description: đã thêm
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - {type: object, properties: {data: {type: 'null'}}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/ErrorRetry'}
+  /api/v1/messages:
+    post:
+      tags: [Agent]
+      operationId: postMessages
+      summary: B4 — gọi mô hình AI qua gateway (REST hoặc SSE)
+      description: |
+        Chỉ có khi lệnh có `execution`. Agent chỉ gọi đúng `execution.gatewayUrl` của nền tảng, từ chối địa chỉ lạ.
+        Không có công cụ (tools), không MCP. Gửi văn bản **đã che** theo `masking` của card; không gửi tệp gốc.
+        `stream: false` (mặc định) → một `ApiResponse<MessageResult>`; `stream: true` → luồng SSE chuẩn (mô tả đầu tệp).
+        Nên dùng SSE khi `maxTokens` > ~4000 và với kết nối `claude_cli` (REST có thể im lặng tới 900 giây — xem
+        "Thời gian chờ REST với `claude_cli`" ở đầu tệp).
+      servers: [{url: 'http://ar-llm-gateway:9311'}]
+      security: [{runToken: []}]
+      parameters:
+        - $ref: '#/components/parameters/TransactionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MessageRequest'}
+            examples:
+              structured:
+                summary: hỏi có JSON schema, trả một JSON
+                value:
+                  model: claude-sonnet-5-5
+                  maxTokens: 2048
+                  system: Bạn là người thẩm định URD. Trả lời đúng JSON schema.
+                  messages:
+                    - role: user
+                      content: [{type: text, text: 'Mục 2.1 Phạm vi: …'}]
+                  outputSchema: {type: object, properties: {verdict: {enum: [pass, fail, na]}, reason: {type: string}}, required: [verdict, reason]}
+                  stream: false
+      responses:
+        '200':
+          description: |
+            REST: `ApiResponse<MessageResult>`. SSE: `text/event-stream`, mỗi `data:` là một `ApiResponse<T>`
+            (`T` = `MessageStart` / `MessageDelta` / `MessageEnd`; sự kiện `error` là `ApiResponse` lỗi).
+          headers:
+            X-Transaction-Id: {schema: {type: string, pattern: '^[0-9]{16,19}$'}}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponseBase'
+                  - {type: object, properties: {data: {$ref: '#/components/schemas/MessageResult'}}}
+              example:
+                statusCode: 200
+                messageCode: API-00000
+                message: Thành công
+                status: OK
+                transactionId: '7281946283741924'
+                data:
+                  id: msg_01J0A7B8C9D0E1F2G3H4J5K6M7
+                  model: claude-sonnet-5-5
+                  stopReason: end_turn
+                  content: [{type: text, text: '{"verdict":"pass","reason":"Đủ phạm vi"}'}]
+                  usage: {inputTokens: 1520, outputTokens: 412, cacheReadTokens: 0, cacheCreationTokens: 0}
+            text/event-stream:
+              schema: {type: string}
+              example: |
+                event: message_start
+                id: 1
+                data: {"statusCode":200,"messageCode":"API-00000","message":"Thành công","status":"OK","transactionId":"7281946283741925","data":{"id":"msg_01J0A7","model":"claude-sonnet-5-5","sessionKey":"712345678901234567-1"}}
+
+                event: delta
+                id: 2
+                data: {"statusCode":200,"messageCode":"API-00000","message":"Thành công","status":"OK","transactionId":"7281946283741925","data":{"index":0,"text":"{\"verdict\":"}}
+
+                : ping
+
+                event: message_end
+                id: 3
+                data: {"statusCode":200,"messageCode":"API-00000","message":"Thành công","status":"OK","transactionId":"7281946283741925","data":{"stopReason":"end_turn","usage":{"inputTokens":1520,"outputTokens":412,"cacheReadTokens":0,"cacheCreationTokens":0}}}
+
+                (lỗi giữa luồng thay cho message_end:)
+                event: error
+                id: 3
+                data: {"statusCode":504,"messageCode":"LLMGW-504","message":"Nhà cung cấp AI quá thời gian","status":"GATEWAY_TIMEOUT","transactionId":"7281946283741925"}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '402': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '408': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '415': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/ErrorRetry'}
+        '500': {$ref: '#/components/responses/Error'}
+        '502':
+          description: |
+            nhà cung cấp lỗi (`LLMGW-502`, thử lại có giới hạn) hoặc (1.2.0) nhà cung cấp từ chối khoá / token của kết nối
+            (`LLMGW-471`, không thử lại). Khoá bị từ chối khi luồng SSE đã mở → sự kiện `error` cùng mã.
+          headers:
+            X-Transaction-Id: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+              examples:
+                providerError:
+                  summary: nhà cung cấp lỗi — thử lại có giới hạn
+                  value: {statusCode: 502, messageCode: LLMGW-502, message: Nhà cung cấp AI lỗi, status: BAD_GATEWAY, transactionId: '7281946283741927'}
+                keyRejected:
+                  summary: (1.2.0) nhà cung cấp từ chối khoá của kết nối — không thử lại
+                  value: {statusCode: 502, messageCode: LLMGW-471, message: Nhà cung cấp AI từ chối khoá của kết nối, status: BAD_GATEWAY, transactionId: '7281946283741928'}
+        '504': {$ref: '#/components/responses/Error'}
+        '529': {$ref: '#/components/responses/ErrorRetry'}
+components:
+  securitySchemes:
+    platformClient:
+      type: oauth2
+      description: Token client credentials do **Keycloak** (realm `Agent-Review`) cấp cho client của nền tảng; `aud` = `ar-llm-gateway`.
+      flows:
+        clientCredentials:
+          tokenUrl: http://keycloak:8080/realms/Agent-Review/protocol/openid-connect/token
+          scopes:
+            llm.session.write: mở / đóng phiên LLM
+    runToken:
+      type: http
+      scheme: bearer
+      description: '`execution.runToken` của lượt chạy — 256 bit base64url, chỉ hợp lệ với một phiên'
+  parameters:
+    SessionKey:
+      name: sessionKey
+      in: path
+      required: true
+      schema: {type: string, maxLength: 24, pattern: '^[0-9]{15,20}-[1-9][0-9]{0,2}$'}
+      description: |
+        `{commandId}-{attempt}` (1.1.0): `commandId` Snowflake của lệnh, `attempt` = lần thử của lượt, đếm từ 1
+        (= `correlation.attempt` của lệnh A2A; trùng `message.messageId`). Ví dụ `7536709121192390894-1`.
+    TransactionId:
+      name: X-Transaction-Id
+      in: header
+      required: false
+      schema: {type: string, pattern: '^[0-9]{16,19}$'}
+      description: mã giao dịch của bên gọi (Snowflake), để nối nhật ký
+  responses:
+    Error:
+      description: lỗi — `ApiResponse` không có `data`; mã ở bảng đầu tệp
+      headers:
+        X-Transaction-Id: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    ErrorRetry:
+      description: lỗi tạm thời — thử lại sau `Retry-After` giây
+      headers:
+        Retry-After: {schema: {type: integer, minimum: 1}}
+        X-Transaction-Id: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+          example: {statusCode: 529, messageCode: LLMGW-529, message: Gateway đang quá tải, thử lại sau, status: SITE_IS_OVERLOADED, transactionId: '7281946283741926'}
+  schemas:
+    ApiResponseBase:
+      type: object
+      required: [statusCode, messageCode, message, status, transactionId]
+      properties:
+        statusCode: {type: integer}
+        messageCode: {type: string, examples: [API-00000]}
+        message: {type: string}
+        status: {type: string, examples: [OK]}
+        transactionId: {type: string, pattern: '^[0-9]{16,19}$', description: Snowflake dạng chuỗi}
+        messageFields: {type: array, items: {$ref: '#/components/schemas/MessageField'}}
+        messageObjects: {type: array, items: {$ref: '#/components/schemas/MessageObject'}}
+    MessageField:
+      type: object
+      required: [fieldName, messageCode, message]
+      properties:
+        fieldName: {type: string}
+        messageCode: {type: string}
+        message: {type: string}
+    MessageObject:
+      type: object
+      required: [objectName, messageCode, message]
+      properties:
+        objectName: {type: string}
+        messageCode: {type: string}
+        message: {type: string}
+    ErrorResponse:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+    LlmSession:
+      type: object
+      additionalProperties: false
+      required: [runToken, credentialEnvelope, providerType, wire, modelAllowlist, maxOutputTokens, expiresAt, agentCode, dataBoundary]
+      properties:
+        runToken: {type: string, pattern: '^[A-Za-z0-9_-]{43}$', writeOnly: true, description: 256 bit base64url do nền tảng sinh; giữ nguyên khi PUT lại}
+        credentialEnvelope: {$ref: '#/components/schemas/CredentialEnvelope'}
+        providerType:
+          type: string
+          maxLength: 64
+          description: 'loại kết nối AI: anthropic_api, claude_cli (mốc 25/12); openai_api, openai_compatible, gemini_api, azure_openai (mốc sau)'
+        wire: {type: string, enum: [vnpt_llm_v1]}
+        endpoint: {type: string, format: uri, maxLength: 512, description: endpoint của kết nối (allowlist đường ra kiểm lại)}
+        modelAllowlist:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items: {type: string, maxLength: 200}
+          description: nền tảng gửi cùng danh sách này trong `directLlm.modelAllowlist` của A2A (cách 2); trần thực tế của nền tảng là trần ở đây (≤ 4 model, ≤ 128000 token ra), schema A2A rộng hơn để dự phòng
+        maxOutputTokens: {type: integer, minimum: 1, maximum: 128000}
+        costCapUsd:
+          type: number
+          minimum: 0
+          description: |
+            Trần chi phí còn lại của lượt — **tuỳ loại kết nối AI** (chốt 11/12): kết nối tính tiền theo dùng
+            (anthropic_api…) có trần làm cầu chì kỹ thuật, chạm → 402 LLMGW-402; gói thuê bao (claude_cli) **không**
+            gửi trường này, giới hạn là hạn mức của gói (429 LLMGW-461).
+        pricing:
+          type: object
+          additionalProperties: false
+          properties:
+            inputPerMtokUsd: {type: number, minimum: 0}
+            outputPerMtokUsd: {type: number, minimum: 0}
+        connectionId: {type: string, pattern: '^[0-9A-Za-z]{1,13}$'}
+        agentCode: {type: string, maxLength: 64, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'}
+        expiresAt: {type: string, format: date-time}
+        dataBoundary:
+          type: string
+          enum: [external_masked, vnpt_internal]
+          description: vnpt_internal chỉ cho endpoint thuộc danh sách máy chủ nội bộ, sai hoặc thiếu endpoint → 422 LLMGW-423 (không rơi về endpoint mặc định)
+      allOf:
+        - if: {properties: {dataBoundary: {const: vnpt_internal}}, required: [dataBoundary]}
+          then: {required: [endpoint]}
+    CredentialEnvelope:
+      type: object
+      additionalProperties: false
+      required: [keyId, alg, ciphertext]
+      description: khoá của kết nối AI, mã cho khoá công khai của gateway; gateway giải trong bộ nhớ (G1, G4)
+      properties:
+        keyId: {type: string, maxLength: 64}
+        alg: {type: string, enum: ['RSA-OAEP-256+A256GCM']}
+        ciphertext: {type: string, maxLength: 8192, pattern: '^[A-Za-z0-9_-]+$', writeOnly: true}
+    ConnectionTest:
+      type: object
+      additionalProperties: false
+      required: [providerType, credentialEnvelope, dataBoundary]
+      description: G4 — kết nối AI cần kiểm (1.1.0). Cùng nghĩa với các trường cùng tên của `LlmSession`.
+      properties:
+        connectionId: {type: string, pattern: '^[0-9A-Za-z]{1,13}$', description: id kết nối đã lưu; vắng khi kiểm kết nối đang thêm (chưa lưu). Chỉ để ghi nhật ký}
+        providerType:
+          type: string
+          maxLength: 64
+          description: 'loại kết nối AI: anthropic_api, claude_cli (mốc 25/12); openai_api, openai_compatible, gemini_api, azure_openai (mốc sau)'
+        credentialEnvelope: {$ref: '#/components/schemas/CredentialEnvelope'}
+        endpoint: {type: string, format: uri, maxLength: 512, description: endpoint của kết nối (allowlist đường ra kiểm lại); vắng → endpoint mặc định của loại}
+        dataBoundary:
+          type: string
+          enum: [external_masked, vnpt_internal]
+          description: như `LlmSession.dataBoundary` — vnpt_internal chỉ cho endpoint nội bộ, sai → 422 LLMGW-423
+        model: {type: string, maxLength: 200, description: mô hình gọi thử (thường là mô hình AI mặc định của kết nối); vắng → mô hình đầu tiên của danh sách}
+      allOf:
+        - if: {properties: {dataBoundary: {const: vnpt_internal}}, required: [dataBoundary]}
+          then: {required: [endpoint]}
+    ConnectionTestResult:
+      type: object
+      additionalProperties: false
+      required: [ok, reachable, authOk, models, testCall, latencyMs, checkedAt]
+      description: G4 — kết quả từng bước (1.1.0). Bước chưa chạy vì bước trước hỏng → `null`.
+      properties:
+        ok: {type: boolean, description: mọi bước đạt — nền tảng chỉ cho lưu kết nối khi true}
+        reachable: {type: boolean, description: bước 1 — tới được nhà cung cấp}
+        authOk: {type: ['boolean', 'null'], description: bước 2 — nhà cung cấp nhận khoá}
+        models:
+          type: ['array', 'null']
+          maxItems: 500
+          description: bước 3 — mô hình AI khoá dùng được
+          items:
+            type: object
+            additionalProperties: false
+            required: [id]
+            properties:
+              id: {type: string, minLength: 1, maxLength: 200}
+              displayName: {type: string, maxLength: 200}
+        modelsSource: {type: string, enum: [provider, gateway_catalog], description: 'provider = lấy từ API của nhà cung cấp; gateway_catalog = loại không có API danh sách (claude_cli)'}
+        testCall:
+          oneOf:
+            - {type: 'null'}
+            - type: object
+              additionalProperties: false
+              required: [ok, model, latencyMs]
+              description: bước 4 — gọi thử một lần
+              properties:
+                ok: {type: boolean}
+                model: {type: string, maxLength: 200}
+                latencyMs: {type: integer, minimum: 0}
+                usage: {$ref: '#/components/schemas/Usage'}
+                messageCode: {type: string, description: mã khi gọi thử hỏng}
+        failedStep: {type: string, enum: [reachable, auth, models, test_call], description: bước hỏng đầu tiên; vắng khi ok}
+        messageCode: {type: string, examples: [LLMGW-471], description: 'mã của bước hỏng: LLMGW-502, LLMGW-504, LLMGW-471, LLMGW-472, LLMGW-461; vắng khi ok'}
+        latencyMs: {type: integer, minimum: 0, description: tổng thời gian kiểm}
+        checkedAt: {type: string, format: date-time}
+      allOf:
+        - if: {properties: {ok: {const: false}}, required: [ok]}
+          then: {required: [failedStep, messageCode]}
+    LlmSessionInfo:
+      type: object
+      additionalProperties: false
+      required: [sessionKey, expiresAt, costUsedUsd]
+      properties:
+        sessionKey: {type: string, maxLength: 24, pattern: '^[0-9]{15,20}-[1-9][0-9]{0,2}$', description: '`{commandId}-{attempt}`'}
+        expiresAt: {type: string, format: date-time}
+        costUsedUsd: {type: number, minimum: 0}
+    DenyTerms:
+      type: object
+      additionalProperties: false
+      required: [terms]
+      properties:
+        terms:
+          type: array
+          minItems: 1
+          maxItems: 500
+          writeOnly: true
+          items: {type: string, minLength: 2, maxLength: 200}
+          description: tên thật / chuỗi cần chặn ở DLP lối ra; chỉ thêm, không đọc lại được
+    LlmSessionUsage:
+      type: object
+      additionalProperties: false
+      required: [costUsedUsd, calls]
+      description: usage phiên do gateway tự đếm từ số nhà cung cấp trả về; nền tảng khớp với usage agent báo bằng `requestIds`
+      properties:
+        costUsedUsd: {type: number, minimum: 0}
+        calls: {type: integer, minimum: 0, description: lần gọi thành công (kể cả trúng cache)}
+        failedCalls: {type: integer, minimum: 0}
+        byModel:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [model, providerType, calls, inputTokens, outputTokens]
+            properties:
+              model: {type: string, minLength: 1, maxLength: 200}
+              providerType: {type: string, maxLength: 64}
+              calls: {type: integer, minimum: 0}
+              failedCalls: {type: integer, minimum: 0}
+              cachedCalls: {type: integer, minimum: 0, description: trúng cache câu trả lời của gateway (chi phí 0)}
+              inputTokens: {type: integer, minimum: 0}
+              outputTokens: {type: integer, minimum: 0}
+              cacheReadTokens: {type: integer, minimum: 0}
+              cacheCreationTokens: {type: integer, minimum: 0}
+              durationMs: {type: integer, minimum: 0}
+              costUsd: {type: number, minimum: 0}
+              requestIds: {type: array, maxItems: 500, items: {type: string, minLength: 1, maxLength: 200}}
+    MessageRequest:
+      type: object
+      additionalProperties: false
+      required: [model, maxTokens, messages]
+      properties:
+        model: {type: string, maxLength: 200, description: '= execution.models.default (hoặc crossCheck); phải thuộc modelAllowlist của phiên'}
+        maxTokens: {type: integer, minimum: 1, description: ≤ maxOutputTokens của phiên}
+        system: {type: string, maxLength: 200000}
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items:
+            type: object
+            additionalProperties: false
+            required: [role, content]
+            properties:
+              role: {enum: [user, assistant]}
+              content:
+                type: array
+                minItems: 1
+                maxItems: 64
+                items:
+                  oneOf:
+                    - type: object
+                      additionalProperties: false
+                      required: [type, text]
+                      properties:
+                        type: {const: text}
+                        text: {type: string}
+                        cache: {type: boolean, description: gợi ý lưu đệm phần đầu prompt (nhà cung cấp có hỗ trợ)}
+                    - type: object
+                      additionalProperties: false
+                      required: [type, mediaType, data]
+                      properties:
+                        type: {const: image}
+                        mediaType: {enum: [image/png, image/jpeg, image/webp, image/gif]}
+                        data: {type: string, contentEncoding: base64, description: ảnh đã che; trần base64 theo 2.3.15}
+        outputSchema: {type: object, description: 'JSON Schema của câu trả lời (structured output); kết quả nằm ở content[0].text dạng JSON'}
+        temperature: {type: number, minimum: 0, maximum: 1}
+        stream: {type: boolean, default: false}
+    MessageResult:
+      type: object
+      required: [id, model, stopReason, content, usage]
+      properties:
+        id: {type: string, description: id nhà cung cấp trả về (msg_…, chatcmpl-…) — dùng làm requestIds}
+        model: {type: string}
+        stopReason: {enum: [end_turn, max_tokens, refusal, stop_sequence]}
+        content:
+          type: array
+          items:
+            type: object
+            required: [type, text]
+            properties:
+              type: {const: text}
+              text: {type: string}
+        usage: {$ref: '#/components/schemas/Usage'}
+    Usage:
+      type: object
+      required: [inputTokens, outputTokens]
+      properties:
+        inputTokens: {type: integer, minimum: 0, description: không gồm cache}
+        outputTokens: {type: integer, minimum: 0}
+        cacheReadTokens: {type: integer, minimum: 0}
+        cacheCreationTokens: {type: integer, minimum: 0}
+    MessageStart:
+      type: object
+      required: [id, model]
+      properties:
+        id: {type: string}
+        model: {type: string}
+        sessionKey: {type: string}
+    MessageDelta:
+      type: object
+      required: [index, text]
+      properties:
+        index: {type: integer, minimum: 0}
+        text: {type: string}
+    MessageEnd:
+      type: object
+      required: [stopReason, usage]
+      properties:
+        stopReason: {enum: [end_turn, max_tokens, refusal, stop_sequence]}
+        usage: {$ref: '#/components/schemas/Usage'}

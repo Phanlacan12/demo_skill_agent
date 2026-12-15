@@ -5,7 +5,8 @@
     ops = SkillOps(ConfigLoader().load("skillops.yaml"))
     ops.run_all("skills/v3/phan-loai-van-ban")
 
-Các lớp nặng (SkillOps, SkillAgent, SkillService, SkillAPI, Evaluator) được import trễ:
+Các lớp nặng (SkillOps, SkillAgent, SkillService, DeploymentAppFactory, Evaluator)
+được import trễ:
 `import skillops` không kéo theo mlflow / deepagents / fastapi.
 """
 
@@ -16,6 +17,7 @@ from skillops.config import (
     API_MODEL,
     CLAUDE_CLI_MODEL,
     OFFLINE_MODEL,
+    A2AConfig,
     AgentConfig,
     ApiConfig,
     ConfigLoader,
@@ -34,6 +36,7 @@ from skillops.deploy.project import (
 )
 
 if TYPE_CHECKING:
+    from skillops.a2a.factory import DeploymentAppFactory
     from skillops.agent import (
         AgentResult,
         ApiSkillAgent,
@@ -43,7 +46,6 @@ if TYPE_CHECKING:
         SkillAgent,
         SkillSpec,
     )
-    from skillops.api import SkillAPI, SkillAPIFactory
     from skillops.claude_cli import ClaudeCli, ClaudeCliChatModel
     from skillops.deploy.deployer import Deployer
     from skillops.deploy.gateway import Gateway, GatewayApp
@@ -65,8 +67,7 @@ _LAZY = {
     "Prediction": "skillops.agent",
     "AgentResult": "skillops.agent",
     "SkillService": "skillops.service",
-    "SkillAPI": "skillops.api",
-    "SkillAPIFactory": "skillops.api",
+    "DeploymentAppFactory": "skillops.a2a.factory",
     "Evaluator": "skillops.evaluation",
     "Deployer": "skillops.deploy.deployer",
     "Gateway": "skillops.deploy.gateway",
@@ -75,6 +76,7 @@ _LAZY = {
 
 __all__ = [
     "API_MODEL",
+    "A2AConfig",
     "CLAUDE_CLI_MODEL",
     "OFFLINE_MODEL",
     "AgentConfig",
@@ -87,6 +89,7 @@ __all__ = [
     "ClaudeCliSkillAgent",
     "ConfigLoader",
     "Deployer",
+    "DeploymentAppFactory",
     "EvalConfig",
     "Evaluator",
     "Gateway",
@@ -98,8 +101,6 @@ __all__ = [
     "ProjectLoader",
     "RolloutStrategy",
     "ServeConfig",
-    "SkillAPI",
-    "SkillAPIFactory",
     "SkillAgent",
     "SkillConfig",
     "SkillOps",

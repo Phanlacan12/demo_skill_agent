@@ -166,12 +166,12 @@ class SkillOpsCLI(metaclass=Singleton):
 
     @staticmethod
     def serve(cfg: ServeConfig, host: str | None, port: int | None) -> None:
-        """Dựng app qua SkillAPIFactory (lớp kế thừa SkillAPI) rồi chạy uvicorn."""
+        """Dựng app agent A2A (DeploymentAppFactory) rồi chạy uvicorn."""
         import uvicorn
 
-        from skillops.api import SkillAPIFactory
+        from skillops.a2a.factory import DeploymentAppFactory
 
-        app = SkillAPIFactory().create_app(cfg)
+        app = DeploymentAppFactory().create_app(cfg)
         # log_config=None: uvicorn dùng chung cấu hình log; access log do middleware ghi
         uvicorn.run(
             app,
@@ -265,8 +265,8 @@ class SkillOpsCLI(metaclass=Singleton):
         promote.add_argument("--version", type=int, required=True)
         serve = sub.add_parser(
             "serve",
-            help="chạy API một tiến trình: --config (thử, API gốc) hoặc --project "
-            "+ --skill (API của project)",
+            help="chạy agent A2A một tiến trình: --config (thử) hoặc --project "
+            "+ --skill (tiến trình của project)",
         )
         serve.add_argument("--skill", help="tên skill trong project (người deploy)")
         serve.add_argument("--host", default=None)

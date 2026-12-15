@@ -18,6 +18,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from skillops.a2a.card import (
+    DECLARATION_FILE,
+    DIGEST_TAG,
+    AgentCard,
+    check_declaration,
+    load_declaration,
+)
 from skillops.config import AGENT_TAG, SkillOpsConfig
 from skillops.evaluation import EvalTarget, Evaluator, Gate, SkillMeta
 from skillops.utils import ConfigSingleton, LogManager
@@ -111,14 +118,38 @@ class SkillOps(metaclass=ConfigSingleton):
         """Đăng ký thư mục skill thành version mới (draft, stage=candidate)."""
         skill_dir = self.skill_dir(skill)
         meta = SkillMeta.from_dir(skill_dir)
+        digest = self.declaration_digest(skill_dir)
         sv = self.registry.register(skill_dir)
         tags = {
             "skill_version": meta.version,
             "source_dir": self.cfg.relpath(skill_dir),
             "stage": "candidate",
         }
+        if digest:
+            tags[DIGEST_TAG] = digest
         self.registry.set_tags(sv.version, tags)
         return int(sv.version)
+
+    @staticmethod
+    def declaration_digest(skill_dir: Path) -> str | None:
+        """Digest phần khai báo A2A của skill (a2a/agent-card.yaml).
+
+        Không có khai báo: None (skill chưa deploy thành agent A2A được, chỉ cảnh
+        báo). Khai báo sai schema hợp đồng: ValueError, không register.
+        """
+        decl = load_declaration(skill_dir)
+        if decl is None:
+            log.warning(
+                "register.a2a.missing",
+                "Skill chưa có a2a/agent-card.yaml: chưa deploy thành agent A2A được",
+                skill_dir=str(skill_dir),
+            )
+            return None
+        if errors := check_declaration(decl):
+            raise ValueError(
+                f"{skill_dir / DECLARATION_FILE} sai hợp đồng A2A: " + "; ".join(errors)
+            )
+        return AgentCard.compose(decl, "", "").digest
 
     def promote(self, version: int) -> bool:
         """Lên alias nếu đạt gate và không kém bản hiện tại theo compare_metric."""

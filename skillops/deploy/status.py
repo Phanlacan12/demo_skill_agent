@@ -24,7 +24,7 @@ PAST_FIELDS = ("id", "version", "status", "stopped_at", "error")
 class StatusReport:
     """Đọc Redis + hỏi /health từng API đang chạy của một skill (thuộc về Deployer).
 
-    Chỉ cần config của project: alias và lớp API lấy từ `skills.<tên>`.
+    Chỉ cần config của project: alias và định danh agent lấy từ `skills.<tên>`.
     """
 
     def __init__(
@@ -37,7 +37,7 @@ class StatusReport:
         """Dùng chung phụ thuộc của Deployer."""
         self.name = name
         self.skill = cfg.skill_config(name)
-        self.api = cfg.packaging(name).api.cls or "skillops.api:SkillAPI"
+        self.agent = cfg.a2a(name).group
         self.deps = deps
         self.state = state
 
@@ -55,7 +55,7 @@ class StatusReport:
         prod_version = self._prod_version()
         return {
             "skill": self.skill.uri(),
-            "api": self.api,
+            "agent": self.agent,
             "prod_version": prod_version,
             "routing": routing.as_dict(),
             "rollout": state.get_rollout() or None,

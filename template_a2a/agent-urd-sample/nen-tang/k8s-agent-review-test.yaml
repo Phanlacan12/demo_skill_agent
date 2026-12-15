@@ -1,0 +1,56 @@
+# agent-urd-sample 0.4.0 (agent mẫu A2A) trên cụm thử nghiệm (namespace agent-review-test, node worker-07) — cùng namespace
+# với platform-full. X-API-Key lấy từ secret agent-review-env (A2A_API_KEY, chung với AR_A2A_API_KEY của nền tảng);
+# LLM chỉ qua Service llm-gateway cùng namespace. Agent không giữ trạng thái ngoài bộ nhớ: /tmp là emptyDir (clone kho).
+#   docker buildx build --builder desktop-linux --platform linux/amd64 --load --build-arg VERSION=0.4.0 \
+#     -t localhost:5000/agent-review/agent-urd-sample:0.4.0 .
+#   skopeo copy --src-daemon-host … --dest-tls-verify=false docker-daemon:localhost:5000/agent-review/agent-urd-sample:0.4.0 \
+#     docker://10.171.132.151:30815/agent-review/agent-urd-sample:0.4.0
+#   kubectl -n agent-review-test apply -f nen-tang/k8s-agent-review-test.yaml
+# Đăng ký trên web: Quản trị agent › Kết nối agent, địa chỉ http://agent-urd-sample-0-4-0:8080.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-urd-sample-0-4-0
+  namespace: agent-review-test
+  labels: {app: agent-urd-sample, version: "0.4.0"}
+spec:
+  replicas: 1                                  # task A2A giữ trong bộ nhớ của pod
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: agent-urd-sample, version: "0.4.0"}}
+  template:
+    metadata:
+      labels: {app: agent-urd-sample, version: "0.4.0"}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: worker-07}
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001,
+                        seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: agent
+          image: localhost:30815/agent-review/agent-urd-sample:0.4.0
+          imagePullPolicy: Always
+          ports: [{containerPort: 8080, name: http}]
+          env:
+            - name: AR_API_KEY
+              valueFrom: {secretKeyRef: {name: agent-review-env, key: A2A_API_KEY}}
+            - {name: AGENT_PUBLIC_URL, value: "http://agent-urd-sample-0-4-0:8080"}
+            - {name: LLM_GATEWAY_URL, value: "http://llm-gateway:9311"}     # chỉ nhận gateway của nền tảng
+            - {name: AI_MAX_INPUT_CHARS, value: "0"}                        # gửi nguyên văn, theo ngữ cảnh model
+            - {name: AI_TIMEOUT_S, value: "960"}                            # > timeoutS 900 của claude_cli
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 20}
+          securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: "1", memory: 1Gi}}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 4Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-urd-sample-0-4-0
+  namespace: agent-review-test
+spec:
+  selector: {app: agent-urd-sample, version: "0.4.0"}
+  ports: [{name: http, port: 8080, targetPort: http}]

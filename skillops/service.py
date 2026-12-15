@@ -4,33 +4,35 @@ Tiến trình do `skillops deploy` dựng được ghim một version (DeployRun
 đi theo alias, không reload tại chỗ; đổi bản bằng cách dựng tiến trình mới.
 
 Agent: ServeConfig.agent nếu có (dev thử), không thì agent đã eval của version
-(tag `agent`), để prod chạy đúng điều kiện đã qua gate. Người deploy chỉ được thay
-model (ServeConfig.model_override).
+(tag `agent`), để prod chạy đúng điều kiện đã qua gate. LLM khi chạy thật theo
+directLlm của từng lệnh A2A (skillops.a2a.llm).
 """
 
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from skillops.agent import AgentFactory, BaseAgent
 from skillops.config import AGENT_TAG, AgentConfig, ServeConfig
 from skillops.deploy.runtime import DeployRuntime
-from skillops.utils import ConfigSingleton, LogManager, StructLogger
+from skillops.utils import ConfigSingleton, LogManager
 
 log = LogManager().get_logger(__name__)
 
 
 @dataclass(frozen=True)
 class LoadedSkill:
-    """Bản skill đã nạp: số version, metadata, agent dựng từ nội dung đã pull."""
+    """Bản skill đã nạp: số version, metadata, thư mục đã pull, agent dựng từ đó."""
 
     version: int
     skill_version: str | None
     digest: str
     agent: BaseAgent
     model: str
+    skill_dir: Path
 
 
 class SkillService(metaclass=ConfigSingleton):
@@ -84,15 +86,15 @@ class SkillService(metaclass=ConfigSingleton):
                 )
             previous = self._current.version if self._current else None
             agent_cfg = self.agent_config(sv)
-            agent = AgentFactory().build(
-                self.registry.pull(sv.version), agent_cfg, self.cfg.root
-            )
+            skill_dir = Path(self.registry.pull(sv.version))
+            agent = AgentFactory().build(skill_dir, agent_cfg, self.cfg.root)
             loaded = LoadedSkill(
                 int(sv.version),
                 sv.tags.get("skill_version"),
                 sv.digest,
                 agent,
                 agent_cfg.model,
+                skill_dir,
             )
             self._current = loaded
             f.update(
@@ -106,8 +108,8 @@ class SkillService(metaclass=ConfigSingleton):
     def agent_config(self, sv: Any) -> AgentConfig:
         """Agent để phục vụ version `sv`.
 
-        cfg.agent nếu có, không thì tag `agent` (agent đã eval); rồi áp
-        cfg.model_override. Version chưa eval chính thức -> RuntimeError.
+        cfg.agent nếu có, không thì tag `agent` (agent đã eval). Version chưa
+        eval chính thức -> RuntimeError.
         """
         agent = self.cfg.agent
         if agent is None:
@@ -119,49 +121,12 @@ class SkillService(metaclass=ConfigSingleton):
                     f"{sv.version}"
                 )
             agent = AgentConfig.from_tag(raw)
-        override = self.cfg.model_override
-        if override and override != agent.model:
-            log.info(
-                "serve.agent.model_override",
-                "Người deploy thay model đã eval",
-                evaluated_model=agent.model,
-                model=override,
-            )
-            agent = replace(agent, model=override)
         return agent
 
     @property
     def current(self) -> LoadedSkill:
         """Bản đang phục vụ (nạp lần đầu khi cần)."""
         return self._current or self.reload()
-
-    def invoke(self, text: str) -> dict[str, Any]:
-        """Gọi skill.
-
-        Trả về {"output": JSON | None, "raw": câu trả lời, "valid_json",
-        "skill_version"}.
-        """
-        loaded = self.current  # chụp một lần cho cả request
-        res = loaded.agent.invoke(text)
-        # văn bản người dùng có thể nhạy cảm: INFO chỉ ghi độ dài, nội dung chỉ ở DEBUG
-        log.info(
-            "service.invoke",
-            "Đã gọi skill",
-            skill_version=loaded.version,
-            text_len=len(text),
-            valid_json=res.valid_json,
-            output_keys=sorted(res.output) if res.output else None,
-            duration_ms=res.latency_ms,
-        )
-        log.debug(
-            "service.invoke.input", "Văn bản đầu vào", text=StructLogger.preview(text)
-        )
-        return {
-            "output": res.output,
-            "raw": res.text,
-            "valid_json": res.valid_json,
-            "skill_version": loaded.version,
-        }
 
     def info(self) -> dict:
         """Thông tin bản đang phục vụ (cho /health; deploy kiểm version + digest)."""

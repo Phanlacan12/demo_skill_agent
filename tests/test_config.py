@@ -182,12 +182,12 @@ def test_api_section_belongs_to_project():
 
 
 def test_serving_for_dev_trial(cfg):
-    """serving(): agent của dev, API gốc; dùng cho `skillops --config S serve`."""
+    """serving(): agent của dev, định danh A2A dev; cho `skillops --config S serve`."""
     serve = cfg.serving()
     assert serve.agent == cfg.agent and serve.api == ApiConfig()
     assert serve.skill == cfg.skill and serve.mlflow == cfg.mlflow
-    assert serve.model_override is None
-    assert serve.as_log_fields()["api_class"] == "skillops.api:SkillAPI"
+    assert serve.a2a.group == f"{cfg.skill.name}@0.0.0-dev"
+    assert serve.as_log_fields()["agent"] == serve.a2a.group
 
 
 def test_agent_tag_round_trip():

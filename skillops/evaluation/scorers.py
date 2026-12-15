@@ -2,7 +2,8 @@
 
 Metric của run = trung bình điểm các mẫu. Các loại scorer dùng chung một vòng chấm:
 
-- built-in: exact_match, valid_json, json_schema, contains;
+- built-in: exact_match, valid_json, json_schema, contains; với eval.mode=a2a:
+            verdict_accuracy, a2a_result_valid (skillops.evaluation.a2a_eval);
 - custom:   lớp kế thừa `Scorer` (hoặc instance), nạp từ "module:Lop";
 - callable: hàm Python `fn(output, expected, case) -> số | bool | None`;
 - mlflow:   scorer của `mlflow.genai.scorers` (Correctness, Guidelines, ... hoặc
@@ -381,6 +382,38 @@ class MlflowScorer(Scorer):
         )
 
 
+class VerdictAccuracy(Scorer):
+    """Tỉ lệ tiêu chí có verdict đúng đáp án `{criterionCode: verdict}` của mẫu."""
+
+    def __init__(self, name: str = "verdict_accuracy"):
+        """name: tên metric."""
+        self.name = name
+
+    def score(self, result, case):
+        """Số tiêu chí đúng / số tiêu chí trong đáp án; không có đáp án: None."""
+        expected = case.expected
+        if isinstance(expected, str):
+            expected = json.loads(expected)
+        if not isinstance(expected, dict) or not expected:
+            return None
+        got = (result.output or {}).get("verdicts") or {}
+        hits = sum(got.get(code) == verdict for code, verdict in expected.items())
+        return hits / len(expected)
+
+
+class A2AResultValid(Scorer):
+    """1 nếu lượt COMPLETED và khe result đúng schema ResultDocument."""
+
+    def __init__(self, name: str = "a2a_result_valid"):
+        """name: tên metric."""
+        self.name = name
+
+    def score(self, result, case):
+        """Đúng hợp đồng hay không."""
+        out = result.output or {}
+        return out.get("state") == "COMPLETED" and not out.get("schema_errors")
+
+
 class ScorerFactory(metaclass=Singleton):
     """Singleton: dựng scorer từ spec trong config; giữ bảng type -> lớp scorer."""
 
@@ -394,6 +427,8 @@ class ScorerFactory(metaclass=Singleton):
             "valid_json": ValidJson,
             "contains": Contains,
             "json_schema": JsonSchema,
+            "verdict_accuracy": VerdictAccuracy,
+            "a2a_result_valid": A2AResultValid,
         }
 
     def register(self, type_name: str, scorer_cls: type[Scorer]) -> None:

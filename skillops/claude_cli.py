@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import tempfile
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,17 @@ from skillops.utils import LogManager, StructLogger
 
 log = LogManager().get_logger(__name__)
 
+# biến môi trường giữ lại cho tiến trình con khi lời gọi mang đăng nhập riêng (env)
+CLI_BASE_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "CLAUDE_CONFIG_DIR")
+AUTH_PATTERN = re.compile(
+    r"401|403|invalid api key|authentication|oauth token|not logged in|/login",
+    re.IGNORECASE,
+)
+
+
+class ClaudeCliAuthError(RuntimeError):
+    """Claude CLI từ chối đăng nhập / token (không thử lại)."""
+
 
 class ClaudeCli:
     """Một lời gọi `claude -p`: prompt qua stdin, đầu ra JSON theo schema.
@@ -50,8 +62,13 @@ class ClaudeCli:
              không tốn thêm. None: không cache. File cache lưu kèm token usage và chi
              phí của lời gọi gốc; file cache cũ (chưa có usage) được gọi lại một lần.
 
+    env:     biến môi trường đăng nhập RIÊNG của lời gọi (vd {"ANTHROPIC_API_KEY":
+             ...} mở từ directLlm); có env thì tiến trình con chỉ nhận CLI_BASE_ENV +
+             env, không thừa hưởng đăng nhập của máy. None: dùng môi trường hiện tại.
+
     Sau mỗi lời gọi: `last_usage` (input / output / total token, input gồm cả cache
-    read / creation của Anthropic), `last_cost_usd` (0 khi lấy từ cache), `last_cached`.
+    read / creation của Anthropic), `last_cost_usd` (0 khi lấy từ cache),
+    `last_cached`, `last_request_id` (session_id của lần chạy).
     """
 
     CACHE_FORMAT = 2
@@ -66,8 +83,11 @@ class ClaudeCli:
         tools: Sequence[str] = (),
         cache_dir: str | Path | None = None,
         retries: int = 3,
+        env: Mapping[str, str] | None = None,
     ):
         """Xem docstring của lớp."""
+        self.env = dict(env) if env is not None else None
+        self.last_request_id = ""
         self.model = model
         self.cli_path = cli_path
         self.timeout_s = timeout_s
@@ -138,7 +158,10 @@ class ClaudeCli:
         """stdout -> (kết quả theo schema, chi phí USD, token usage)."""
         outer = json.loads(stdout)
         if outer.get("is_error"):
-            raise RuntimeError(f"claude CLI lỗi: {str(outer.get('result'))[:300]}")
+            detail = str(outer.get("result"))[:300]
+            if AUTH_PATTERN.search(detail):
+                raise ClaudeCliAuthError(f"claude CLI lỗi đăng nhập: {detail}")
+            raise RuntimeError(f"claude CLI lỗi: {detail}")
         data = outer.get("structured_output")
         if not isinstance(data, dict):
             match = re.search(r"\{.*\}", str(outer.get("result", "")), re.S)
@@ -150,6 +173,13 @@ class ClaudeCli:
             raise RuntimeError("claude CLI không trả JSON theo schema")
         cost = float(outer.get("total_cost_usd") or 0.0)
         return data, cost, cls.token_usage(outer.get("usage"))
+
+    def child_env(self) -> dict[str, str] | None:
+        """Môi trường của tiến trình con: None (thừa hưởng) hoặc CLI_BASE_ENV + env."""
+        if self.env is None:
+            return None
+        base = {k: os.environ[k] for k in CLI_BASE_ENV if os.environ.get(k)}
+        return {**base, **self.env}
 
     def _cache_file(self, system: str, prompt: str, schema: dict) -> Path | None:
         """File cache của lời gọi (None khi không cache)."""
@@ -168,6 +198,7 @@ class ClaudeCli:
             # định dạng cũ (chỉ có kết quả, thiếu token): gọi lại một lần để bổ sung
             if isinstance(entry, dict) and entry.get("_cache") == self.CACHE_FORMAT:
                 self.last_cost_usd, self.last_cached = 0.0, True
+                self.last_request_id = ""
                 self.last_usage = entry.get("usage")
                 return dict(entry["data"])
         last: Exception | None = None
@@ -183,8 +214,12 @@ class ClaudeCli:
                         text=True,
                         timeout=self.timeout_s,
                         check=False,
+                        env=self.child_env(),
                     )
                 data, cost, usage = self.parse_full(proc.stdout)
+                request_id = str(json.loads(proc.stdout).get("session_id") or "")
+            except ClaudeCliAuthError:
+                raise
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
                 last = e
                 log.warning(
@@ -199,6 +234,7 @@ class ClaudeCli:
                 self.last_cost_usd = cost
                 self.total_cost_usd += cost
                 self.last_usage, self.last_cached = usage, False
+                self.last_request_id = request_id
             if cached is not None:
                 entry = {
                     "_cache": self.CACHE_FORMAT,
@@ -250,6 +286,8 @@ class ClaudeCliChatModel(BaseChatModel):
     timeout_s: int = 600
     extra_args: list[str] = Field(default_factory=list)
     cache_dir: str | None = None
+    # đăng nhập riêng của lượt (directLlm claude_cli), xem ClaudeCli.env
+    env: dict[str, str] | None = None
     _cli: ClaudeCli = PrivateAttr()
 
     def model_post_init(self, __context: Any) -> None:
@@ -260,6 +298,7 @@ class ClaudeCliChatModel(BaseChatModel):
             timeout_s=self.timeout_s,
             extra_args=self.extra_args,
             cache_dir=self.cache_dir,
+            env=self.env,
         )
 
     @property
@@ -393,6 +432,7 @@ class ClaudeCliChatModel(BaseChatModel):
                 "model_name": self.model or "claude-cli",
                 "cost_usd": self._cli.last_cost_usd,
                 "cached": self._cli.last_cached,
+                "id": self._cli.last_request_id,
             },
         )
         return ChatResult(generations=[ChatGeneration(message=msg)])

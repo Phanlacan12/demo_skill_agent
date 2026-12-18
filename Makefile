@@ -7,11 +7,11 @@ EXTRAS         := api,deploy,dev
 
 MAIN_FOLDER    := .
 TEST_FOLDER    := tests
-IGNORE_FOLDERS := .venv mlruns data logs __pycache__ build dist
+IGNORE_FOLDERS := .venv mlruns data logs __pycache__ build dist ket-qua
 # mỗi bản skill là một gói độc lập (các bản trùng tên module, cố ý giống nhau):
 # mypy / pylint chạy riêng từng bản; black / isort / flake8 chạy chung
-# script của skill đối soát chép nguyên từ skill gốc: không lint ở đây
-SKILL_SCRIPTS  := $(filter-out examples/doi-soat-yeu-cau/%,$(wildcard examples/*/*/skills/*/*/scripts))
+# script của skill đối soát, urd-audit chép từ skill gốc: không lint ở đây
+SKILL_SCRIPTS  := $(filter-out examples/doi-soat-yeu-cau/% examples/tham-dinh-urd/%,$(wildcard examples/*/*/skills/*/*/scripts))
 comma          := ,
 empty          :=
 space          := $(empty) $(empty)

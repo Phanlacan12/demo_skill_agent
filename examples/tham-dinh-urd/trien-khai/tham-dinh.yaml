@@ -1,0 +1,50 @@
+# Project "tham-dinh" của NGƯỜI DEPLOY: gateway :8010 là mặt tiền A2A của agent thẩm định URD.
+# BE đăng ký MỘT địa chỉ: <gateway.public_url>/urd-audit/1.0.0/  (card, /health, /a2a). Các bản build, canary,
+# rollback nằm sau gateway, BE không thấy.
+#   skillops --project tham-dinh.yaml gateway
+#   skillops --project tham-dinh.yaml deploy --skill urd-audit [--strategy canary]
+#   skillops --project tham-dinh.yaml status | rollback --skill urd-audit | undeploy
+# Đường dẫn tương đối tính theo thư mục chứa file này.
+
+project: tham-dinh
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+
+redis_url: ${REDIS_URL:-redis://localhost:6379/0}
+
+gateway:
+  host: 0.0.0.0
+  port: 8010
+  public_url: ${URD_GATEWAY_PUBLIC_URL:-}     # địa chỉ BE gọi (ghi vào card); trống: http://localhost:8010
+
+api_port_range: 8301-8399
+
+rollout:
+  strategy: ${ROLLOUT_STRATEGY:-bluegreen}    # bluegreen | canary
+  canary:
+    steps: [10, 50, 100]
+    step_interval_s: ${CANARY_STEP_INTERVAL_S:-600}   # một lượt thẩm định mất vài phút: mỗi bước đủ dài để có task
+    max_error_rate: 0.05
+    min_requests: 5
+  health_timeout_s: 120
+  smoke_samples: 1
+  drain_timeout_s: 30          # quá hạn mà bản cũ còn task: để DRAINING, vẫn trả lời BE tới khi xong
+  request_timeout_s: 60
+
+skills:
+  urd-audit:
+    alias: prod
+    a2a:
+      agent_code: urd-audit    # agent_code, agent_version khớp a2a/agent-card.yaml của skill
+      agent_version: 1.0.0     # đổi khai báo card -> tăng, BE đăng ký phiên bản mới
+      max_active_tasks: 2
+      api_keys: ["${URD_A2A_KEY:-}", "${URD_A2A_KEY_OLD:-}"]   # X-API-Key (>= 32 ký tự), 2 khoá khi xoay
+      private_key_file: ${URD_LLM_PRIVATE_KEY_FILE:-}          # khoá RSA mở directLlm.credential
+      max_output_tokens: 16384
+      smoke_commands: [smoke/lenh-1.yaml]                      # chạy thử bản mới trước khi nhận traffic
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}
+  dir: logs

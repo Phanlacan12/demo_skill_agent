@@ -1,0 +1,32 @@
+# Các ca so sánh với skill bản md. Tài liệu dự án, không commit; `goc` tương đối với file này hoặc đặt URD_TAI_LIEU.
+# loai: loại SPDV giả định để hai bên chấm cùng điều kiện, người dùng sửa lại nếu khác thực tế.
+goc: ../../../../..
+ca:
+  ioc-2.8:
+    urd: IOC_test/VNPT_IOC_URD_V2.8.docx
+    srs: IOC_test/VNPT_IOC_SRS_V2.8.docx
+    loai: moi
+    san_pham: VNPT IOC
+    phien_ban: 2.8.0
+    # Bản md kết luận sai, đã kiểm lại trên file .docx: không tính vào chỉ số so sánh, không làm đáp án eval
+    ban_cu_sai:
+      URD-E03: "mã UR01–UR326 là số tự động của Word, extract.py bản cũ đọc thành ô trống"
+      URD-E04: "như URD-E03"
+      URD-F02: "mã YC_1–YC_50 là số tự động của Word, extract.py bản cũ đọc thành ô trống"
+  hisl2-3.18.2:
+    urd: hisl_source/docs/VSC_HISL2_RD_URD_v3.18.2.docx
+    srs: hisl_source/docs/VSC_HISL2_RD_SRS_v3.15.2.docx
+    loai: nang-cap
+    san_pham: HISL2
+    phien_ban: 3.18.2
+  ioc-2.0.0:
+    urd: hisl_source/doc_ioc_ver2.0/01. IOC_URD_V2.0.0.docx
+    srs: hisl_source/doc_ioc_ver2.0/02.IOC_SRS_v2.0.0.docx
+    loai: nang-cap
+    san_pham: VNPT IOC
+    phien_ban: 2.0.0
+  vnpt-check-0.1:                  # chỉ có URD: nhánh thiếu SRS
+    urd: hisl_source/URD_VNPT_Check_v0.1.docx
+    loai: moi
+    san_pham: VNPT Check
+    phien_ban: 0.1.0

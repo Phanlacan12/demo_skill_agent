@@ -42,6 +42,7 @@ API_KEY_HEADER = "x-api-key"
 CARD_PATH = ".well-known/agent-card.json"
 DEFAULT_AFFINITY_S = 5 * 3600  # không đọc được limits.deadline: 4 giờ + 1 giờ
 AFFINITY_GRACE_S = 3600
+DEFAULT_MAX_REQUEST_BYTES = 262144  # chưa có card: trần mặc định của hợp đồng
 MAX_AFFINITY_S = 8 * 24 * 3600  # hợp đồng: deadline ≤ 7 ngày
 
 
@@ -156,15 +157,16 @@ class AgentFacade:
     ) -> Reply:
         """Xác thực, parse, định tuyến theo phương thức."""
         card = self.stored_card(state)
-        if card is None:
-            return Reply.rpc_error(None, RpcCode.BUSY, "Agent chưa sẵn sàng")
         keys = self.cfg.a2a(target.skill).api_keys
         settings = ServerSettings(self.url(target), keys)
         rid: Any = None
         try:
             if not settings.accepts(headers.get(API_KEY_HEADER, "")):
                 raise RpcFault(RpcCode.TASK_NOT_FOUND, "X-API-Key sai hoặc thiếu", 401)
-            rid, method, params = parse_rpc(body, card.max_request_bytes)
+            limit = card.max_request_bytes if card else DEFAULT_MAX_REQUEST_BYTES
+            rid, method, params = parse_rpc(body, limit)
+            if card is None:
+                raise RpcFault(RpcCode.BUSY, "Agent chưa sẵn sàng")
             if method == "SendMessage":
                 call = (rid, params, headers, body)
                 return self.send_message(target, state, card, call)
@@ -185,7 +187,7 @@ class AgentFacade:
 
         call = (id, params, headers, thân request gốc).
         """
-        _, params, headers, body = call
+        rid, params, headers, body = call
         msg = params.get("message") or {}
         mid = str(msg.get("messageId") or "")
         run = run_part(msg)
@@ -204,6 +206,8 @@ class AgentFacade:
             if reply is not None:
                 return reply
         reply, upstream = self.forward_new(target, state, headers, body)
+        if upstream is None:  # gateway tự trả lời: giữ id của lời gọi
+            reply.body["id"] = rid
         result = reply.body.get("result") or {}
         if upstream and result.get("id"):
             ttl = affinity_ttl(cmd)

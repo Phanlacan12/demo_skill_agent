@@ -191,10 +191,14 @@ def test_unknown_agent_and_down_agent(project_store, store, make_gateway):
     gw = make_gateway()
     assert gw.get(f"{BASE}/health").status_code == 404
     project_store.register(GROUP)
+    status, body = call(gw, "SendMessage", send_params())  # chưa có card
+    assert (status, body["error"]["code"], body["id"]) == (200, RpcCode.BUSY, "1")
+    assert call(gw, "GetTask", {"id": "x"}, key="sai")[0] == 401
     store.front.set_card(agent_card(*AGENT))
     assert gw.get(f"{BASE}/health").status_code == 503
     status, body = call(gw, "SendMessage", send_params())
     assert status == 200 and check(body)["error"]["code"] == RpcCode.BUSY
+    assert body["id"] == "1"  # lỗi do gateway tự trả vẫn mang id của BE
 
 
 # ---------- I3, I8: xác thực, khuôn ----------

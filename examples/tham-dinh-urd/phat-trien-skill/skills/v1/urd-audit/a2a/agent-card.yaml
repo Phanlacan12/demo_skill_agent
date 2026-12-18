@@ -1,0 +1,78 @@
+# Phần khai báo card của agent thẩm định URD (hợp đồng agent-a2a/v1 1.10.0).
+# Đủ trường như template_a2a/agent-urd-sample/agent-card.yaml, trừ ô input `repo` (agent không nhận mã nguồn).
+# Định danh (version, agentCode, agentVersion) ghi ở đây phải khớp nhau và khớp skills.urd-audit.a2a trong file project;
+# lúc deploy, giá trị của file project được dùng.
+# Đổi khai báo thì tăng agentVersion ở cả hai nơi, BE đọc lại card.
+# Lúc chạy skillops chỉ điền supportedInterfaces[].url và khoá công khai (keyId, publicKeyJwk).
+name: Thẩm định URD theo checklist 59 tiêu chí
+description: >-
+  Thẩm định tài liệu URD theo checklist của công ty (59 tiêu chí, nhóm A–G), đối chiếu với SRS cùng bộ; trả kết luận
+  từng tiêu chí, báo cáo và checklist Excel đã điền. Không nhận tài liệu chiến lược, PRD, URD bản trước: tiêu chí cần
+  các tài liệu đó được trả về dạng cần người kiểm tra.
+version: 1.0.0
+supportedInterfaces:
+  - {url: "", protocolBinding: JSONRPC}        # điền lúc chạy: địa chỉ của agent trên gateway
+securitySchemes:
+  arKey: {apiKeySecurityScheme: {location: header, name: X-API-Key}}
+security: [{arKey: []}]
+defaultInputModes: [application/json]
+defaultOutputModes: [application/json]
+skills:
+  - id: score
+    name: Thẩm định URD
+    description: Chấm URD theo checklist 59 tiêu chí, đối chiếu SRS
+    tags: [review, urd, checklist]
+capabilities:
+  streaming: false
+  pushNotifications: true
+  extensions:
+    - uri: urn:agent-review:review:v1
+      required: true
+      params:
+        apiVersion: v1
+        agentCode: urd-audit
+        agentVersion: 1.0.0
+        providerFeatures: [structured_output]
+        llmAccess:
+          modes: [direct]
+          direct:
+            providerTypes: [anthropic_api, claude_cli]
+            needs: [apiKey, model, baseUrl]
+            credentialEncryption: {alg: RSA-OAEP-256+A256GCM}
+        operations:
+          - name: score
+            outputSlots:
+              - {name: result, maxBytes: 4194304, mediaType: application/json, required: true,
+                 label: Kết luận theo tiêu chí, display: table}
+              - {name: artifact-1, maxBytes: 1048576, mediaType: text/markdown, required: false,
+                 label: Báo cáo thẩm định URD, display: markdown, fileName: bao-cao-tham-dinh-urd.md}
+              - {name: artifact-2, maxBytes: 4194304,
+                 mediaType: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, required: false,
+                 label: Checklist URD đã điền, display: download, fileName: checklist-urd.xlsx}
+        limits: {maxActiveTasks: 2, maxRequestBytes: 262144}
+        declaration:
+          declarationSchemaVersion: 1
+          agentCode: urd-audit
+          agentVersion: 1.0.0
+          displayName: Thẩm định URD theo checklist 59 tiêu chí
+          integration: {mode: dynamic, code: URDAUDIT, description: "Thẩm định URD theo checklist công ty, đối chiếu SRS"}
+          jobTypes:
+            - {code: URD_CHECKLIST_REVIEW, name: Thẩm định URD theo checklist, documentType: URD, modes: [review, self_check]}
+          inputs:
+            - {key: urd, label: Tài liệu URD, kind: file, purpose: subject, requirement: required,
+               formats: [docx], maxFiles: 1, maxMb: 50, docType: URD}
+            - {key: srs, label: Tài liệu SRS cùng bộ, kind: file, purpose: reference, requirement: recommended,
+               formats: [docx], maxFiles: 1, maxMb: 50, docType: SRS,
+               description: "Dùng để đối chiếu; thiếu SRS thì 8 tiêu chí đối chiếu không được kết luận Đạt"}
+          options:
+            - {key: loai-spdv, label: Loại SPDV (mới / nâng cấp), type: enum, values: [moi, nang-cap], default: moi, required: false}
+            - {key: san-pham, label: Tên sản phẩm, type: string, required: false}
+            - {key: phien-ban, label: Phiên bản đề nghị thẩm định, type: string, required: false}
+          masking: {by: agent, kinds: [EMAIL, PHONE], description: "Che email, số điện thoại trong trích dẫn và báo cáo"}
+          outputs:
+            checklist: {criteriaSetId: urd-checklist-59}
+            artifacts: [{kind: report, formats: [md, xlsx], releaseDefault: true}]
+          criteriaSets: [{setId: urd-checklist-59, kind: checklist, bundled: false}]
+          ai: {askGranularity: criterion, needsTools: false}
+          capabilities: {repoRead: false, rescore: false, publishChecklist: false, selfCheck: true, quotaResume: false}
+          eval: {config: "so với kết quả skill bản md chạy bằng Claude Code (kiem-thu/so_sanh_ban_cu.py)"}

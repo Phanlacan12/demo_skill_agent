@@ -1,0 +1,4 @@
+# phụ thuộc của skill urd-audit, cài thêm vào môi trường chạy skillops
+python-docx>=1.1
+openpyxl>=3.1
+spylls>=0.1.7

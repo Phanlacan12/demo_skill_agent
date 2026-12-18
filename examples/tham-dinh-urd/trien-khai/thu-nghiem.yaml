@@ -1,0 +1,40 @@
+# Project "tham-dinh-thu-nghiem" của NGƯỜI DEPLOY: môi trường thử, gateway riêng ở cổng 8011.
+# Cùng skill với tham-dinh.yaml, agent_version riêng; BE thử đăng ký <gateway>/urd-audit/0.1.0/.
+# Không có smoke_commands nên deploy không cần khoá AI: chỉ kiểm health + card. Khoá AI đến từ lệnh của BE.
+#   skillops --project thu-nghiem.yaml gateway
+#   skillops --project thu-nghiem.yaml deploy --skill urd-audit
+
+project: tham-dinh-thu-nghiem
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+
+redis_url: ${REDIS_URL:-redis://localhost:6379/0}
+
+gateway:
+  host: 0.0.0.0
+  port: 8011
+  public_url: ${URD_GATEWAY_PUBLIC_URL:-}     # địa chỉ BE gọi (ghi vào card); trống: http://localhost:8011
+
+api_port_range: 8401-8499
+
+rollout:
+  strategy: bluegreen
+  health_timeout_s: 120
+  drain_timeout_s: 10
+
+skills:
+  urd-audit:
+    alias: prod
+    a2a:
+      agent_code: urd-audit
+      agent_version: 0.1.0
+      max_active_tasks: 1
+      api_keys: ["${URD_A2A_KEY:-}"]
+      private_key_file: ${URD_LLM_PRIVATE_KEY_FILE:-}
+      max_output_tokens: 16384
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}
+  dir: logs

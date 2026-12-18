@@ -20,6 +20,7 @@ báo kèm callback tiến độ.
 from __future__ import annotations
 
 import time
+from functools import cache, cached_property
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -128,6 +129,33 @@ class UsageCallback(BaseCallbackHandler):
             self.report()
 
 
+@cache
+def _chat_anthropic() -> type:
+    """ChatAnthropic gửi khoá bằng `x-api-key` (hợp đồng B5).
+
+    SDK anthropic bản mới gửi `Authorization: Bearer`; baseUrl của kết nối AI có thể
+    là proxy chỉ đọc `x-api-key`. Nạp trễ: langchain_anthropic nặng.
+    """
+    from anthropic import Omit
+    from langchain_anthropic import ChatAnthropic
+
+    class XApiKeyChatAnthropic(ChatAnthropic):
+        """Chỉ đổi header xác thực."""
+
+        @cached_property
+        def _client_params(self) -> dict[str, Any]:
+            """Tham số client: thêm x-api-key, bỏ Authorization."""
+            params = dict(super()._client_params)
+            params["default_headers"] = {
+                **(params.get("default_headers") or {}),
+                "x-api-key": self.anthropic_api_key.get_secret_value(),
+                "Authorization": Omit(),
+            }
+            return params
+
+    return XApiKeyChatAnthropic
+
+
 class DirectLlmFactory:
     """Dựng chat model của một lượt từ `directLlm` (cách 2)."""
 
@@ -182,8 +210,6 @@ class DirectLlmFactory:
         callback: UsageCallback,
     ) -> Any:
         """ChatAnthropic gọi Messages API của nhà cung cấp."""
-        from langchain_anthropic import ChatAnthropic
-
         kwargs: dict[str, Any] = {
             "model": model,
             "api_key": secret,
@@ -193,7 +219,7 @@ class DirectLlmFactory:
         }
         if direct.get("baseUrl"):
             kwargs["base_url"] = str(direct["baseUrl"])
-        return ChatAnthropic(**kwargs)
+        return _chat_anthropic()(**kwargs)
 
     def _claude_cli(self, model: str, secret: str, callback: UsageCallback) -> Any:
         """ClaudeCliChatModel với token riêng của lượt."""

@@ -1,0 +1,371 @@
+# Checklist thẩm định URD: 59 tiêu chí, nhóm A–G. Sinh từ sheet URD của
+# examples/tham-dinh-urd/phat-trien-skill/skills/v1/urd-audit/references/checklist_template.xlsx
+#   code       mã tiêu chí (khớp cột Mã của file Excel và rule_id của urd_checklist_rules.json)
+#   stt        số thứ tự trong file Excel
+#   content    nội dung kiểm tra
+#   guidance   hướng dẫn kiểm tra (không có thì bỏ trống)
+#   level      Chính / Phụ: Chính Không đạt thì kết luận KHÔNG ĐẠT, Phụ Không đạt thì ĐẠT CÓ ĐIỀU KIỆN
+#   appliesTo  loại SPDV áp dụng: Tất cả / Mới, Nâng cấp / Nâng cấp
+# conclusion: quy tắc kết luận của sheet Tổng hợp trong file checklist gốc.
+setId: urd-checklist-59
+version: '1.0'
+kind: checklist
+title: CHECKLIST THẨM ĐỊNH TÀI LIỆU ĐẶC TẢ YÊU CẦU NGƯỜI SỬ DỤNG (URD)
+source: Checklist_tham_dinh_URD_SRS_PRD v1.0.xlsx (sheet URD)
+verdicts:
+- Đạt
+- Không đạt
+- N/A
+instructions: 'Chỉ nhập vào các ô nền vàng (Kết quả, Vị trí / bằng chứng, Yêu cầu chỉnh sửa). Kết quả chọn: Đạt / Không đạt / N/A. Chọn N/A phải ghi lý do.'
+conclusion:
+- when: Còn tiêu chí chưa có kết quả
+  result: CHƯA HOÀN THÀNH
+- when: Có ít nhất 1 tiêu chí mức Chính Không đạt
+  result: KHÔNG ĐẠT
+- when: Chỉ có tiêu chí mức Phụ Không đạt
+  result: ĐẠT CÓ ĐIỀU KIỆN
+- when: Không có tiêu chí Không đạt
+  result: ĐẠT
+total: 59
+groups:
+- code: A
+  title: Kiểm soát tài liệu và hình thức (áp dụng chung)
+  criteria:
+  - code: URD-A01
+    stt: 1
+    content: Sử dụng đúng biểu mẫu hiện hành của công ty cho loại tài liệu (URD/SRS/PRD); không dùng mẫu cũ hoặc mẫu của loại tài liệu khác.
+    guidance: So sánh cấu trúc chương mục với biểu mẫu hiện hành.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-A02
+    stt: 2
+    content: 'Trang bìa đủ thông tin: tên hệ thống/sản phẩm, tên tài liệu, phân hệ (nếu có), Mã số, Phiên bản, Ngày hiệu lực.'
+    guidance: Kiểm tra trang bìa, không để trống trường nào.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-A03
+    stt: 3
+    content: Mã số tài liệu đặt đúng quy tắc, không để trống, thống nhất giữa các tài liệu trong bộ.
+    guidance: Đối chiếu mã số trên bìa của URD, SRS, PRD.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-A04
+    stt: 4
+    content: 'Phiên bản thống nhất giữa trang bìa, dòng cuối Lịch sử thay đổi và tên file; phiên bản tài liệu tương ứng phiên bản phần mềm theo quy tắc cập nhật tại mục 1.3.5 QĐ 1096 (thay đổi phiên bản vá (z): URD giữ nguyên phiên bản, SRS cập nhật theo phiên bản phần mềm).'
+    guidance: Đọc 3 vị trí, phải cùng một giá trị; đối chiếu phiên bản phần mềm và mức thay đổi x/y/z được khai báo.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-A05
+    stt: 5
+    content: Bảng ký đủ 4 vai trò Soạn thảo, Xem xét, Thẩm định, Phê chuẩn; đủ họ tên, chức danh, ngày.
+    guidance: Không bỏ dòng, không để trống ô họ tên/chức danh/ngày.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-A06
+    stt: 6
+    content: 'Phân tách vai trò: người soạn thảo không đồng thời là người xem xét; người thẩm định khác người phê chuẩn; người phê chuẩn đúng thẩm quyền; chức danh của cùng một người thống nhất giữa các tài liệu. Thẩm quyền phê duyệt theo QĐ 1096 mục 1.3.5.a: cấp dự án là PdM, cấp Công ty là Ban CLSP.'
+    guidance: Đối chiếu họ tên, chức danh trong bảng ký của cả bộ.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-A07
+    stt: 7
+    content: 'Ngày tháng hợp lý: Soạn thảo ≤ Xem xét ≤ Thẩm định ≤ Phê chuẩn ≤ Ngày hiệu lực; đúng định dạng dd/mm/yyyy; khi nâng phiên bản, bảng ký được cập nhật theo phiên bản mới.'
+    guidance: So sánh các mốc ngày; đối chiếu với ngày hiệu lực của phiên bản hiện tại.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-A08
+    stt: 8
+    content: 'Lịch sử thay đổi ghi đủ các phiên bản: phiên bản, người thực hiện, người xem xét/phê duyệt, ngày hiệu lực, nội dung thay đổi cụ thể (không ghi chung chung như "Cập nhật phiên bản"); phiên bản đầu ghi "Khởi tạo".'
+    guidance: Đọc bảng Lịch sử thay đổi; đối chiếu giữa URD, SRS, PRD.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-A09
+    stt: 9
+    content: Mục lục, mục lục hình, mục lục bảng đã được cập nhật, khớp tiêu đề và số trang trong thân tài liệu.
+    guidance: Cập nhật lại trường (Update field) và so sánh.
+    level: Phụ
+    appliesTo: Tất cả
+  - code: URD-A10
+    stt: 10
+    content: Đánh số chương mục liên tục, đúng cấp, không trùng, không nhảy số; tên mục phản ánh đúng nội dung; không có tiêu đề lặp lại.
+    guidance: Rà khung điều hướng (Navigation pane).
+    level: Phụ
+    appliesTo: Tất cả
+  - code: URD-A11
+    stt: 11
+    content: Hình vẽ, bảng biểu có số thứ tự liên tục, không trùng, tên hình đúng nội dung; hình ảnh rõ nét, đọc được.
+    guidance: Rà mục lục hình và chú thích từng hình.
+    level: Phụ
+    appliesTo: Tất cả
+  - code: URD-A12
+    stt: 12
+    content: Đã xóa toàn bộ nội dung hướng dẫn của biểu mẫu (trong [ ], < >, chữ nghiêng hướng dẫn), nhãn phiên bản nội bộ (vd [v4.3]), dòng trống thừa trong bảng.
+    guidance: Tìm các ký tự [ ] < > và chữ nghiêng.
+    level: Phụ
+    appliesTo: Tất cả
+  - code: URD-A13
+    stt: 13
+    content: Không còn nội dung sao chép từ sản phẩm hoặc tài liệu khác chưa được chỉnh sửa (tên sản phẩm, nghiệp vụ, công nghệ, số liệu không thuộc sản phẩm này).
+    guidance: Đọc lướt toàn văn, tìm tên sản phẩm/nghiệp vụ lạ; chú ý phần phi chức năng, kiến trúc, đặc tính.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-A14
+    stt: 14
+    content: Chính tả, thuật ngữ, viết tắt nhất quán; không có lỗi do thay thế hàng loạt (số liệu bất thường, mã bị biến dạng).
+    guidance: Dùng công cụ kiểm tra chính tả; rà các con số bất thường.
+    level: Phụ
+    appliesTo: Tất cả
+  - code: URD-A15
+    stt: 15
+    content: 'Mục Tài liệu liên quan liệt kê đủ tài liệu căn cứ: văn bản pháp lý, tài liệu chiến lược sản phẩm, URD/SRS liên quan; có tên, số hiệu/phiên bản, tên file.'
+    guidance: Không để trống hoặc ghi "Không có" khi thực tế có căn cứ.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-A16
+    stt: 16
+    content: Bảng thuật ngữ và viết tắt có đủ các thuật ngữ được dùng trong tài liệu, không chứa thuật ngữ không dùng; định nghĩa thống nhất giữa các tài liệu.
+    guidance: Đối chiếu thuật ngữ với nội dung.
+    level: Phụ
+    appliesTo: Tất cả
+  - code: URD-A17
+    stt: 17
+    content: Văn bản pháp lý, tiêu chuẩn, quy định được viện dẫn còn hiệu lực; trích dẫn đúng số hiệu, ngày ban hành, tên văn bản.
+    guidance: Kiểm tra tình trạng hiệu lực tại thời điểm thẩm định.
+    level: Chính
+    appliesTo: Tất cả
+- code: B
+  title: Tổng quan
+  criteria:
+  - code: URD-B01
+    stt: 18
+    content: Mục đích nêu rõ tài liệu đặc tả yêu cầu người sử dụng của sản phẩm/phân hệ nào và phục vụ những ai.
+    level: Phụ
+    appliesTo: Tất cả
+  - code: URD-B02
+    stt: 19
+    content: Phạm vi nêu rõ các phân hệ/chức năng được đặc tả, phạm vi triển khai và các tài liệu tiếp theo xây dựng dựa trên URD (SRS, thiết kế, kiểm thử).
+    level: Chính
+    appliesTo: Tất cả
+- code: C
+  title: Tổng quan hệ thống
+  criteria:
+  - code: URD-C01
+    stt: 20
+    content: 'Bảng Mục tiêu hệ thống: mỗi mục tiêu có mã (MTxx), tên mục tiêu, tác nhân liên quan, mức độ ưu tiên.'
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-C02
+    stt: 21
+    content: Mục tiêu cụ thể, phân biệt được, gắn với nhu cầu nghiệp vụ (không chỉ lặp lại tên chức năng).
+    level: Phụ
+    appliesTo: Tất cả
+  - code: URD-C03
+    stt: 22
+    content: Mỗi mục tiêu được hiện thực bởi ít nhất một nhóm yêu cầu chức năng (truy vết Mục tiêu → Yêu cầu).
+    guidance: Lập bảng ánh xạ MTxx ↔ nhóm yêu cầu.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-C04
+    stt: 23
+    content: 'Bảng Tác nhân/Đối tượng người dùng: tên, mô tả, thông tin Vào/Ra, lợi ích mong đợi; có cả tác nhân là hệ thống bên ngoài.'
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-C05
+    stt: 24
+    content: Tên tác nhân dùng thống nhất trong toàn tài liệu (bảng tác nhân, quy trình, cột tác nhân của yêu cầu).
+    level: Phụ
+    appliesTo: Tất cả
+  - code: URD-C06
+    stt: 25
+    content: Mô hình vai trò, phân cấp quản trị, phân quyền dữ liệu được mô tả (khi có nhiều cấp người dùng).
+    level: Phụ
+    appliesTo: Tất cả
+- code: D
+  title: Quy trình nghiệp vụ
+  criteria:
+  - code: URD-D01
+    stt: 26
+    content: Có quy trình nghiệp vụ tổng thể, gồm sơ đồ và bảng mô tả bước.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-D02
+    stt: 27
+    content: Có quy trình nghiệp vụ chi tiết cho các nghiệp vụ chính.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-D03
+    stt: 28
+    content: 'Bảng mô tả bước có mã bước theo quy tắc của BM_URD: <Viết tắt của quy trình>.xx.<Tên bước quy trình>; quy trình con <Viết tắt của quy trình>.xx.yy.<Tên bước quy trình con>; có tên bước, người thực hiện, diễn giải; khớp với sơ đồ.'
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-D04
+    stt: 29
+    content: Quy trình bao phủ đủ vòng đời nghiệp vụ/dịch vụ (khởi tạo, điều chỉnh, gia hạn, hủy…) và các nhánh ngoại lệ (từ chối, yêu cầu bổ sung, quá hạn).
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-D05
+    stt: 30
+    content: Mỗi bước quy trình có chức năng tương ứng ở chương Yêu cầu chức năng.
+    guidance: Đối chiếu bảng bước với danh sách yêu cầu.
+    level: Chính
+    appliesTo: Tất cả
+- code: E
+  title: Yêu cầu chức năng
+  criteria:
+  - code: URD-E01
+    stt: 31
+    content: Có sơ đồ phân rã chức năng tổng thể và sơ đồ cho từng phân hệ/module.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-E02
+    stt: 32
+    content: Yêu cầu tổ chức theo cấu trúc Phân hệ → Module/Nhóm chức năng → Chức năng, trình bày bằng bảng mô tả yêu cầu đúng mẫu.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-E03
+    stt: 33
+    content: Mỗi yêu cầu có mã duy nhất theo quy tắc thống nhất (tiền tố + số thứ tự), không trùng, không sai định dạng, sắp xếp theo thứ tự.
+    guidance: Lọc cột Mã yêu cầu, kiểm tra trùng và định dạng.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-E04
+    stt: 34
+    content: Mã yêu cầu bị khuyết (yêu cầu đã loại bỏ) có ghi chú lý do; mã đã dùng không tái sử dụng cho yêu cầu khác.
+    level: Phụ
+    appliesTo: Tất cả
+  - code: URD-E05
+    stt: 35
+    content: 'Mỗi yêu cầu mô tả đủ 5 phần: Phát biểu yêu cầu, Thông tin đầu vào, Thông tin đầu ra, Chức năng xử lý, Các ngoại lệ.'
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-E06
+    stt: 36
+    content: Thông tin đầu vào nêu rõ từng trường dữ liệu, trường bắt buộc (*), kiểu dữ liệu và ràng buộc giá trị (độ dài, định dạng, phạm vi).
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-E07
+    stt: 37
+    content: Các ngoại lệ, điều kiện lỗi, quy tắc phân quyền dữ liệu được nêu cụ thể (không ghi "N/A" đối với thao tác thêm, sửa, xóa, phê duyệt).
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-E08
+    stt: 38
+    content: Điền đủ Mức độ ưu tiên, Mức độ quan trọng, Tác nhân thực hiện; dùng một thang giá trị thống nhất trong toàn tài liệu.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-E09
+    stt: 39
+    content: Mỗi yêu cầu chỉ mô tả một chức năng; diễn đạt rõ ràng, kiểm chứng được, không dùng từ mơ hồ ("thân thiện", "nhanh", "v.v.", "…").
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-E10
+    stt: 40
+    content: Không có yêu cầu trùng lặp hoặc mâu thuẫn; chức năng dùng chung dẫn chiếu đúng tài liệu/phân hệ dùng chung.
+    level: Phụ
+    appliesTo: Tất cả
+  - code: URD-E11
+    stt: 41
+    content: 'Với bản nâng cấp: đánh dấu rõ yêu cầu Thêm mới / Sửa đổi / Giữ nguyên / Loại bỏ so với phiên bản trước.'
+    level: Chính
+    appliesTo: Nâng cấp
+  - code: URD-E12
+    stt: 41
+    content: Xác định chức năng, nghiệp vụ cần đánh giá hiệu năng hoặc trải nghiệm giao diện UI (chức năng trọng yếu, có tần suất truy cập hoặc mức độ tương tác với database lớn).
+    guidance: Căn cứ QĐ 1096 bước 2.8, 2.9.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-E13
+    stt: 41
+    content: 'Với SPDV đang cung cấp dịch vụ: URD mô tả đầy đủ chức năng đã được công bố của sản phẩm, dịch vụ.'
+    guidance: Căn cứ QĐ 1096 bước 2.2. Đối chiếu PRD, tài liệu salekit đã phát hành.
+    level: Chính
+    appliesTo: Nâng cấp
+  - code: URD-E14
+    stt: 41
+    content: 'URD được cập nhật đúng quy tắc theo mức thay đổi phiên bản: cập nhật khi thay đổi yêu cầu lớn, không tương thích (x) hoặc bổ sung tính năng mới (y); giữ nguyên khi chỉ thay đổi phiên bản vá (z).'
+    guidance: Căn cứ QĐ 1096 mục 1.3.5.b. Đối chiếu mức thay đổi khai báo với nội dung thay đổi.
+    level: Chính
+    appliesTo: Nâng cấp
+- code: F
+  title: Yêu cầu phi chức năng
+  criteria:
+  - code: URD-F01
+    stt: 42
+    content: 'Đủ 12 nhóm theo mẫu: bảo mật và phân quyền; sao lưu và phục hồi; tính khả dụng; tính ổn định; hiệu năng; tính hỗ trợ; ràng buộc thiết kế; giao tiếp; tài liệu người dùng và hỗ trợ trực tuyến; thành phần mua ngoài; pháp lý, bản quyền; tiêu chuẩn áp dụng. Nhóm không áp dụng ghi N/A kèm lý do.'
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-F02
+    stt: 43
+    content: Yêu cầu phi chức năng có bộ mã riêng, không trùng với mã yêu cầu chức năng.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-F03
+    stt: 44
+    content: 'Yêu cầu được định lượng, đo được: số người dùng đồng thời (mức tối thiểu phải đáp ứng), thời gian phản hồi theo loại tác vụ, độ sẵn sàng (%), thời gian phục hồi, tần suất sao lưu, thời gian hỗ trợ/phản hồi.'
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-F04
+    stt: 45
+    content: Các chỉ số là của chính ứng dụng; không dùng chỉ số của hạ tầng hoặc nhà cung cấp (vd uptime Data Center) để thay thế.
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-F05
+    stt: 46
+    content: 'Yêu cầu bảo mật, an toàn thông tin tuân thủ quy định ATTT hiện hành của công ty/Tập đoàn: xác thực, chính sách mật khẩu, quản lý phiên, phân quyền, mã hóa dữ liệu nhạy cảm, phòng chống tấn công phổ biến, ghi log.'
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-F06
+    stt: 47
+    content: Ràng buộc thiết kế, công nghệ, giao tiếp phù hợp với sản phẩm thực tế và định hướng công nghệ (không nêu nền tảng, trình duyệt, công cụ không liên quan hoặc đã lỗi thời).
+    level: Chính
+    appliesTo: Tất cả
+  - code: URD-F07
+    stt: 48
+    content: Giao tiếp với hệ thống bên ngoài nêu rõ hệ thống đối tác, chuẩn dữ liệu, phương thức kết nối (API, trục tích hợp…).
+    level: Phụ
+    appliesTo: Tất cả
+- code: G
+  title: Đối chiếu tài liệu chiến lược sản phẩm (SPDV mới hoặc nâng cấp)
+  criteria:
+  - code: URD-G01
+    stt: 49
+    content: Có tài liệu chiến lược sản phẩm đã được phê duyệt, còn hiệu lực; lộ trình trong chiến lược bao gồm phiên bản đang thẩm định.
+    guidance: Kiểm tra bảng ký, ngày hiệu lực, khoảng thời gian của lộ trình.
+    level: Chính
+    appliesTo: Mới, Nâng cấp
+  - code: URD-G02
+    stt: 50
+    content: URD dẫn chiếu tài liệu chiến lược trong mục Tài liệu liên quan (tên, phiên bản, ngày phê duyệt).
+    level: Chính
+    appliesTo: Mới, Nâng cấp
+  - code: URD-G03
+    stt: 51
+    content: Tên sản phẩm, mã sản phẩm, phiên bản trong URD khớp với tài liệu chiến lược.
+    level: Chính
+    appliesTo: Mới, Nâng cấp
+  - code: URD-G04
+    stt: 52
+    content: URD đáp ứng tối thiểu toàn bộ các phân hệ, tính năng đã nêu trong tài liệu chiến lược. Tài liệu chiến lược được xây dựng trước và có thể chỉ mô tả tính năng ở mức tổng quát, nên URD được phép có số lượng chức năng nhiều hơn và chi tiết hơn.
+    level: Chính
+    appliesTo: Mới, Nâng cấp
+  - code: URD-G05
+    stt: 53
+    content: Mục tiêu hệ thống trong URD phù hợp, không mâu thuẫn với mục tiêu sản phẩm trong tài liệu chiến lược.
+    level: Chính
+    appliesTo: Mới, Nâng cấp
+  - code: URD-G06
+    stt: 54
+    content: Tác nhân, đối tượng người dùng trong URD nhất quán với đối tượng khách hàng trong tài liệu chiến lược.
+    level: Phụ
+    appliesTo: Mới, Nâng cấp
+  - code: URD-G07
+    stt: 55
+    content: Ràng buộc công nghệ trong URD phù hợp định hướng công nghệ và lộ trình của tài liệu chiến lược.
+    level: Chính
+    appliesTo: Mới, Nâng cấp
+  - code: URD-G08
+    stt: 56
+    content: Chức năng trong URD ngoài phạm vi tài liệu chiến lược được đánh dấu riêng, có căn cứ bổ sung và phù hợp nguồn lực Công ty giao.
+    guidance: 'Căn cứ QĐ 1096 bước 2.5: tài liệu mô tả đủ chức năng được Công ty phê duyệt tương ứng với nguồn lực Công ty giao đơn vị phục vụ phát triển sản phẩm.'
+    level: Chính
+    appliesTo: Mới, Nâng cấp

@@ -11,6 +11,8 @@ chia theo hai vai: [phat-trien-skill/](examples/phan-loai-van-ban/phat-trien-ski
 [trien-khai/](examples/phan-loai-van-ban/trien-khai) (người deploy: hai project, đóng gói API khác nhau).
 Ví dụ thứ hai: [examples/doi-soat-yeu-cau](examples/doi-soat-yeu-cau), skill đối soát URD ↔ SRS ↔ code, dùng
 agent riêng kế thừa `skillops.BaseAgent` vì đọc cả tài liệu lẫn source code.
+Ví dụ thứ ba: [examples/tham-dinh-urd](examples/tham-dinh-urd), skill thẩm định URD chạy thành một agent A2A: BE chỉ
+thấy một agent sau gateway, các subagent chấm song song bên trong.
 
 ## Tài liệu
 

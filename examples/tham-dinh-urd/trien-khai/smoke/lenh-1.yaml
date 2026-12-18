@@ -1,0 +1,11 @@
+# Lệnh mẫu chạy thử bản mới khi deploy: cặp URD + SRS bịa (kiem-thu/tao_mau.py), gọi AI thật.
+inputs:
+  urd: [urd.docx]
+  srs: [srs.docx]
+options: {loai-spdv: moi, san-pham: VNPT Mẫu, phien-ban: 1.0.0}
+direct_llm:
+  provider: anthropic_api          # hoặc claude_cli
+  model: claude-sonnet-5-5
+  api_key_env: SMOKE_ANTHROPIC_KEY # khoá đọc từ biến môi trường
+  base_url: https://api.anthropic.com
+  max_output_tokens: 16384

@@ -1,0 +1,46 @@
+# Config của NGƯỜI PHÁT TRIỂN skill thẩm định URD.
+# Dùng: skillops --config skillops.yaml <eval|register|promote|all|serve>
+# Trước khi eval: python ../kiem-thu/so_sanh_ban_cu.py goldset   (dựng data/goldset.jsonl từ baseline của skill bản md)
+# Đường dẫn tương đối tính theo thư mục chứa file này.
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+  experiment: skill-urd-audit
+
+skill:
+  name: urd-audit
+  alias: prod
+
+agent:
+  class: scripts/urd_audit_agent.py:UrdAuditAgent
+  # model cho eval và serve thử; khi deploy, model và khoá lấy từ directLlm của từng lệnh
+  model: ${URD_MODEL:-claude-cli:sonnet}
+  options:
+    subagents: 4             # số subagent chấm song song trong một lượt
+    cache_dir: .llm_cache    # eval lại cùng skill + tài liệu không gọi Claude nữa
+    cli_timeout_s: 900
+  output: json
+
+eval:
+  mode: a2a                  # mỗi mẫu là một lượt A2A thật trên nền tảng giả
+  dataset: data/goldset.jsonl
+  input_field: command       # đường dẫn lệnh mẫu (YAML)
+  expected_field: expected   # {mã tiêu chí: verdict} của skill bản md
+  scorers:
+    - a2a_result_valid                                          # COMPLETED và đúng ResultDocument
+    - verdict_accuracy                                          # khớp verdict với skill bản md
+    - {type: custom, target: "urd_scorers:KhopChinh"}           # khop_chinh: khớp trên tiêu chí mức Chính
+    - {type: custom, target: "urd_scorers:LatChinh"}            # lat_chinh: tỉ lệ lật Đạt <-> Không đạt mức Chính
+    - {type: custom, target: "urd_scorers:CungKetLuan"}         # cung_ket_luan: cùng kết luận cuối
+  gate:
+    a2a_result_valid: 1.0
+    verdict_accuracy: 0.80
+    khop_chinh: 0.85
+    lat_chinh: {max: 0.045}                # tối đa 2 trong 45 tiêu chí Chính
+    cung_ket_luan: 1.0
+  compare_metric: verdict_accuracy
+  log_dataset: true
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}

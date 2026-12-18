@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
@@ -229,7 +230,7 @@ def test_anthropic_api_model_is_built_per_run():
         report_usage=lambda: None,
     )
     model = DirectLlmFactory(KEY, max_output_tokens=2048)(ctx)
-    assert type(model).__name__ == "ChatAnthropic"
+    assert isinstance(model, ChatAnthropic)
     assert model.anthropic_api_key.get_secret_value() == "sk-ant-api-cua-luot"
     assert model.max_tokens == 2048
     assert str(model.anthropic_api_url).startswith("https://llm.example")

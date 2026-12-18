@@ -3,10 +3,10 @@
 Card của một agent skillops ghép từ hai nguồn (docs/chuan-hoa-a2a.md, H3):
 
 - **phần khai báo** nằm trong skill (`a2a/agent-card.yaml`), được register và digest
-  cùng skill: name, description, skills, `params.operations`, `params.limits`,
-  `params.declaration`, `params.llmAccess`;
+  cùng skill: card đủ trường như agent mẫu của nền tảng (`check_declaration` kiểm lúc
+  register), gồm cả định danh mặc định;
 - **định danh** do người deploy quyết trong file project: `agentCode`,
-  `agentVersion` (phiên bản hợp đồng mà nền tảng đăng ký).
+  `agentVersion` (phiên bản hợp đồng mà nền tảng đăng ký), thay định danh trong skill.
 
 `AgentCard.compose(declaration, agent_code, agent_version)` ghép hai phần; khoá
 công khai (direct) và địa chỉ interface được điền lúc chạy.
@@ -54,17 +54,47 @@ def _sample_key() -> tuple[str, str]:
 
 
 def check_declaration(declaration: dict[str, Any]) -> list[str]:
-    """Lỗi của phần khai báo theo schema AgentCard (ghép định danh + khoá mẫu)."""
+    """Lỗi của a2a/agent-card.yaml theo schema AgentCard và về định danh.
+
+    Kiểm đúng nội dung file: chỉ điền những gì skillops điền lúc chạy (địa chỉ, khoá
+    công khai), không bù trường còn thiếu.
+    """
     from skillops.a2a.schema import ContractSchema
 
+    card = AgentCard(copy.deepcopy(declaration))
     try:
-        card = AgentCard.compose(declaration, "kiem-tra", "0.0.0")
+        identity = identity_errors(card)
     except KeyError as e:
         return [str(e)]
+    if identity:
+        return identity
     if "direct" in card.llm_modes:
         key_id, jwk = _sample_key()
         card = card.with_direct_key(key_id, json.loads(jwk), cli_available=True)
     return ContractSchema().errors("AgentCard", card.render("http://kiem-tra/a2a"))
+
+
+def identity_errors(card: AgentCard) -> list[str]:
+    """Năm chỗ ghi định danh trong card phải có đủ và khớp nhau."""
+    params = card.params
+    inner = params.get("declaration") or {}
+    places = {
+        "agentCode": {
+            "params.agentCode": params.get("agentCode"),
+            "params.declaration.agentCode": inner.get("agentCode"),
+        },
+        "agentVersion": {
+            "version": card.raw.get("version"),
+            "params.agentVersion": params.get("agentVersion"),
+            "params.declaration.agentVersion": inner.get("agentVersion"),
+        },
+    }
+    errors = []
+    for name, values in places.items():
+        errors += [f"thiếu {where}" for where, value in values.items() if not value]
+        if len({str(v) for v in values.values() if v}) > 1:
+            errors.append(f"{name} không khớp nhau: {values}")
+    return errors
 
 
 def declaration_digest(declaration: dict[str, Any]) -> str:

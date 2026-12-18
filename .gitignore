@@ -170,3 +170,10 @@ examples/phan-loai-van-ban/trien-khai/.gateway*.pid
 examples/doi-soat-yeu-cau/phat-trien-skill/data/*
 !examples/doi-soat-yeu-cau/phat-trien-skill/data/penalty_matrix.json
 !examples/doi-soat-yeu-cau/phat-trien-skill/data/mau/
+
+# Ví dụ thẩm định URD: kết quả so sánh, goldset chứa trích đoạn / đường dẫn tài liệu dự án; khoá; log
+examples/tham-dinh-urd/kiem-thu/ket-qua/
+examples/tham-dinh-urd/kiem-thu/.chay-service/
+examples/tham-dinh-urd/phat-trien-skill/data/
+examples/tham-dinh-urd/trien-khai/logs/
+examples/tham-dinh-urd/**/*.pem

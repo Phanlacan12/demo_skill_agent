@@ -1,0 +1,8 @@
+Thẩm định URD bằng skill ở {skill}: đọc {skill}/SKILL.md rồi làm đúng mọi bước.
+Đây là lượt chạy tự động: không hỏi lại, không sửa gì trong {skill}.
+- python: {python}. Mỗi lần gọi Bash là MỘT lệnh đơn bắt đầu bằng đường dẫn python này, mọi đường dẫn tuyệt đối (vd `{python} {skill}/extract.py ...`); không dùng cd, biến shell, &&, |, heredoc: sẽ bị từ chối quyền. Cần script phụ trợ thì ghi bằng Write vào output_dir rồi chạy bằng python.
+- output_dir: {out}
+- URD: {urd}
+- SRS: {srs}
+- Loại SPDV: {loai}; sản phẩm: {san_pham}; phiên bản: {phien_ban}
+Bước 2 chấm SONG SONG bằng 3 subagent như SKILL.md mô tả, gọi cả ba ở foreground trong cùng một lượt và chờ đủ ba kết quả. Không kết thúc lượt khi chưa xong: chỉ xong khi gate 3 PASS.

@@ -1,8 +1,9 @@
 # Phần khai báo card của một skill (a2a/agent-card.yaml trong thư mục skill), dùng cho test.
-# Không có agentCode / agentVersion: định danh do file project của người deploy quyết
+# agentCode / agentVersion ở đây bị định danh trong file project của người deploy thay thế
 # (AgentCard.compose). Lấy từ agent-urd-sample 0.6.0, chỉ direct (docs/chuan-hoa-a2a.md, Q3).
 name: Kiểm URD theo biểu mẫu (test)
 description: Agent test của skillops theo hợp đồng A2A v1.
+version: 1.0.0
 supportedInterfaces:
   - {url: "", protocolBinding: JSONRPC}
 securitySchemes:
@@ -20,6 +21,8 @@ capabilities:
       required: true
       params:
         apiVersion: v1
+        agentCode: urd-test
+        agentVersion: 1.0.0
         providerFeatures: [structured_output]
         llmAccess:
           modes: [direct]
@@ -37,6 +40,8 @@ capabilities:
         limits: {maxActiveTasks: 2, maxRequestBytes: 262144}
         declaration:
           declarationSchemaVersion: 1
+          agentCode: urd-test
+          agentVersion: 1.0.0
           displayName: Kiểm URD theo biểu mẫu (test)
           integration: {mode: dynamic, code: URDTEST, description: Agent test của skillops}
           jobTypes:

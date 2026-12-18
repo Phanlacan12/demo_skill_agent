@@ -1,0 +1,1254 @@
+{
+  "document_type": "URD",
+  "template_ref": "Biểu mẫu BM_URD hiện hành của công ty (chưa có file mẫu; section_ref theo cấu trúc chương URD thường gặp)",
+  "checklist_ref": "Checklist_tham_dinh_URD_SRS_PRD v1.0.xlsx (sheet URD)",
+  "input_docs": {
+    "required": [
+      "URD"
+    ],
+    "cross_check": [
+      "SRS"
+    ],
+    "external": [
+      "STRATEGY",
+      "PRD",
+      "URD_prev"
+    ],
+    "note": "Skill chỉ nạp URD và SRS. Tài liệu chiến lược (nhóm G), PRD (E13) và URD bản trước (E11, E14) nằm ngoài phạm vi: agent chấm phần kiểm được trong URD, phần cần đối chiếu tài liệu đó ghi 'Cần người kiểm tra' để người thẩm định xác nhận."
+  },
+  "product_types": [
+    "Mới",
+    "Nâng cấp"
+  ],
+  "applies_to_rule": "'Tất cả' và 'Mới, Nâng cấp' áp dụng cho cả SPDV mới và nâng cấp; 'Nâng cấp' chỉ áp dụng khi SPDV nâng cấp, SPDV mới → N/A kèm lý do.",
+  "levels": {
+    "Chính": "Thiếu hoặc sai nội dung cốt lõi, sai biểu mẫu, không truy vết được, số liệu mâu thuẫn, sao chép sản phẩm khác, URD không đáp ứng tính năng trong tài liệu chiến lược; phải sửa trước khi phê duyệt.",
+    "Phụ": "Lỗi hình thức, trình bày, chính tả; sửa trong lần cập nhật tài liệu."
+  },
+  "verdicts": [
+    "Đạt",
+    "Không đạt",
+    "N/A",
+    "Cần người kiểm tra"
+  ],
+  "verdict_rules": {
+    "Đạt": "Ghi vị trí bằng chứng (mục, trang, mã yêu cầu).",
+    "Không đạt": "Ghi vị trí và yêu cầu chỉnh sửa cụ thể.",
+    "N/A": "Ghi lý do (vd tiêu chí 'Nâng cấp' với SPDV mới, mục 'nếu có' không áp dụng).",
+    "Cần người kiểm tra": "Ghi nội dung cần xác nhận (vd thiếu tài liệu đối chiếu, cần công cụ ngoài)."
+  },
+  "conclusion_rules": [
+    {
+      "if": "còn tiêu chí chưa đánh giá",
+      "then": "CHƯA HOÀN THÀNH"
+    },
+    {
+      "if": ">=1 tiêu chí Chính = Không đạt",
+      "then": "KHÔNG ĐẠT"
+    },
+    {
+      "if": "chỉ có tiêu chí Phụ = Không đạt",
+      "then": "ĐẠT CÓ ĐIỀU KIỆN"
+    },
+    {
+      "else": "ĐẠT"
+    }
+  ],
+  "pass_rate": "Đạt / (Đạt + Không đạt), không tính N/A",
+  "legal_refs": [
+    "QĐ 226/VNPT-IT-CLGSP ngày 05/7/2018 (quản lý số hiệu phiên bản phần mềm)",
+    "QĐ 910/QĐ-VNPT IT-CLGSP ngày 11/6/2026 (Quy trình phát triển phần mềm DevSecOps, AI-First)",
+    "QĐ 1096/QĐ-VNPT IT-CLGSP ngày 10/7/2026 (Quy trình Kiểm định SPPM lần 4, mục 1.3.5)",
+    "CV 332/CV-CLGSP ngày 22/12/2023 (kịch bản đánh giá SLA)"
+  ],
+  "check_types": {
+    "doc_structure": "Kiểm tra cấu trúc, đánh số, mục lục trong chính URD.",
+    "doc_content": "Kiểm tra nội dung có mặt và đủ trong chính URD.",
+    "cross_doc": "Phải đối chiếu với SRS (cross_docs); không nạp SRS → không được Đạt.",
+    "external_doc": "Cần tài liệu ngoài phạm vi skill (external_docs: STRATEGY, PRD, URD_prev): chấm phần có trong URD, URD sai → Không đạt, còn lại → Cần người kiểm tra; không bao giờ Đạt.",
+    "conditional": "Chỉ áp dụng khi điều kiện đúng (nâng cấp, 'nếu có'); không áp dụng → N/A kèm lý do. Có external_docs thì áp thêm quy tắc external_doc.",
+    "tool": "Kiểm bằng công cụ chạy ở bước 0 (A14: spellcheck.py — spylls + hunspell-vi + en_US); agent lọc báo nhầm và kết luận.",
+    "external_info": "Cần thông tin ngoài tài liệu (vd hiệu lực văn bản pháp lý)."
+  },
+  "total_rules": 59,
+  "rules": [
+    {
+      "rule_id": "URD-A01",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Toàn bộ cấu trúc chương mục (so với BM_URD)",
+      "description": "Sử dụng đúng biểu mẫu hiện hành của công ty cho loại tài liệu (URD/SRS/PRD); không dùng mẫu cũ hoặc mẫu của loại tài liệu khác.",
+      "check_guide": "So sánh cấu trúc chương mục với biểu mẫu hiện hành.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "document",
+      "check_type": "doc_structure",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-A02",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Trang bìa",
+      "description": "Trang bìa đủ thông tin: tên hệ thống/sản phẩm, tên tài liệu, phân hệ (nếu có), Mã số, Phiên bản, Ngày hiệu lực.",
+      "check_guide": "Kiểm tra trang bìa, không để trống trường nào.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "front_matter",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "trang bìa"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "[Tên hệ thống]",
+        "[Tên sản phẩm]",
+        "[Mã số]",
+        "[Phiên bản]",
+        "[Ngày hiệu lực]",
+        "<",
+        "xx/xx/xxxx"
+      ]
+    },
+    {
+      "rule_id": "URD-A03",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Trang bìa (Mã số)",
+      "description": "Mã số tài liệu đặt đúng quy tắc, không để trống, thống nhất giữa các tài liệu trong bộ.",
+      "check_guide": "Đối chiếu mã số trên bìa của URD, SRS, PRD.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "front_matter",
+      "check_type": "cross_doc",
+      "cross_docs": [
+        "SRS"
+      ],
+      "external_docs": [],
+      "heading_hints": [
+        "trang bìa"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "[Mã số]",
+        "XXX"
+      ]
+    },
+    {
+      "rule_id": "URD-A04",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Trang bìa; dòng cuối Lịch sử thay đổi; tên file",
+      "description": "Phiên bản thống nhất giữa trang bìa, dòng cuối Lịch sử thay đổi và tên file; phiên bản tài liệu tương ứng phiên bản phần mềm theo quy tắc cập nhật tại mục 1.3.5 QĐ 1096 (thay đổi phiên bản vá (z): URD giữ nguyên phiên bản, SRS cập nhật theo phiên bản phần mềm).",
+      "check_guide": "Đọc 3 vị trí, phải cùng một giá trị; đối chiếu phiên bản phần mềm và mức thay đổi x/y/z được khai báo.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "front_matter",
+      "check_type": "cross_doc",
+      "cross_docs": [
+        "SRS"
+      ],
+      "external_docs": [],
+      "heading_hints": [
+        "lịch sử thay đổi"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "x.y.z",
+        "[Phiên bản]"
+      ]
+    },
+    {
+      "rule_id": "URD-A05",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Bảng ký (trang ký duyệt)",
+      "description": "Bảng ký đủ 4 vai trò Soạn thảo, Xem xét, Thẩm định, Phê chuẩn; đủ họ tên, chức danh, ngày.",
+      "check_guide": "Không bỏ dòng, không để trống ô họ tên/chức danh/ngày.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "front_matter",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "soạn thảo",
+        "xem xét",
+        "thẩm định",
+        "phê chuẩn"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "[Họ tên]",
+        "[Chức danh]",
+        "xx/xx/xxxx"
+      ]
+    },
+    {
+      "rule_id": "URD-A06",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Bảng ký (trang ký duyệt)",
+      "description": "Phân tách vai trò: người soạn thảo không đồng thời là người xem xét; người thẩm định khác người phê chuẩn; người phê chuẩn đúng thẩm quyền; chức danh của cùng một người thống nhất giữa các tài liệu. Thẩm quyền phê duyệt theo QĐ 1096 mục 1.3.5.a: cấp dự án là PdM, cấp Công ty là Ban CLSP.",
+      "check_guide": "Đối chiếu họ tên, chức danh trong bảng ký của cả bộ.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "front_matter",
+      "check_type": "cross_doc",
+      "cross_docs": [
+        "SRS"
+      ],
+      "external_docs": [],
+      "heading_hints": [
+        "soạn thảo",
+        "xem xét",
+        "thẩm định",
+        "phê chuẩn"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-A07",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Bảng ký; Trang bìa (Ngày hiệu lực)",
+      "description": "Ngày tháng hợp lý: Soạn thảo ≤ Xem xét ≤ Thẩm định ≤ Phê chuẩn ≤ Ngày hiệu lực; đúng định dạng dd/mm/yyyy; khi nâng phiên bản, bảng ký được cập nhật theo phiên bản mới.",
+      "check_guide": "So sánh các mốc ngày; đối chiếu với ngày hiệu lực của phiên bản hiện tại.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "front_matter",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "soạn thảo",
+        "phê chuẩn"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "xx/xx/xxxx"
+      ]
+    },
+    {
+      "rule_id": "URD-A08",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Bảng Lịch sử thay đổi",
+      "description": "Lịch sử thay đổi ghi đủ các phiên bản: phiên bản, người thực hiện, người xem xét/phê duyệt, ngày hiệu lực, nội dung thay đổi cụ thể (không ghi chung chung như \"Cập nhật phiên bản\"); phiên bản đầu ghi \"Khởi tạo\".",
+      "check_guide": "Đọc bảng Lịch sử thay đổi; đối chiếu giữa URD, SRS, PRD.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "front_matter",
+      "check_type": "cross_doc",
+      "cross_docs": [
+        "SRS"
+      ],
+      "external_docs": [],
+      "heading_hints": [
+        "lịch sử thay đổi"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "Cập nhật phiên bản",
+        "Cập nhật tài liệu",
+        "Chỉnh sửa"
+      ]
+    },
+    {
+      "rule_id": "URD-A09",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Mục lục, Mục lục hình, Mục lục bảng",
+      "description": "Mục lục, mục lục hình, mục lục bảng đã được cập nhật, khớp tiêu đề và số trang trong thân tài liệu.",
+      "check_guide": "Cập nhật lại trường (Update field) và so sánh.",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "front_matter",
+      "check_type": "doc_structure",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "mục lục"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "Error! Bookmark not defined",
+        "Lỗi! Không tìm thấy"
+      ]
+    },
+    {
+      "rule_id": "URD-A10",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Toàn văn (cấu trúc heading)",
+      "description": "Đánh số chương mục liên tục, đúng cấp, không trùng, không nhảy số; tên mục phản ánh đúng nội dung; không có tiêu đề lặp lại.",
+      "check_guide": "Rà khung điều hướng (Navigation pane).",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "document",
+      "check_type": "doc_structure",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-A11",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Chú thích hình, bảng trong toàn văn",
+      "description": "Hình vẽ, bảng biểu có số thứ tự liên tục, không trùng, tên hình đúng nội dung; hình ảnh rõ nét, đọc được.",
+      "check_guide": "Rà mục lục hình và chú thích từng hình.",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "document",
+      "check_type": "doc_structure",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [],
+      "code_targets": [],
+      "red_flags": [
+        "Hình x",
+        "Bảng x",
+        "Error! Reference source not found"
+      ]
+    },
+    {
+      "rule_id": "URD-A12",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Toàn văn",
+      "description": "Đã xóa toàn bộ nội dung hướng dẫn của biểu mẫu (trong [ ], < >, chữ nghiêng hướng dẫn), nhãn phiên bản nội bộ (vd [v4.3]), dòng trống thừa trong bảng.",
+      "check_guide": "Tìm các ký tự [ ] < > và chữ nghiêng.",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "document",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [],
+      "code_targets": [],
+      "red_flags": [
+        "[",
+        "]",
+        "<",
+        ">",
+        "[v4.3]",
+        "TBD",
+        "TODO"
+      ]
+    },
+    {
+      "rule_id": "URD-A13",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Toàn văn, chú ý phi chức năng, kiến trúc, đặc tính",
+      "description": "Không còn nội dung sao chép từ sản phẩm hoặc tài liệu khác chưa được chỉnh sửa (tên sản phẩm, nghiệp vụ, công nghệ, số liệu không thuộc sản phẩm này).",
+      "check_guide": "Đọc lướt toàn văn, tìm tên sản phẩm/nghiệp vụ lạ; chú ý phần phi chức năng, kiến trúc, đặc tính.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "document",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "phi chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-A14",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Toàn văn (kết quả spellcheck.json)",
+      "description": "Chính tả, thuật ngữ, viết tắt nhất quán; không có lỗi do thay thế hàng loạt (số liệu bất thường, mã bị biến dạng).",
+      "check_guide": "Dùng công cụ kiểm tra chính tả; rà các con số bất thường.",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "document",
+      "check_type": "tool",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-A15",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Tổng quan › Tài liệu liên quan",
+      "description": "Mục Tài liệu liên quan liệt kê đủ tài liệu căn cứ: văn bản pháp lý, tài liệu chiến lược sản phẩm, URD/SRS liên quan; có tên, số hiệu/phiên bản, tên file.",
+      "check_guide": "Không để trống hoặc ghi \"Không có\" khi thực tế có căn cứ.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "tài liệu liên quan",
+        "tài liệu tham khảo"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "Không có",
+        "N/A"
+      ]
+    },
+    {
+      "rule_id": "URD-A16",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Tổng quan › Giải thích từ ngữ và chữ viết tắt",
+      "description": "Bảng thuật ngữ và viết tắt có đủ các thuật ngữ được dùng trong tài liệu, không chứa thuật ngữ không dùng; định nghĩa thống nhất giữa các tài liệu.",
+      "check_guide": "Đối chiếu thuật ngữ với nội dung.",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "cross_doc",
+      "cross_docs": [
+        "SRS"
+      ],
+      "external_docs": [],
+      "heading_hints": [
+        "thuật ngữ",
+        "viết tắt",
+        "giải thích từ ngữ"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-A17",
+      "section": "A. Kiểm soát tài liệu và hình thức (áp dụng chung)",
+      "section_ref": "Tài liệu liên quan; các chỗ viện dẫn văn bản",
+      "description": "Văn bản pháp lý, tiêu chuẩn, quy định được viện dẫn còn hiệu lực; trích dẫn đúng số hiệu, ngày ban hành, tên văn bản.",
+      "check_guide": "Kiểm tra tình trạng hiệu lực tại thời điểm thẩm định.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "document",
+      "check_type": "external_info",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "tài liệu liên quan"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-B01",
+      "section": "B. Tổng quan",
+      "section_ref": "Tổng quan › Mục đích",
+      "description": "Mục đích nêu rõ tài liệu đặc tả yêu cầu người sử dụng của sản phẩm/phân hệ nào và phục vụ những ai.",
+      "check_guide": "",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "mục đích"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-B02",
+      "section": "B. Tổng quan",
+      "section_ref": "Tổng quan › Phạm vi",
+      "description": "Phạm vi nêu rõ các phân hệ/chức năng được đặc tả, phạm vi triển khai và các tài liệu tiếp theo xây dựng dựa trên URD (SRS, thiết kế, kiểm thử).",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "phạm vi"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-C01",
+      "section": "C. Tổng quan hệ thống",
+      "section_ref": "Tổng quan hệ thống › Mục tiêu hệ thống",
+      "description": "Bảng Mục tiêu hệ thống: mỗi mục tiêu có mã (MTxx), tên mục tiêu, tác nhân liên quan, mức độ ưu tiên.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "mục tiêu hệ thống",
+        "mục tiêu"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-C02",
+      "section": "C. Tổng quan hệ thống",
+      "section_ref": "Tổng quan hệ thống › Mục tiêu hệ thống",
+      "description": "Mục tiêu cụ thể, phân biệt được, gắn với nhu cầu nghiệp vụ (không chỉ lặp lại tên chức năng).",
+      "check_guide": "",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "mục tiêu hệ thống",
+        "mục tiêu"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-C03",
+      "section": "C. Tổng quan hệ thống",
+      "section_ref": "Mục tiêu hệ thống ↔ Yêu cầu chức năng (trace goal_to_reqs)",
+      "description": "Mỗi mục tiêu được hiện thực bởi ít nhất một nhóm yêu cầu chức năng (truy vết Mục tiêu → Yêu cầu).",
+      "check_guide": "Lập bảng ánh xạ MTxx ↔ nhóm yêu cầu.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "mục tiêu hệ thống",
+        "mục tiêu"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-C04",
+      "section": "C. Tổng quan hệ thống",
+      "section_ref": "Tổng quan hệ thống › Đối tượng người dùng / Tác nhân",
+      "description": "Bảng Tác nhân/Đối tượng người dùng: tên, mô tả, thông tin Vào/Ra, lợi ích mong đợi; có cả tác nhân là hệ thống bên ngoài.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "cross_doc",
+      "cross_docs": [
+        "SRS"
+      ],
+      "external_docs": [],
+      "heading_hints": [
+        "đối tượng người dùng",
+        "tác nhân"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-C05",
+      "section": "C. Tổng quan hệ thống",
+      "section_ref": "Bảng tác nhân; quy trình; cột tác nhân của yêu cầu",
+      "description": "Tên tác nhân dùng thống nhất trong toàn tài liệu (bảng tác nhân, quy trình, cột tác nhân của yêu cầu).",
+      "check_guide": "",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "đối tượng người dùng",
+        "tác nhân"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-C06",
+      "section": "C. Tổng quan hệ thống",
+      "section_ref": "Tổng quan hệ thống › Mô hình vai trò, phân quyền",
+      "description": "Mô hình vai trò, phân cấp quản trị, phân quyền dữ liệu được mô tả (khi có nhiều cấp người dùng).",
+      "check_guide": "",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "conditional",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "đối tượng người dùng",
+        "phân quyền",
+        "vai trò"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-D01",
+      "section": "D. Quy trình nghiệp vụ",
+      "section_ref": "Quy trình nghiệp vụ › Quy trình nghiệp vụ tổng thể",
+      "description": "Có quy trình nghiệp vụ tổng thể, gồm sơ đồ và bảng mô tả bước.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "quy trình nghiệp vụ tổng thể",
+        "quy trình tổng thể"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-D02",
+      "section": "D. Quy trình nghiệp vụ",
+      "section_ref": "Quy trình nghiệp vụ › Quy trình nghiệp vụ chi tiết",
+      "description": "Có quy trình nghiệp vụ chi tiết cho các nghiệp vụ chính.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "quy trình nghiệp vụ chi tiết"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-D03",
+      "section": "D. Quy trình nghiệp vụ",
+      "section_ref": "Quy trình nghiệp vụ › bảng mô tả bước (mã bước)",
+      "description": "Bảng mô tả bước có mã bước theo quy tắc của BM_URD: <Viết tắt của quy trình>.xx.<Tên bước quy trình>; quy trình con <Viết tắt của quy trình>.xx.yy.<Tên bước quy trình con>; có tên bước, người thực hiện, diễn giải; khớp với sơ đồ.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "quy trình nghiệp vụ"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-D04",
+      "section": "D. Quy trình nghiệp vụ",
+      "section_ref": "Quy trình nghiệp vụ (vòng đời, nhánh ngoại lệ)",
+      "description": "Quy trình bao phủ đủ vòng đời nghiệp vụ/dịch vụ (khởi tạo, điều chỉnh, gia hạn, hủy…) và các nhánh ngoại lệ (từ chối, yêu cầu bổ sung, quá hạn).",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "quy trình nghiệp vụ"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-D05",
+      "section": "D. Quy trình nghiệp vụ",
+      "section_ref": "Bước quy trình ↔ Yêu cầu chức năng (trace step_to_reqs)",
+      "description": "Mỗi bước quy trình có chức năng tương ứng ở chương Yêu cầu chức năng.",
+      "check_guide": "Đối chiếu bảng bước với danh sách yêu cầu.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "quy trình nghiệp vụ"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E01",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng › sơ đồ phân rã chức năng",
+      "description": "Có sơ đồ phân rã chức năng tổng thể và sơ đồ cho từng phân hệ/module.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "yêu cầu chức năng",
+        "phân rã chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E02",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng (cấu trúc Phân hệ → Module → Chức năng)",
+      "description": "Yêu cầu tổ chức theo cấu trúc Phân hệ → Module/Nhóm chức năng → Chức năng, trình bày bằng bảng mô tả yêu cầu đúng mẫu.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E03",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng › cột Mã yêu cầu",
+      "description": "Mỗi yêu cầu có mã duy nhất theo quy tắc thống nhất (tiền tố + số thứ tự), không trùng, không sai định dạng, sắp xếp theo thứ tự.",
+      "check_guide": "Lọc cột Mã yêu cầu, kiểm tra trùng và định dạng.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E04",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng › mã khuyết, ghi chú loại bỏ",
+      "description": "Mã yêu cầu bị khuyết (yêu cầu đã loại bỏ) có ghi chú lý do; mã đã dùng không tái sử dụng cho yêu cầu khác.",
+      "check_guide": "",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E05",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng › bảng mô tả từng yêu cầu (5 phần)",
+      "description": "Mỗi yêu cầu mô tả đủ 5 phần: Phát biểu yêu cầu, Thông tin đầu vào, Thông tin đầu ra, Chức năng xử lý, Các ngoại lệ.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E06",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng › Thông tin đầu vào",
+      "description": "Thông tin đầu vào nêu rõ từng trường dữ liệu, trường bắt buộc (*), kiểu dữ liệu và ràng buộc giá trị (độ dài, định dạng, phạm vi).",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E07",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng › Các ngoại lệ",
+      "description": "Các ngoại lệ, điều kiện lỗi, quy tắc phân quyền dữ liệu được nêu cụ thể (không ghi \"N/A\" đối với thao tác thêm, sửa, xóa, phê duyệt).",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "N/A"
+      ]
+    },
+    {
+      "rule_id": "URD-E08",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng › Mức độ ưu tiên, quan trọng, tác nhân",
+      "description": "Điền đủ Mức độ ưu tiên, Mức độ quan trọng, Tác nhân thực hiện; dùng một thang giá trị thống nhất trong toàn tài liệu.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E09",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng › Phát biểu yêu cầu",
+      "description": "Mỗi yêu cầu chỉ mô tả một chức năng; diễn đạt rõ ràng, kiểm chứng được, không dùng từ mơ hồ (\"thân thiện\", \"nhanh\", \"v.v.\", \"…\").",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "thân thiện",
+        "nhanh",
+        "v.v.",
+        "…",
+        "dễ sử dụng",
+        "tối ưu"
+      ]
+    },
+    {
+      "rule_id": "URD-E10",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng (toàn chương)",
+      "description": "Không có yêu cầu trùng lặp hoặc mâu thuẫn; chức năng dùng chung dẫn chiếu đúng tài liệu/phân hệ dùng chung.",
+      "check_guide": "",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E11",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng (đánh dấu Thêm mới/Sửa đổi/Giữ nguyên/Loại bỏ)",
+      "description": "Với bản nâng cấp: đánh dấu rõ yêu cầu Thêm mới / Sửa đổi / Giữ nguyên / Loại bỏ so với phiên bản trước.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Nâng cấp",
+      "scope": "section",
+      "check_type": "conditional",
+      "cross_docs": [],
+      "external_docs": [
+        "URD_prev"
+      ],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E12",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng; Yêu cầu hiệu năng (chức năng trọng yếu)",
+      "description": "Xác định chức năng, nghiệp vụ cần đánh giá hiệu năng hoặc trải nghiệm giao diện UI (chức năng trọng yếu, có tần suất truy cập hoặc mức độ tương tác với database lớn).",
+      "check_guide": "Căn cứ QĐ 1096 bước 2.8, 2.9.",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "yêu cầu chức năng",
+        "hiệu năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E13",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Yêu cầu chức năng ↔ chức năng đã công bố (PRD, salekit)",
+      "description": "Với SPDV đang cung cấp dịch vụ: URD mô tả đầy đủ chức năng đã được công bố của sản phẩm, dịch vụ.",
+      "check_guide": "Căn cứ QĐ 1096 bước 2.2. Đối chiếu PRD, tài liệu salekit đã phát hành.",
+      "level": "Chính",
+      "applies_to": "Nâng cấp",
+      "scope": "section",
+      "check_type": "conditional",
+      "cross_docs": [],
+      "external_docs": [
+        "PRD"
+      ],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-E14",
+      "section": "E. Yêu cầu chức năng",
+      "section_ref": "Lịch sử thay đổi; phiên bản (mức x/y/z)",
+      "description": "URD được cập nhật đúng quy tắc theo mức thay đổi phiên bản: cập nhật khi thay đổi yêu cầu lớn, không tương thích (x) hoặc bổ sung tính năng mới (y); giữ nguyên khi chỉ thay đổi phiên bản vá (z).",
+      "check_guide": "Căn cứ QĐ 1096 mục 1.3.5.b. Đối chiếu mức thay đổi khai báo với nội dung thay đổi.",
+      "level": "Chính",
+      "applies_to": "Nâng cấp",
+      "scope": "front_matter",
+      "check_type": "conditional",
+      "cross_docs": [],
+      "external_docs": [
+        "URD_prev"
+      ],
+      "heading_hints": [
+        "lịch sử thay đổi"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-F01",
+      "section": "F. Yêu cầu phi chức năng",
+      "section_ref": "Các yêu cầu phi chức năng (12 nhóm)",
+      "description": "Đủ 12 nhóm theo mẫu: bảo mật và phân quyền; sao lưu và phục hồi; tính khả dụng; tính ổn định; hiệu năng; tính hỗ trợ; ràng buộc thiết kế; giao tiếp; tài liệu người dùng và hỗ trợ trực tuyến; thành phần mua ngoài; pháp lý, bản quyền; tiêu chuẩn áp dụng. Nhóm không áp dụng ghi N/A kèm lý do.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_structure",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "phi chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-F02",
+      "section": "F. Yêu cầu phi chức năng",
+      "section_ref": "Các yêu cầu phi chức năng › cột Mã",
+      "description": "Yêu cầu phi chức năng có bộ mã riêng, không trùng với mã yêu cầu chức năng.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "phi chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-F03",
+      "section": "F. Yêu cầu phi chức năng",
+      "section_ref": "Các yêu cầu phi chức năng › chỉ tiêu định lượng",
+      "description": "Yêu cầu được định lượng, đo được: số người dùng đồng thời (mức tối thiểu phải đáp ứng), thời gian phản hồi theo loại tác vụ, độ sẵn sàng (%), thời gian phục hồi, tần suất sao lưu, thời gian hỗ trợ/phản hồi.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "cross_doc",
+      "cross_docs": [
+        "SRS"
+      ],
+      "external_docs": [],
+      "heading_hints": [
+        "phi chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "nhanh",
+        "ổn định",
+        "đáp ứng tốt",
+        "cao",
+        "liên tục"
+      ]
+    },
+    {
+      "rule_id": "URD-F04",
+      "section": "F. Yêu cầu phi chức năng",
+      "section_ref": "Các yêu cầu phi chức năng › tính ổn định, khả dụng",
+      "description": "Các chỉ số là của chính ứng dụng; không dùng chỉ số của hạ tầng hoặc nhà cung cấp (vd uptime Data Center) để thay thế.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "phi chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "Data Center",
+        "DC",
+        "uptime hạ tầng"
+      ]
+    },
+    {
+      "rule_id": "URD-F05",
+      "section": "F. Yêu cầu phi chức năng",
+      "section_ref": "Các yêu cầu phi chức năng › bảo mật, phân quyền",
+      "description": "Yêu cầu bảo mật, an toàn thông tin tuân thủ quy định ATTT hiện hành của công ty/Tập đoàn: xác thực, chính sách mật khẩu, quản lý phiên, phân quyền, mã hóa dữ liệu nhạy cảm, phòng chống tấn công phổ biến, ghi log.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "phi chức năng",
+        "bảo mật"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-F06",
+      "section": "F. Yêu cầu phi chức năng",
+      "section_ref": "Các yêu cầu phi chức năng › ràng buộc thiết kế, giao tiếp",
+      "description": "Ràng buộc thiết kế, công nghệ, giao tiếp phù hợp với sản phẩm thực tế và định hướng công nghệ (không nêu nền tảng, trình duyệt, công cụ không liên quan hoặc đã lỗi thời).",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "cross_doc",
+      "cross_docs": [
+        "SRS"
+      ],
+      "external_docs": [],
+      "heading_hints": [
+        "phi chức năng",
+        "ràng buộc thiết kế"
+      ],
+      "code_targets": [],
+      "red_flags": [
+        "Internet Explorer",
+        "IE",
+        "Windows XP",
+        "Flash"
+      ]
+    },
+    {
+      "rule_id": "URD-F07",
+      "section": "F. Yêu cầu phi chức năng",
+      "section_ref": "Các yêu cầu phi chức năng › giao tiếp",
+      "description": "Giao tiếp với hệ thống bên ngoài nêu rõ hệ thống đối tác, chuẩn dữ liệu, phương thức kết nối (API, trục tích hợp…).",
+      "check_guide": "",
+      "level": "Phụ",
+      "applies_to": "Tất cả",
+      "scope": "section",
+      "check_type": "doc_content",
+      "cross_docs": [],
+      "external_docs": [],
+      "heading_hints": [
+        "phi chức năng",
+        "giao tiếp"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-G01",
+      "section": "G. Đối chiếu tài liệu chiến lược sản phẩm (SPDV mới hoặc nâng cấp)",
+      "section_ref": "Tài liệu chiến lược (bảng ký, hiệu lực, lộ trình)",
+      "description": "Có tài liệu chiến lược sản phẩm đã được phê duyệt, còn hiệu lực; lộ trình trong chiến lược bao gồm phiên bản đang thẩm định.",
+      "check_guide": "Kiểm tra bảng ký, ngày hiệu lực, khoảng thời gian của lộ trình.",
+      "level": "Chính",
+      "applies_to": "Mới, Nâng cấp",
+      "scope": "front_matter",
+      "check_type": "external_doc",
+      "cross_docs": [],
+      "external_docs": [
+        "STRATEGY"
+      ],
+      "heading_hints": [],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-G02",
+      "section": "G. Đối chiếu tài liệu chiến lược sản phẩm (SPDV mới hoặc nâng cấp)",
+      "section_ref": "Tổng quan › Tài liệu liên quan",
+      "description": "URD dẫn chiếu tài liệu chiến lược trong mục Tài liệu liên quan (tên, phiên bản, ngày phê duyệt).",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Mới, Nâng cấp",
+      "scope": "section",
+      "check_type": "external_doc",
+      "cross_docs": [],
+      "external_docs": [
+        "STRATEGY"
+      ],
+      "heading_hints": [
+        "tài liệu liên quan"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-G03",
+      "section": "G. Đối chiếu tài liệu chiến lược sản phẩm (SPDV mới hoặc nâng cấp)",
+      "section_ref": "Trang bìa (tên, mã sản phẩm, phiên bản)",
+      "description": "Tên sản phẩm, mã sản phẩm, phiên bản trong URD khớp với tài liệu chiến lược.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Mới, Nâng cấp",
+      "scope": "front_matter",
+      "check_type": "external_doc",
+      "cross_docs": [],
+      "external_docs": [
+        "STRATEGY"
+      ],
+      "heading_hints": [],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-G04",
+      "section": "G. Đối chiếu tài liệu chiến lược sản phẩm (SPDV mới hoặc nâng cấp)",
+      "section_ref": "Yêu cầu chức năng ↔ phân hệ, tính năng trong chiến lược",
+      "description": "URD đáp ứng tối thiểu toàn bộ các phân hệ, tính năng đã nêu trong tài liệu chiến lược. Tài liệu chiến lược được xây dựng trước và có thể chỉ mô tả tính năng ở mức tổng quát, nên URD được phép có số lượng chức năng nhiều hơn và chi tiết hơn.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Mới, Nâng cấp",
+      "scope": "section",
+      "check_type": "external_doc",
+      "cross_docs": [],
+      "external_docs": [
+        "STRATEGY"
+      ],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-G05",
+      "section": "G. Đối chiếu tài liệu chiến lược sản phẩm (SPDV mới hoặc nâng cấp)",
+      "section_ref": "Tổng quan hệ thống › Mục tiêu hệ thống",
+      "description": "Mục tiêu hệ thống trong URD phù hợp, không mâu thuẫn với mục tiêu sản phẩm trong tài liệu chiến lược.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Mới, Nâng cấp",
+      "scope": "section",
+      "check_type": "external_doc",
+      "cross_docs": [],
+      "external_docs": [
+        "STRATEGY"
+      ],
+      "heading_hints": [
+        "mục tiêu hệ thống",
+        "mục tiêu"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-G06",
+      "section": "G. Đối chiếu tài liệu chiến lược sản phẩm (SPDV mới hoặc nâng cấp)",
+      "section_ref": "Tổng quan hệ thống › Đối tượng người dùng",
+      "description": "Tác nhân, đối tượng người dùng trong URD nhất quán với đối tượng khách hàng trong tài liệu chiến lược.",
+      "check_guide": "",
+      "level": "Phụ",
+      "applies_to": "Mới, Nâng cấp",
+      "scope": "section",
+      "check_type": "external_doc",
+      "cross_docs": [],
+      "external_docs": [
+        "STRATEGY"
+      ],
+      "heading_hints": [
+        "đối tượng người dùng",
+        "tác nhân"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-G07",
+      "section": "G. Đối chiếu tài liệu chiến lược sản phẩm (SPDV mới hoặc nâng cấp)",
+      "section_ref": "Phi chức năng › ràng buộc thiết kế",
+      "description": "Ràng buộc công nghệ trong URD phù hợp định hướng công nghệ và lộ trình của tài liệu chiến lược.",
+      "check_guide": "",
+      "level": "Chính",
+      "applies_to": "Mới, Nâng cấp",
+      "scope": "section",
+      "check_type": "external_doc",
+      "cross_docs": [],
+      "external_docs": [
+        "STRATEGY"
+      ],
+      "heading_hints": [
+        "ràng buộc thiết kế",
+        "phi chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    },
+    {
+      "rule_id": "URD-G08",
+      "section": "G. Đối chiếu tài liệu chiến lược sản phẩm (SPDV mới hoặc nâng cấp)",
+      "section_ref": "Yêu cầu chức năng (chức năng ngoài chiến lược)",
+      "description": "Chức năng trong URD ngoài phạm vi tài liệu chiến lược được đánh dấu riêng, có căn cứ bổ sung và phù hợp nguồn lực Công ty giao.",
+      "check_guide": "Căn cứ QĐ 1096 bước 2.5: tài liệu mô tả đủ chức năng được Công ty phê duyệt tương ứng với nguồn lực Công ty giao đơn vị phục vụ phát triển sản phẩm.",
+      "level": "Chính",
+      "applies_to": "Mới, Nâng cấp",
+      "scope": "section",
+      "check_type": "external_doc",
+      "cross_docs": [],
+      "external_docs": [
+        "STRATEGY"
+      ],
+      "heading_hints": [
+        "yêu cầu chức năng"
+      ],
+      "code_targets": [],
+      "red_flags": []
+    }
+  ]
+}

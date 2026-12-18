@@ -6,7 +6,8 @@ lo phần còn lại, theo khuôn `ReviewUrd.execute` của agent mẫu:
 - thư mục tạm riêng cho lượt, luôn xoá khi xong (kể cả lỗi / huỷ);
 - tải tệp (`ctx.file(key)`) và kho mã (`ctx.repos`) khi agent cần, trần cỡ theo card;
 - LLM của lượt (`ctx.llm`) dựng khi agent cần, từ `directLlm` của lệnh;
-- huỷ: `ctx.check()` ném `Canceled`, lượt dừng không ghi gì (đã báo CANCELED);
+- huỷ: `ctx.check()` ném `Canceled`, lượt dừng, không ghi kết quả (đã báo
+  CANCELED); đã gọi AI thì ghi error.json mang usage;
 - `AgentError` -> error.json + FAILED; lỗi lạ -> `internal` (không lộ chi tiết);
 - điền các trường bắt buộc của `ItemResult`, kiểm `ResultDocument` theo schema rồi
   PUT khe `result` và các khe `artifact-*`.
@@ -357,6 +358,9 @@ class TaskExecutor:
             return self._write(ctx, result)
         except Canceled:
             log.info("a2a.task.stopped", "Dừng vì nền tảng huỷ", task_id=task.id)
+            if not ctx.usage.empty:
+                # hợp đồng A4: huỷ sau khi đã gọi AI thì error.json mang usage
+                self._fail(ctx, internal("Run canceled by the platform"))
             return None
         except AgentError as e:
             return self._fail(ctx, e)

@@ -217,6 +217,28 @@ def test_cancel_stops_without_output(harness):
     assert h.platform.read(f"{cid}/error.json") is None
 
 
+def test_cancel_after_llm_call_reports_usage(harness):
+    """Huỷ sau khi đã gọi AI: error.json mang usage, vẫn không có result."""
+
+    class Cancelled:
+        """Gọi AI một lần rồi bị huỷ."""
+
+        def review(self, ctx):
+            """Ghi usage, huỷ, kiểm."""
+            ctx.usage.add(Call("claude-sonnet-5-5", "anthropic_api", 9, 3))
+            ctx.task.cancel()
+            ctx.check()
+            return ReviewResult(items=[dict(PASS)])
+
+    h = harness(Cancelled())
+    _, cid, final = h.run()
+    assert final["status"]["state"] == State.CANCELED
+    assert h.platform.read(f"{cid}/result") is None
+    error = h.platform.read_json(f"{cid}/error.json")
+    assert ContractSchema().errors("ErrorDocument", error) == []
+    assert error["usage"]["calls"] == 1
+
+
 def test_llm_usage_is_reported(harness):
     """ctx.llm dựng theo lượt; usage đi vào result và callback."""
 

@@ -90,8 +90,9 @@ là bí danh trỏ tới `agentVersion` hiện hành của project, dùng khi th
 | Agent (BE thấy) | `agentCode@agentVersion` | Người deploy, trong file project (`skills.<n>.a2a`) | Khi phần khai báo của card đổi |
 | Bản build (nội bộ) | Version MLflow + digest | Người phát triển skill (register / promote) | Mỗi lần sửa skill |
 
-Phần khai báo của card nằm trong skill (`a2a/agent-card.yaml`), được register và digest cùng skill. Định danh lấy từ
-project và được ghép vào lúc deploy (`AgentCard.compose`). Mọi deployment trong một nhóm công bố **cùng** định danh
+Phần khai báo của card nằm trong skill (`a2a/agent-card.yaml`), được register và digest cùng skill. File ghi đủ trường
+như card của agent mẫu, gồm `version`, `agentCode`, `agentVersion` khớp nhau (`check_declaration` kiểm lúc register). Lúc
+deploy, định danh lấy từ project và thay vào card (`AgentCard.compose`). Mọi deployment trong một nhóm công bố **cùng** định danh
 với gateway, nên gateway chuyển lệnh xuống nguyên trạng.
 
 ---
@@ -151,7 +152,7 @@ tool có sẵn, đúng yêu cầu "không công cụ, không MCP" của `claude_
 | 4 | Khai báo card trong skill (`a2a/agent-card.yaml`, tag `declaration_digest` lúc register); khối `skills.<n>.a2a` và `gateway.public_url` trong project | Xong |
 | 5 | Gateway mặt tiền (`skillops/deploy/facade.py`): card / health / xác thực ở gateway, affinity `msg:` / `task:`, nhóm `skill@agentVersion`, drain theo task + `reap` | Xong |
 | 6 | Nền tảng giả + lệnh mẫu (`skillops/a2a/testing.py`), smoke khi deploy (`skillops/a2a/smoke.py`), `eval.mode: a2a` + scorer `verdict_accuracy`, `a2a_result_valid` | Xong |
-| 7 | Chuyển hai ví dụ (thêm `a2a/agent-card.yaml`, `review(ctx)`), gỡ `predict` / `invoke(text)`, cập nhật README / `ship-len-prod.md` | Chưa làm |
+| 7 | Chuyển hai ví dụ (thêm `a2a/agent-card.yaml`, `review(ctx)`), gỡ `predict` / `invoke(text)`, cập nhật README / `ship-len-prod.md` | Chưa làm. Skill đầu tiên chạy thật theo `review(ctx)`: [`examples/tham-dinh-urd`](../examples/tham-dinh-urd) |
 
 **Khác kế hoạch (có chủ đích):**
 
@@ -169,8 +170,9 @@ tool có sẵn, đúng yêu cầu "không công cụ, không MCP" của `claude_
 (`agentVersion 0.0.0-dev`, khoá tạm in ra log, LLM = model của agent); gọi theo
 [`vi-du-api-curl.md`](../template_a2a/agent-a2a/v1/vi-du-api-curl.md).
 
-**Cách kiểm "BE chỉ thấy một agent":** một bộ kiểm A1–A4 + schema nhận URL gốc. Chạy nó vào `agent-urd-sample` và
-vào gateway skillops: cả hai phải qua như nhau, kể cả khi đang canary.
+**Cách kiểm "BE chỉ thấy một agent":** bộ kiểm [`skillops/a2a/conformance.py`](../skillops/a2a/conformance.py) đóng vai
+BE, chỉ nhận URL gốc + khoá + một lệnh mẫu (A0–A4, E1, E2, P3, B5, bảng mã lỗi). `tests/test_a2a_conformance.py` chạy nó
+vào `agent-urd-sample`, một tiến trình agent, và gateway skillops đang canary: cả ba phải qua như nhau.
 
 ---
 

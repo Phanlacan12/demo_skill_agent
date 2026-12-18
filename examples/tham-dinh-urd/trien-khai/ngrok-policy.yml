@@ -1,0 +1,8 @@
+# Chỉ mở địa chỉ của agent ra Internet. /gateway/health, /gateway/status là trang nội bộ, không có khoá.
+on_http_request:
+  - expressions:
+      - "!req.url.path.startsWith('/urd-audit/')"
+    actions:
+      - type: deny
+        config:
+          status_code: 404

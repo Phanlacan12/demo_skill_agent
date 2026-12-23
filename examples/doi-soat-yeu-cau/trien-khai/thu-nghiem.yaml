@@ -1,0 +1,49 @@
+# Project "doi-soat-thu-nghiem" của NGƯỜI DEPLOY: môi trường thử, gateway riêng ở cổng 8031.
+# Cùng skill với doi-soat.yaml, agent_version riêng; BE thử đăng ký <gateway>/doi-soat-yeu-cau/0.0.3/.
+# AI qua khoá của từng lệnh (llm: direct). Không có smoke_commands nên deploy không cần khoá AI: chỉ kiểm
+# health + card. Kiểm hợp đồng qua gateway: python ../kiem-thu/kiem_gateway.py hop-dong --url ...
+#   skillops --project thu-nghiem.yaml gateway
+#   skillops --project thu-nghiem.yaml deploy --skill doi-soat-yeu-cau
+
+project: doi-soat-thu-nghiem
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+
+redis_url: ${REDIS_URL:-redis://localhost:6379/0}
+
+gateway:
+  host: 0.0.0.0
+  port: 8031
+  public_url: ${DOISOAT_TEST_GATEWAY_PUBLIC_URL:-}
+
+api_port_range: 8801-8899
+
+rollout:
+  strategy: bluegreen
+  health_timeout_s: 120
+  smoke_samples: 1
+  drain_timeout_s: 30
+  request_timeout_s: 60
+
+skills:
+  doi-soat-yeu-cau:
+    alias: prod
+    a2a:
+      agent_code: doi-soat-yeu-cau
+      agent_version: 0.0.3
+      max_active_tasks: 2
+      api_keys: ["${DOISOAT_A2A_KEY:-}", "${DOISOAT_A2A_KEY_OLD:-}"]
+      private_key_file: ${DOISOAT_LLM_PRIVATE_KEY_FILE:-}
+      max_output_tokens: 8000
+      llm: direct
+      # Không gian tạm trên đĩa riêng cho tiến trình agent (kho mã clone về, graph của graphify; xoá khi lượt xong,
+      # tiến trình sau dọn thư mục của tiến trình đã chết). Trống: thư mục tạm của hệ thống ($TMPDIR).
+      workspace: true
+      work_dir: ${DOISOAT_WORK_DIR:-/tmp/doi-soat-work}       # trên đĩa; /tmp được macOS dọn khi khởi động lại
+      min_free_gb: ${DOISOAT_MIN_FREE_GB:-20}                  # đĩa trống dưới mức này thì báo bận (-32005)
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}
+  dir: logs

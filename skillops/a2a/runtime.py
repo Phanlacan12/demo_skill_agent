@@ -150,6 +150,10 @@ class RunContext:
         self.mask = Masker(tuple(masking.get("kinds") or ("EMAIL", "PHONE")))
         self._files: dict[str, list[Path]] = {}
         self._repos: list[Path] | None = None
+        # mẫu đường dẫn (kiểu gitignore, vd "*.java") agent cần trong kho; đặt trước
+        # khi đọc `repos` thì clone chỉ tải các tệp đó (partial + sparse checkout) và
+        # kiểm trần dung lượng. Rỗng: lấy cả kho như cũ.
+        self.repo_paths: tuple[str, ...] = ()
         self._llm: Any = None
 
     # ---------- đầu vào ----------
@@ -198,7 +202,9 @@ class RunContext:
             self._repos = []
             for repo in self.cmd.repositories:
                 self.check()
-                path = self.env.repo_fetcher.fetch(repo, self.work / "repos", limit)
+                path = self.env.repo_fetcher.fetch(
+                    repo, self.work / "repos", limit, paths=self.repo_paths
+                )
                 self._repos.append(path)
                 label = GitRepoFetcher.label(repo)
                 self.progress("read_completed", f"Lấy kho: {label} thành công")
@@ -217,8 +223,9 @@ class RunContext:
 
     @property
     def model_name(self) -> str:
-        """Model của lượt (directLlm.model), "" nếu lệnh không mang."""
-        return str(self.cmd.direct_llm.get("model") or "")
+        """Model của lượt: model cố định của deployment (a2a.llm: agent) nếu có, không
+        thì directLlm.model; "" nếu không có cả hai."""
+        return self.env.model_name or str(self.cmd.direct_llm.get("model") or "")
 
     # ---------- tiến độ / huỷ ----------
     def progress(
@@ -269,6 +276,11 @@ class RunEnv:
     llm_factory: LlmFactory | None = None
     # lỗi "nhà cung cấp từ chối khoá" -> AGT-003 (skillops.a2a.llm.AUTH_ERRORS)
     auth_errors: tuple[type[BaseException], ...] = ()
+    # model cố định của mọi lượt (a2a.llm: agent); "" = theo directLlm của lệnh
+    model_name: str = ""
+    # không gian tạm riêng của tiến trình (skillops/a2a/workspace.py, tuỳ chọn);
+    # None: thư mục của lượt là mkdtemp trong $TMPDIR như cũ
+    workspace: Any = None
 
     @property
     def repo_fetcher(self) -> GitRepoFetcher:
@@ -349,7 +361,10 @@ class TaskExecutor:
 
         Lỗi lạ (không phải AgentError): ghi error.json `internal` rồi ném tiếp.
         """
-        work = Path(tempfile.mkdtemp(prefix="skillops-run-"))
+        if self.env.workspace is not None:
+            work = self.env.workspace.new_run()
+        else:
+            work = Path(tempfile.mkdtemp(prefix="skillops-run-"))
         ctx = RunContext(task, self.env, self.skill_dir, work)
         try:
             ctx.progress("read_started", "Bắt đầu lượt chạy")
@@ -400,6 +415,14 @@ class TaskExecutor:
         if err.usage is None and not ctx.usage.empty:
             err.usage = ctx.usage
         doc = err.to_document()
+        log.warning(
+            "a2a.task.error",
+            "Lượt chạy lỗi",
+            task_id=ctx.task.id,
+            error_code=doc.get("errorCode"),
+            message_code=doc.get("messageCode"),
+            detail=str(doc.get("detail") or "")[:500],
+        )
         if ctx.cmd.error_url:
             try:
                 self._put_json(ctx.cmd.error_url, doc)

@@ -1,0 +1,6 @@
+# Lệnh mẫu chạy thử bản urd-audit mới khi deploy với a2a.llm: agent (Claude Code CLI đăng nhập trên máy chạy agent):
+# không mang directLlm. Cặp URD + SRS bịa của ví dụ tham-dinh-urd (kiem-thu/tao_mau.py), gọi AI thật.
+inputs:
+  urd: [../../../tham-dinh-urd/trien-khai/smoke/urd.docx]
+  srs: [../../../tham-dinh-urd/trien-khai/smoke/srs.docx]
+options: {loai-spdv: moi, san-pham: VNPT Mẫu, phien-ban: 1.0.0}

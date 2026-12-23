@@ -53,16 +53,45 @@ class DeploymentApp:
         self.loaded: LoadedSkill = self.service.reload()
         self.key = self._direct_key()
         self.card = self._card()
+        factory = self._llm_factory()
         self.env = RunEnv(
             self.card,
             BuildInfo(cfg.skill.name, self.loaded.version, self.loaded.digest or ""),
-            llm_factory=self._llm_factory(),
+            llm_factory=factory,
             auth_errors=AUTH_ERRORS,
+            model_name=self._fixed_model_name(factory),
+            workspace=self._workspace(),
         )
         self.executor = TaskExecutor(self.env, self.loaded.skill_dir)
-        self.core = A2ACore(self.card, self._run, PushNotifier)
+        room = self.env.workspace.room_problem if self.env.workspace else None
+        self.core = A2ACore(self.card, self._run, PushNotifier, room_check=room)
 
     # ---------- dựng ----------
+    def _workspace(self) -> Any:
+        """Không gian tạm riêng của tiến trình (chỉ khi project khai
+        `a2a.workspace: true` hoặc `a2a.work_dir`); dọn thư mục của tiến trình đã chết.
+        """
+        a2a = self.cfg.a2a
+        if not a2a.uses_workspace:
+            return None
+        from skillops.a2a.workspace import Workspace
+
+        ws = Workspace(
+            self.cfg.skill.name,
+            self.cfg.resolve(a2a.work_dir) if a2a.work_dir else None,
+            self.service.runtime.deployment_id,
+            a2a.min_free_gb,
+        )
+        ws.reap()
+        log.info(
+            "a2a.workspace.ready",
+            "Không gian tạm của tiến trình",
+            dir=str(ws.dir),
+            free_gb=round(ws.free_bytes() / (1 << 30), 1),
+            min_free_gb=a2a.min_free_gb,
+        )
+        return ws
+
     @property
     def dev(self) -> bool:
         """Người viết skill chạy thử (agent trong config, không ghim version)."""
@@ -101,14 +130,46 @@ class DeploymentApp:
         return card.with_direct_key(self.key.key_id, self.key.public_jwk, cli)
 
     def _llm_factory(self) -> Any:
-        """Dev: model của agent (FixedLlmFactory); deploy: directLlm của lệnh."""
+        """Dev: model của agent (FixedLlmFactory); deploy: directLlm của lệnh, hoặc
+        model của agent khi project khai `a2a.llm: agent` (vd Claude CLI của máy)."""
+        model = getattr(self.loaded.agent, "model", None)
         if self.dev:
-            return FixedLlmFactory(getattr(self.loaded.agent, "model", None), "dev")
+            return FixedLlmFactory(model, "dev")
+        if self.cfg.a2a.llm == "agent":
+            if model is None:
+                raise RuntimeError(
+                    "a2a.llm: agent nhưng agent không có model (agent.model: offline?)"
+                )
+            from skillops.claude_cli import ClaudeCliChatModel
+
+            provider = (
+                "claude_cli" if isinstance(model, ClaudeCliChatModel) else "agent"
+            )
+            if provider == "claude_cli" and model.cache_dir:
+                # cache của người viết skill (eval) giữ nguyên văn tài liệu và trả lại
+                # câu trả lời cũ: service gọi Claude thật mỗi lượt, không lưu tài liệu
+                model = model.model_copy(update={"cache_dir": None})
+                model.model_post_init(None)
+            log.info(
+                "a2a.llm.agent_model",
+                "Dùng model của agent cho mọi lượt, bỏ qua directLlm của lệnh",
+                provider=provider,
+                model=self.loaded.model,
+            )
+            return FixedLlmFactory(model, provider)
         return DirectLlmFactory(
             self.key,
             self.card.direct_providers,
             self.cfg.a2a.max_output_tokens,
         )
+
+    def _fixed_model_name(self, factory: Any) -> str:
+        """Tên model ghi vào ItemResult khi mọi lượt dùng model của agent."""
+        if self.dev or self.cfg.a2a.llm != "agent":
+            return ""
+        model = getattr(factory, "model", None)
+        name = getattr(model, "model", None) or getattr(model, "model_name", None)
+        return str(name or self.loaded.model or "")
 
     def _run(self, task: Task) -> Any:
         """Runner của A2ACore: một lượt của bản đang nạp."""

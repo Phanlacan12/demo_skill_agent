@@ -177,3 +177,18 @@ examples/tham-dinh-urd/kiem-thu/.chay-service/
 examples/tham-dinh-urd/phat-trien-skill/data/
 examples/tham-dinh-urd/trien-khai/logs/
 examples/tham-dinh-urd/**/*.pem
+
+# ví dụ thẩm định SAD / LLD / Sizing (examples/tham-dinh-sad-lld): tài liệu dự án thật, kết quả, khoá
+genslide-project.zip
+source_skill/genslide-project/
+examples/tham-dinh-sad-lld/kiem-thu/tai_lieu.yaml
+examples/tham-dinh-sad-lld/kiem-thu/ket-qua/
+examples/tham-dinh-sad-lld/trien-khai/*.pem
+examples/tham-dinh-sad-lld/trien-khai/logs/
+examples/tham-dinh-sad-lld/phat-trien-skill/.llm_cache/
+examples/tham-dinh-sad-lld/trien-khai/.llm_cache/
+genslide-project/
+
+# Ví dụ đối soát (v3, A2A): khoá RSA, log của người deploy
+examples/doi-soat-yeu-cau/trien-khai/*.pem
+examples/doi-soat-yeu-cau/trien-khai/logs/

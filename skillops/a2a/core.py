@@ -242,10 +242,13 @@ class A2ACore:
         runner: Runner,
         notifier_factory: NotifierFactory,
         start: Starter = thread_starter,
+        room_check: Callable[[], str | None] | None = None,
     ) -> None:
         """runner(task) chạy trọn một lượt; notifier_factory(pushNotificationConfig)
-        dựng kênh callback; start chạy nền (thay được khi test)."""
+        dựng kênh callback; start chạy nền (thay được khi test); room_check(): lý do
+        không nhận thêm lượt (vd thiếu chỗ đĩa) hoặc None (tuỳ chọn) -> -32005."""
         self.card = card
+        self.room_check = room_check
         self.runner = runner
         self.notifier_factory = notifier_factory
         self.start = start
@@ -279,6 +282,9 @@ class A2ACore:
                 f"Lệnh cho {cmd.agent_code}@{cmd.agent_version}, agent là "
                 f"{self.card.code}@{self.card.version}",
             )
+        if self.room_check is not None and (why := self.room_check()):
+            log.warning("a2a.task.no_room", "Không nhận lượt mới", reason=why)
+            raise RpcFault(RpcCode.BUSY, f"Agent đang bận: {why}")
         push = (params.get("configuration") or {}).get("pushNotificationConfig")
         task = Task(cmd, self.notifier_factory(push or {}))
         if not self.registry.admit(mid, task):

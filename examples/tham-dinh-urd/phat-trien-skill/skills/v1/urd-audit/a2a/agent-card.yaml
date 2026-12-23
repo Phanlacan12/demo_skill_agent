@@ -72,7 +72,7 @@ capabilities:
           outputs:
             checklist: {criteriaSetId: urd-checklist-59}
             artifacts: [{kind: report, formats: [md, xlsx], releaseDefault: true}]
-          criteriaSets: [{setId: urd-checklist-59, kind: checklist, bundled: false}]
+          criteriaSets: [{setId: urd-checklist-59, kind: checklist, bundled: true}]
           ai: {askGranularity: criterion, needsTools: false}
           capabilities: {repoRead: false, rescore: false, publishChecklist: false, selfCheck: true, quotaResume: false}
           eval: {config: "so với kết quả skill bản md chạy bằng Claude Code (kiem-thu/so_sanh_ban_cu.py)"}

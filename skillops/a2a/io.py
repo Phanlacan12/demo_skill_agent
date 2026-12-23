@@ -203,6 +203,9 @@ class SafeExtractor:
                 out.write(chunk)
 
 
+MB_BYTES = 1 << 20
+
+
 class GitRepoFetcher:
     """Lấy kho đúng commit: bản chụp `archiveV2` (tar.gz / zip) hoặc clone bằng PAT."""
 
@@ -213,13 +216,27 @@ class GitRepoFetcher:
         self.objects = objects
         self.extractor = extractor or SafeExtractor()
 
-    def fetch(self, repo: dict[str, Any], dest: Path, max_bytes: int) -> Path:
-        """Lấy một kho vào `dest/<subsystemCode>`; trả thư mục đã lấy."""
+    def fetch(
+        self,
+        repo: dict[str, Any],
+        dest: Path,
+        max_bytes: int,
+        paths: tuple[str, ...] = (),
+    ) -> Path:
+        """Lấy một kho vào `dest/<subsystemCode>`; trả thư mục đã lấy.
+
+        paths (tuỳ chọn, mẫu kiểu gitignore như "*.java"): clone chỉ tải các tệp
+        khớp (partial clone + sparse checkout) rồi kiểm tổng dung lượng ≤ max_bytes.
+        Rỗng: lấy cả kho như cũ.
+        """
         name = SAFE_NAME.sub("_", str(repo.get("subsystemCode") or "repo"))
         target = dest / name
         target.mkdir(parents=True, exist_ok=True)
         if repo.get("archiveV2"):
             self._extract(repo, target, max_bytes)
+        elif repo.get("cloneUrl") and paths:
+            self._clone_paths(repo, target, paths)
+            self._check_size(repo, target, max_bytes)
         elif repo.get("cloneUrl"):
             self._clone(repo, target)
         else:
@@ -246,18 +263,96 @@ class GitRepoFetcher:
             else:
                 self.extractor.extract_tar(archive, target)
 
-    def _clone(self, repo: dict[str, Any], target: Path) -> None:
-        """git fetch đúng commitV2, PAT trong GIT_CONFIG_* (không argv, không log)."""
+    @staticmethod
+    def _git_env(repo: dict[str, Any]) -> dict[str, str]:
+        """Môi trường của git: PAT trong GIT_CONFIG_* (không argv, không log, không
+        ghi .git/config)."""
         cred = repo.get("credential") or {}
         user = cred.get("username") or "oauth2"
         basic = base64.b64encode(f"{user}:{cred.get('secret', '')}".encode()).decode()
-        env = {
+        return {
             **os.environ,
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_CONFIG_COUNT": "1",
             "GIT_CONFIG_KEY_0": "http.extraHeader",
             "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}",
         }
+
+    def _run_git(
+        self, repo: dict[str, Any], steps: list[tuple[list[str], int]]
+    ) -> None:
+        """Chạy lần lượt các lệnh git; lỗi / quá giờ -> INPUT-003 (thử lại được)."""
+        env = self._git_env(repo)
+        try:
+            for argv, timeout in steps:
+                subprocess.run(
+                    argv, check=True, capture_output=True, timeout=timeout, env=env
+                )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            raise input_invalid(
+                "INPUT-003",
+                f"Không lấy được kho {self.label(repo)}",
+                retryable=True,
+            ) from None
+
+    def _clone_paths(
+        self, repo: dict[str, Any], target: Path, paths: tuple[str, ...]
+    ) -> None:
+        """Chỉ tải các tệp khớp `paths` tại commitV2: `--filter=blob:none` (không tải
+        nội dung tệp lúc fetch) + sparse checkout (checkout chỉ tải nội dung tệp khớp).
+        Máy chủ không hỗ trợ filter thì git tải đủ, sparse checkout vẫn chỉ ghi ra
+        các tệp khớp."""
+        git = ["git", "-C", str(target)]
+        self._run_git(
+            repo,
+            [
+                (["git", "init", "-q", str(target)], 30),
+                ([*git, "remote", "add", "origin", str(repo["cloneUrl"])], 30),
+                ([*git, "config", "core.sparseCheckout", "true"], 30),
+                ([*git, "config", "core.sparseCheckoutCone", "false"], 30),
+            ],
+        )
+        info = target / ".git" / "info"
+        info.mkdir(parents=True, exist_ok=True)
+        (info / "sparse-checkout").write_text("\n".join(paths) + "\n", "utf-8")
+        self._run_git(
+            repo,
+            [
+                (
+                    [
+                        *git,
+                        "fetch",
+                        "-q",
+                        "--depth",
+                        "1",
+                        "--filter=blob:none",
+                        "origin",
+                        str(repo.get("commitV2") or ""),
+                    ],
+                    600,
+                ),
+                ([*git, "checkout", "-q", "FETCH_HEAD"], 1800),
+            ],
+        )
+
+    def _check_size(self, repo: dict[str, Any], target: Path, max_bytes: int) -> None:
+        """Tổng dung lượng kho đã lấy (kể cả .git) ≤ max_bytes, không thì INPUT-002."""
+        total = 0
+        for path in target.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                total += path.stat().st_size
+        if total > max_bytes:
+            remove_tree(target)
+            raise input_invalid(
+                "INPUT-002",
+                f"Kho {self.label(repo)} sau khi lọc tệp cần dùng vẫn "
+                f"{total / MB_BYTES:.0f} MB, vượt trần {max_bytes / MB_BYTES:.0f} MB: "
+                "tách kho theo phân hệ",
+            )
+
+    def _clone(self, repo: dict[str, Any], target: Path) -> None:
+        """git fetch đúng commitV2, PAT trong GIT_CONFIG_* (không argv, không log)."""
+        env = self._git_env(repo)
         git = ["git", "-C", str(target)]
         steps = [
             (["git", "init", "-q", str(target)], 30),

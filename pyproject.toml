@@ -36,8 +36,11 @@ pythonpath = [
     "examples/phan-loai-van-ban/phat-trien-skill",
     "examples/phan-loai-van-ban/trien-khai",
     "examples/doi-soat-yeu-cau/phat-trien-skill",
+    "examples/doi-soat-yeu-cau/kiem-thu",
     "examples/tham-dinh-urd/phat-trien-skill",
     "examples/tham-dinh-urd/kiem-thu",
+    "examples/tham-dinh-sad-lld/phat-trien-skill",
+    "examples/tham-dinh-sad-lld/kiem-thu",
 ]
 addopts = "-ra"
 filterwarnings = ["ignore::DeprecationWarning"]

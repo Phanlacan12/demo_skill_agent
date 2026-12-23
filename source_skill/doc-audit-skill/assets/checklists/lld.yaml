@@ -1,0 +1,401 @@
+# Checklist thẩm định LLD (Tài liệu Thiết kế Chi tiết) theo mô hình C4.
+# LLD tương ứng mức C3 (Component) và C4 (Code: API, CSDL, xử lý lỗi, logging).
+# Định dạng và ý nghĩa từng trường: knowledge_base/README.md
+
+document: lld
+criteria:
+
+  # ------------------------------------------------------------------ Cấu trúc tài liệu (code kiểm tra)
+  - id: LLD-DOC-01
+    c4_level: code
+    area: Cấu trúc
+    title: Có section Thiết kế API
+    method: section_present
+    section_keywords: [api, interface, giao dien tich hop]
+    severity: high
+    recommendation: Bổ sung section Thiết kế API.
+
+  - id: LLD-DOC-02
+    c4_level: code
+    area: Cấu trúc
+    title: Có section Thiết kế CSDL
+    method: section_present
+    section_keywords: [co so du lieu, csdl, database, data model, mo hinh du lieu]
+    severity: high
+    recommendation: Bổ sung section Thiết kế CSDL.
+
+  - id: LLD-DOC-03
+    c4_level: code
+    area: Cấu trúc
+    title: Có section Xử lý lỗi / Retry
+    method: section_present
+    section_keywords: [xu ly loi, error handling, retry, exception, resilience]
+    severity: medium
+    recommendation: Bổ sung section Xử lý lỗi (retry, timeout, circuit breaker, DLQ).
+
+  - id: LLD-DOC-04
+    c4_level: code
+    area: Cấu trúc
+    title: Có section Logging
+    method: section_present
+    section_keywords: [log, logging, ghi nhat ky, observability]
+    severity: medium
+    recommendation: Bổ sung section Logging (định dạng, trace_id, masking, log level).
+
+  - id: LLD-DOC-05
+    c4_level: component
+    area: Cấu trúc
+    title: Có section Thiết kế thành phần (C3 – Component)
+    method: section_present
+    section_keywords: [thanh phan, component, module, cau truc ung dung, kien truc ung dung]
+    severity: medium
+    recommendation: Bổ sung section Thiết kế thành phần kèm sơ đồ Component (C4 mức 3).
+
+  # ------------------------------------------------------------------ C3 – Component
+  - id: LLD-C3-01
+    c4_level: component
+    area: Phạm vi
+    title: Xác định container (C2) mà LLD thiết kế
+    requirement: LLD nêu rõ đang thiết kế container/service nào trong SAD.
+    look_in: Tiêu đề tài liệu, Giới thiệu
+    pass_when: Tên service/container được nêu rõ trong tiêu đề hoặc phần giới thiệu.
+    fail_when: Không xác định được LLD thiết kế cho service nào.
+    keywords: [service, container, pham vi]
+    severity: medium
+    recommendation: Nêu rõ container trong SAD mà LLD này thiết kế và phiên bản SAD tham chiếu.
+
+  - id: LLD-C3-02
+    c4_level: component
+    area: Component
+    title: Liệt kê component bên trong và trách nhiệm
+    requirement: Liệt kê các component (controller, service, repository, adapter, consumer, scheduler…) kèm trách nhiệm.
+    look_in: Thiết kế thành phần
+    pass_when: Có danh sách component VÀ mỗi component có mô tả trách nhiệm.
+    fail_when: Không có danh sách component, hoặc chỉ có tên mà không có trách nhiệm.
+    keywords: [component, controller, repository, adapter, module]
+    severity: medium
+    recommendation: Bổ sung sơ đồ Component và bảng component – trách nhiệm – phụ thuộc.
+
+  - id: LLD-C3-03
+    c4_level: component
+    area: Luồng xử lý
+    title: Có luồng xử lý / sơ đồ tuần tự cho nghiệp vụ chính
+    requirement: Mỗi nghiệp vụ chính có sơ đồ tuần tự hoặc mô tả từng bước, gồm cả nhánh lỗi.
+    look_in: Thiết kế thành phần, Luồng nghiệp vụ
+    pass_when: Có luồng từng bước cho nghiệp vụ chính, có nhánh lỗi.
+    fail_when: Chỉ có luồng thành công, hoặc không có luồng xử lý.
+    keywords: [sequence, tuan tu, luong xu ly, buoc 1, flow]
+    severity: medium
+    recommendation: Bổ sung sơ đồ tuần tự cho nghiệp vụ chính, gồm cả nhánh lỗi và bù trừ.
+
+  - id: LLD-C3-04
+    c4_level: component
+    area: Phụ thuộc
+    title: Liệt kê đầy đủ phụ thuộc ngoài của service
+    requirement: Liệt kê phụ thuộc (DB, cache, topic/queue, API nội bộ, API đối tác) kèm mục đích.
+    look_in: Thiết kế thành phần
+    pass_when: Có danh sách phụ thuộc kèm mục đích.
+    fail_when: Phụ thuộc chỉ xuất hiện rải rác, không có danh sách.
+    keywords: [phu thuoc, dependency, topic, queue, kafka, goi api]
+    severity: medium
+    recommendation: "Lập bảng phụ thuộc: tên, loại, mục đích, hành vi khi phụ thuộc lỗi."
+
+  # ------------------------------------------------------------------ API
+  - id: LLD-API-01
+    c4_level: code
+    area: API
+    title: API có versioning
+    requirement: API có version qua path (/v1/...) hoặc header.
+    look_in: Thiết kế API
+    pass_when: Mọi endpoint có version.
+    fail_when: Có endpoint không có version.
+    keywords: [/v1, version, phien ban api]
+    severity: medium
+    recommendation: Áp dụng versioning cho mọi endpoint.
+
+  - id: LLD-API-02
+    c4_level: code
+    area: API
+    title: Đặc tả request/response đầy đủ
+    requirement: Mỗi endpoint có đặc tả trường request/response (tên, kiểu, bắt buộc, ràng buộc) hoặc tham chiếu OpenAPI.
+    look_in: Thiết kế API
+    pass_when: Mọi endpoint có đặc tả trường hoặc tham chiếu file OpenAPI.
+    fail_when: Chỉ có method/path/mô tả, không có trường dữ liệu.
+    keywords: [openapi, swagger, dac ta request, dac ta response, truong du lieu]
+    severity: high
+    recommendation: Bổ sung đặc tả request/response (hoặc đính kèm OpenAPI spec).
+
+  - id: LLD-API-03
+    c4_level: code
+    area: API
+    title: Mã lỗi chuẩn
+    requirement: Lỗi trả HTTP status phù hợp (4xx/5xx) kèm mã lỗi nội bộ và message; có bảng mã lỗi.
+    look_in: Thiết kế API
+    pass_when: Có bảng mã lỗi với HTTP status và mã lỗi nội bộ.
+    fail_when: Mọi lỗi trả cùng một HTTP status, hoặc không có mã lỗi nội bộ.
+    keywords: [ma loi, error code, http 4, http 5]
+    severity: medium
+    recommendation: "Định nghĩa bảng mã lỗi: HTTP status, mã nội bộ, message, hành động của client."
+
+  - id: LLD-API-04
+    c4_level: code
+    area: API
+    title: API trả danh sách có phân trang
+    requirement: API trả danh sách có phân trang (page/size hoặc cursor) và giới hạn page size tối đa.
+    look_in: Thiết kế API
+    pass_when: Mọi API danh sách có phân trang và page size tối đa.
+    fail_when: Có API danh sách không phân trang hoặc không giới hạn page size.
+    na_when: Không có API nào trả danh sách.
+    keywords: [phan trang, pagination, page size, cursor, offset]
+    severity: medium
+    recommendation: Bổ sung phân trang (cursor hoặc page/size) và page size tối đa.
+
+  - id: LLD-API-05
+    c4_level: code
+    area: API
+    title: Rate limiting cho API public / đối tác
+    requirement: API public hoặc cho đối tác có rate limit/quota với giá trị cụ thể.
+    look_in: Thiết kế API
+    pass_when: Có rate limit với giá trị cụ thể.
+    fail_when: Có API public/đối tác nhưng không có rate limit.
+    na_when: Mọi API chỉ dùng nội bộ.
+    keywords: [rate limit, quota, throttl, gioi han tan suat]
+    severity: medium
+    recommendation: Áp dụng rate limit/quota theo client cho API public và đối tác.
+
+  - id: LLD-API-06
+    c4_level: code
+    area: API
+    title: Xác thực và phân quyền cho từng API
+    requirement: Mỗi endpoint nêu cơ chế xác thực và quyền/scope cần có.
+    look_in: Thiết kế API
+    pass_when: Mọi endpoint có cơ chế xác thực và quyền/scope.
+    fail_when: Không nêu xác thực/phân quyền ở mức endpoint.
+    keywords: [scope, role, bearer, token, xac thuc, phan quyen, jwt]
+    severity: high
+    recommendation: Ghi cơ chế xác thực và scope/role cho từng endpoint.
+
+  - id: LLD-API-07
+    c4_level: code
+    area: API
+    title: API tạo giao dịch có idempotency
+    requirement: API tạo/ghi dữ liệu có tác động tài chính hoặc không được lặp (POST tạo giao dịch) hỗ trợ idempotency key.
+    look_in: Thiết kế API
+    pass_when: API tạo giao dịch có idempotency key hoặc cơ chế chống trùng.
+    fail_when: Có API tạo giao dịch nhưng không có cơ chế chống trùng.
+    na_when: Không có API tạo giao dịch/ghi dữ liệu quan trọng.
+    keywords: [idempoten, idempotency-key, chong trung, dedup]
+    severity: high
+    recommendation: Hỗ trợ header Idempotency-Key cho API tạo giao dịch.
+
+  - id: LLD-API-08
+    c4_level: code
+    area: API
+    title: Kiểm tra dữ liệu đầu vào
+    requirement: Nêu quy tắc validate đầu vào (định dạng, khoảng giá trị, độ dài) cho trường quan trọng.
+    look_in: Thiết kế API
+    pass_when: Có quy tắc validate cho các trường quan trọng (số tiền, định danh…).
+    fail_when: Không nêu quy tắc validate.
+    keywords: [validate, validation, kiem tra dau vao, kiem tra hop le]
+    severity: medium
+    recommendation: Bổ sung quy tắc validate đầu vào và mã lỗi tương ứng.
+
+  # ------------------------------------------------------------------ CSDL
+  - id: LLD-DB-01
+    c4_level: code
+    area: CSDL
+    title: Mỗi bảng có PK, kiểu dữ liệu và ràng buộc
+    requirement: Mỗi bảng có primary key, kiểu dữ liệu của mọi cột và ràng buộc (NOT NULL, UNIQUE, FK, CHECK).
+    look_in: Thiết kế CSDL
+    pass_when: Mọi bảng có PK VÀ mọi cột có kiểu dữ liệu.
+    fail_when: Có bảng thiếu PK, hoặc có cột không có kiểu dữ liệu.
+    keywords: [primary key, pk, kieu du lieu, not null, foreign key, varchar, bigint]
+    severity: medium
+    recommendation: "Bổ sung đặc tả bảng: cột, kiểu, ràng buộc, PK/FK."
+
+  - id: LLD-DB-02
+    c4_level: code
+    area: CSDL
+    title: Có index cho truy vấn chính
+    requirement: Các cột dùng trong WHERE/JOIN/ORDER BY của truy vấn chính có index được khai báo.
+    look_in: Thiết kế CSDL
+    pass_when: Mọi truy vấn chính được nêu đều có index phù hợp.
+    fail_when: Có truy vấn chính được nêu nhưng không có index cho cột lọc/sắp xếp.
+    keywords: [index, chi muc]
+    severity: medium
+    recommendation: Khai báo index cho cột lọc/sắp xếp của truy vấn chính.
+
+  - id: LLD-DB-03
+    c4_level: code
+    area: CSDL
+    title: Bảng lớn có chiến lược partition / archive
+    requirement: Bảng > 10 triệu bản ghi hoặc tăng > 1 triệu bản ghi/ngày phải có partition và/hoặc archive.
+    look_in: Thiết kế CSDL
+    pass_when: Mọi bảng lớn có chiến lược partition/archive.
+    fail_when: Có bảng vượt ngưỡng nhưng không có partition/archive.
+    na_when: Không có bảng nào vượt ngưỡng (theo số liệu trong tài liệu).
+    keywords: [partition, archive, phan vung, luu tru lich su]
+    severity: medium
+    recommendation: Bổ sung partition theo thời gian và chính sách archive cho bảng lớn.
+
+  - id: LLD-DB-04
+    c4_level: code
+    area: CSDL
+    title: Cơ chế khoá cho nghiệp vụ tranh chấp
+    requirement: Nghiệp vụ cập nhật đồng thời (số dư, tồn kho, trạng thái giao dịch) nêu isolation level hoặc cơ chế khoá (optimistic/pessimistic).
+    look_in: Thiết kế CSDL, Luồng xử lý
+    pass_when: Có nghiệp vụ tranh chấp và nêu cơ chế khoá/isolation.
+    fail_when: Có nghiệp vụ tranh chấp nhưng không nêu cơ chế khoá.
+    na_when: Không có nghiệp vụ cập nhật đồng thời.
+    keywords: [isolation, locking, row lock, optimistic, pessimistic, select for update, khoa lac quan, khoa bi quan]
+    severity: medium
+    recommendation: Nêu cơ chế khoá (optimistic version / SELECT FOR UPDATE) cho nghiệp vụ tranh chấp.
+
+  - id: LLD-DB-05
+    c4_level: code
+    area: CSDL
+    title: Quản lý thay đổi schema
+    requirement: Thay đổi schema được quản lý bằng công cụ migration (Flyway, Liquibase…).
+    look_in: Thiết kế CSDL, Triển khai
+    pass_when: Nêu công cụ migration.
+    fail_when: Không nêu cách quản lý thay đổi schema.
+    keywords: [flyway, liquibase, migration]
+    severity: low
+    recommendation: Dùng Flyway/Liquibase để quản lý version schema.
+
+  # ------------------------------------------------------------------ Resilience
+  - id: LLD-RES-01
+    c4_level: code
+    area: Resilience
+    title: Retry có backoff, jitter và giới hạn
+    requirement: Retry chỉ cho lỗi tạm thời, dùng exponential backoff + jitter và giới hạn số lần.
+    look_in: Xử lý lỗi
+    pass_when: Retry có đủ backoff, jitter, giới hạn số lần và phân loại lỗi được retry.
+    fail_when: Retry ngay lập tức, retry cố định không backoff, hoặc retry mọi loại lỗi.
+    na_when: Không có retry nào trong thiết kế.
+    keywords: [retry, backoff, jitter, thu lai]
+    severity: medium
+    recommendation: Dùng exponential backoff + jitter, giới hạn số lần, chỉ retry lỗi tạm thời.
+
+  - id: LLD-RES-02
+    c4_level: code
+    area: Resilience
+    title: Xử lý có retry hoặc consumer queue phải idempotent
+    requirement: Thao tác có retry hoặc consumer nhận message có cơ chế idempotent (idempotency key, bảng dedup).
+    look_in: Xử lý lỗi, Luồng xử lý
+    pass_when: Mọi consumer/thao tác retry có cơ chế idempotent.
+    fail_when: Có consumer/thao tác retry mà không nêu cơ chế idempotent.
+    na_when: Không có consumer và không có retry.
+    keywords: [idempoten, dedup, trung lap, chong trung]
+    severity: high
+    recommendation: Thêm idempotency key/bảng dedup cho consumer và thao tác có retry.
+
+  - id: LLD-RES-03
+    c4_level: code
+    area: Resilience
+    title: Circuit breaker / bulkhead cho phụ thuộc ngoài
+    requirement: Lời gọi tới phụ thuộc ngoài có circuit breaker hoặc bulkhead.
+    look_in: Xử lý lỗi
+    pass_when: Nêu circuit breaker/bulkhead cho phụ thuộc ngoài.
+    fail_when: Có phụ thuộc ngoài nhưng không có circuit breaker/bulkhead.
+    na_when: Không có phụ thuộc ngoài.
+    keywords: [circuit breaker, bulkhead, resilience4j, hystrix]
+    severity: medium
+    recommendation: Áp dụng circuit breaker (VD Resilience4j) cho lời gọi đối tác.
+
+  - id: LLD-RES-04
+    c4_level: code
+    area: Resilience
+    title: Timeout cho mọi lời gọi ra ngoài
+    requirement: Mọi lời gọi ra ngoài (HTTP, DB, cache, broker) có timeout với giá trị cụ thể.
+    look_in: Xử lý lỗi, Tích hợp
+    pass_when: Có giá trị timeout cụ thể cho lời gọi ra ngoài.
+    fail_when: Có lời gọi ra ngoài nhưng không nêu timeout.
+    keywords: [timeout, thoi gian cho]
+    severity: high
+    recommendation: Khai báo connect/read timeout cụ thể cho từng lời gọi ra ngoài.
+
+  - id: LLD-RES-05
+    c4_level: code
+    area: Resilience
+    title: Message queue có dead-letter queue
+    requirement: Consumer có DLQ và quy trình xử lý message lỗi.
+    look_in: Xử lý lỗi
+    pass_when: Nêu DLQ và cách xử lý message trong DLQ.
+    fail_when: Có consumer nhưng không có DLQ.
+    na_when: Không dùng message queue.
+    keywords: [dlq, dead letter, dead-letter]
+    severity: medium
+    recommendation: Cấu hình DLQ và quy trình xử lý/replay message lỗi.
+
+  - id: LLD-RES-06
+    c4_level: code
+    area: Resilience
+    title: Giao dịch phân tán dùng Saga / Outbox
+    requirement: Ghi DB và phát sự kiện, hoặc cập nhật nhiều service, dùng Outbox/Saga và nêu bước bù trừ.
+    look_in: Luồng xử lý, Xử lý lỗi
+    pass_when: Có Outbox/Saga và bước bù trừ.
+    fail_when: Có ghi DB kèm phát sự kiện, hoặc cập nhật nhiều service, mà không có Outbox/Saga.
+    na_when: Không có giao dịch xuyên service hay phát sự kiện.
+    keywords: [saga, outbox, bu tru, compensation]
+    severity: medium
+    recommendation: Áp dụng Transactional Outbox / Saga và mô tả bước bù trừ.
+
+  # ------------------------------------------------------------------ Logging
+  - id: LLD-LOG-01
+    c4_level: code
+    area: Logging
+    title: Log có cấu trúc và trace_id
+    requirement: Log dạng có cấu trúc (JSON) và có trace_id/correlation_id xuyên suốt.
+    look_in: Logging
+    pass_when: Log JSON VÀ có trace_id/correlation_id.
+    fail_when: Log dạng text, hoặc không có trace_id.
+    keywords: [json, trace_id, correlation, structured]
+    severity: medium
+    recommendation: Chuyển sang log JSON có trace_id/correlation_id.
+
+  - id: LLD-LOG-02
+    c4_level: code
+    area: Logging
+    title: Không ghi PII / dữ liệu thẻ / secret vào log
+    requirement: Log không chứa PII, dữ liệu thẻ, mật khẩu, token, khoá ở dạng rõ; có quy tắc masking cho log.
+    look_in: Logging, Bảo mật, Quan sát
+    pass_when: >-
+      Có quy tắc áp dụng cho LOG nêu cách xử lý từng nhóm dữ liệu nhạy cảm mà hệ thống xử lý: (1) secret (mật khẩu,
+      token, API key, khoá); (2) PII (họ tên, email, số điện thoại, số giấy tờ, địa chỉ…); (3) dữ liệu thẻ / tài
+      khoản thanh toán. Với mỗi nhóm, quy tắc là không ghi vào log, hoặc ghi dạng che với cách che cụ thể (VD chỉ
+      giữ 4 ký tự cuối, băm). Nhóm mà tài liệu cho thấy hệ thống không xử lý thì không cần nêu.
+    fail_when: >-
+      Tài liệu ghi rằng log chứa dữ liệu nhạy cảm ở dạng rõ (số thẻ, mật khẩu, request body đầy đủ có PII…); hoặc
+      hệ thống xử lý một nhóm dữ liệu nhạy cảm (VD email, tên người dùng) nhưng không có quy tắc cho log của nhóm
+      đó; hoặc chỉ có câu chung "không log dữ liệu nhạy cảm" mà không nêu dữ liệu nào. Che khi hiển thị trên giao
+      diện, hay che dữ liệu gửi cho bên ngoài, không tính là quy tắc cho log.
+    keywords: [so the, pii, mask, che, request body, password, secret, token, khong log]
+    severity: critical
+    recommendation: Cấm ghi dữ liệu nhạy cảm vào log; áp dụng masking (VD chỉ giữ 4 số cuối của thẻ).
+
+  - id: LLD-LOG-03
+    c4_level: code
+    area: Logging
+    title: Có log level và metrics nghiệp vụ
+    requirement: Định nghĩa log level theo loại sự kiện và metrics nghiệp vụ chính (số giao dịch, tỷ lệ lỗi…).
+    look_in: Logging, Giám sát
+    pass_when: Có cả quy ước log level VÀ danh sách metrics nghiệp vụ.
+    fail_when: Thiếu một trong hai.
+    keywords: [log level, muc log, metric]
+    severity: low
+    recommendation: Quy ước log level và định nghĩa metrics nghiệp vụ.
+
+  # ------------------------------------------------------------------ Cache
+  - id: LLD-CACHE-01
+    c4_level: code
+    area: Cache
+    title: Chiến lược cache có TTL và invalidation
+    requirement: Dữ liệu được cache có key, TTL và cơ chế invalidation khi dữ liệu nguồn thay đổi.
+    look_in: Thiết kế thành phần, CSDL
+    pass_when: Có key, TTL và cơ chế invalidation.
+    fail_when: Có dùng cache nhưng thiếu TTL hoặc invalidation.
+    na_when: Service không dùng cache.
+    keywords: [cache, redis, ttl, invalidat]
+    severity: low
+    recommendation: Mô tả key, TTL, chiến lược invalidation và hành vi khi cache lỗi.

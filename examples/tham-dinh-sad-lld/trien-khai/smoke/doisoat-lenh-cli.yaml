@@ -1,0 +1,6 @@
+# Smoke của agent đối soát (examples/doi-soat-yeu-cau) trên gateway chung, a2a.llm: agent (Claude CLI của máy):
+# không mang directLlm. Bộ mẫu BỊA: SRS .md (agent tự tách yêu cầu) + kho mã nhỏ; gọi AI thật (~15 lời gọi).
+inputs:
+  srs: [../../../doi-soat-yeu-cau/kiem-thu/mau/srs.md]
+repositories:
+  ho-so: ../../../doi-soat-yeu-cau/kiem-thu/mau/code

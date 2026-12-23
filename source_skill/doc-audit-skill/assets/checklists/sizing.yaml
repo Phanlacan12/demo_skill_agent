@@ -1,0 +1,151 @@
+# Checklist thẩm định Sizing hạ tầng. Sizing tương ứng sơ đồ Deployment của C4.
+# Tiêu chí `method: sizing` do code tính (src/validators/sizing_calc.py); LLM không tự tính số.
+# Ngưỡng nằm trong config (SIZING__*), công thức trong sizing_calc.py.
+# Định dạng và ý nghĩa từng trường: knowledge_base/README.md
+
+document: sizing
+criteria:
+
+  # ------------------------------------------------------------------ Tính lại bằng code
+  - id: SIZ-IN-01
+    c4_level: deployment
+    area: Đầu vào
+    title: Đủ tham số đầu vào bắt buộc
+    requirement: Có DAU và số request/người dùng/ngày (bắt buộc để tính TPS); peak factor, kích thước bản ghi, thời gian lưu, hệ số nhân bản, tăng trưởng, TPS/core (cần cho các chỉ số còn lại).
+    method: sizing
+    sizing_metric: inputs
+    severity: high
+    recommendation: Bổ sung đủ tham số đầu vào; ghi nguồn của từng giả định.
+
+  - id: SIZ-TPS-01
+    c4_level: deployment
+    area: Năng lực
+    title: TPS cao điểm khai báo không thấp hơn giá trị tính lại quá 10%
+    requirement: "Peak TPS = DAU × req/user/ngày / 86400 × peak_factor × (1 + tăng trưởng)^3"
+    method: sizing
+    sizing_metric: peak_tps
+    severity: high
+    recommendation: Điều chỉnh TPS cao điểm theo giá trị tính lại hoặc giải trình giả định.
+
+  - id: SIZ-CPU-01
+    c4_level: deployment
+    area: Năng lực
+    title: Tổng CPU khai báo không thấp hơn giá trị tính lại quá 10%
+    requirement: "CPU cores = peak_tps / tps_per_core / (1 − headroom 30%)"
+    method: sizing
+    sizing_metric: cpu_cores
+    severity: high
+    recommendation: Tăng số core theo giá trị tính lại hoặc giải trình năng lực xử lý/core.
+
+  - id: SIZ-CPU-02
+    c4_level: deployment
+    area: Năng lực
+    title: Mức dùng CPU tại cao điểm không vượt 70%
+    requirement: "CPU util = (peak_tps / tps_per_core) / tổng core khai báo ≤ 70%"
+    method: sizing
+    sizing_metric: cpu_util
+    severity: medium
+    recommendation: Tăng core/instance hoặc tối ưu năng lực xử lý để CPU tại cao điểm ≤ 70%.
+
+  - id: SIZ-STO-01
+    c4_level: deployment
+    area: Lưu trữ
+    title: Dung lượng lưu trữ khai báo không thấp hơn giá trị tính lại quá 10%
+    requirement: "Storage = avg_tps × 86400 × write_ratio × record_kb × retention × replication / 1024² × (1 + tăng trưởng)^3"
+    method: sizing
+    sizing_metric: storage_gb
+    severity: high
+    recommendation: Điều chỉnh dung lượng lưu trữ theo giá trị tính lại hoặc giải trình giả định.
+
+  - id: SIZ-RAM-01
+    c4_level: deployment
+    area: Năng lực
+    title: Tổng RAM khai báo khớp số node × RAM/node
+    requirement: "Tổng RAM = instances × ram_per_instance"
+    method: sizing
+    sizing_metric: ram_gb
+    severity: medium
+    recommendation: Sửa tổng RAM cho khớp số node × RAM/node.
+
+  - id: SIZ-OVR-01
+    c4_level: deployment
+    area: Chi phí
+    title: Không dư thừa tài nguyên quá 50% mà không giải trình
+    requirement: Mọi chỉ số khai báo không cao hơn giá trị tính lại quá 50%.
+    method: sizing
+    sizing_metric: overprovision
+    severity: low
+    recommendation: Giải trình lý do dư thừa hoặc giảm cấu hình.
+
+  # ------------------------------------------------------------------ LLM đánh giá giả định
+  - id: SIZ-ASM-01
+    c4_level: deployment
+    area: Giả định
+    title: Peak factor có cơ sở
+    requirement: Hệ số cao điểm được giải thích nguồn (số liệu lịch sử, benchmark ngành, đặc thù nghiệp vụ).
+    look_in: Bảng thông số, ghi chú
+    pass_when: Peak factor có ghi chú nguồn hoặc cách xác định.
+    fail_when: Chỉ có con số, không có nguồn.
+    keywords: [peak factor, he so cao diem, cao diem]
+    severity: medium
+    recommendation: Ghi nguồn của peak factor (log lịch sử, đặc thù cuối tháng/lễ tết…).
+
+  - id: SIZ-ASM-02
+    c4_level: deployment
+    area: Giả định
+    title: Năng lực xử lý/core có cơ sở đo kiểm
+    requirement: Giá trị TPS/core dựa trên kết quả performance test hoặc benchmark được trích dẫn.
+    look_in: Bảng thông số, ghi chú
+    pass_when: Có tham chiếu kết quả test/benchmark cho TPS/core.
+    fail_when: Có TPS/core nhưng không có nguồn.
+    keywords: [tps/core, tps per core, benchmark, performance test, kiem thu hieu nang]
+    severity: medium
+    recommendation: Đo TPS/core bằng performance test trên cấu hình tương đương production.
+
+  - id: SIZ-ASM-03
+    c4_level: deployment
+    area: Giả định
+    title: Có kế hoạch tăng trưởng 3 năm
+    requirement: Có tỷ lệ tăng trưởng/năm và sizing áp dụng cho kế hoạch 3 năm.
+    look_in: Bảng thông số
+    pass_when: Có tỷ lệ tăng trưởng/năm.
+    fail_when: Không có tỷ lệ tăng trưởng.
+    keywords: [tang truong, growth]
+    severity: medium
+    recommendation: Bổ sung tỷ lệ tăng trưởng/năm và sizing cho 3 năm.
+
+  - id: SIZ-HA-01
+    c4_level: deployment
+    area: Dự phòng
+    title: Sizing tính cả dự phòng N+1
+    requirement: Số node được tính để khi mất 1 node (hoặc 1 zone) phần còn lại vẫn chịu được tải cao điểm.
+    look_in: Bảng thông số, ghi chú
+    pass_when: Có ghi chú dự phòng N+1 (hoặc tương đương) trong cách tính số node.
+    fail_when: Không nêu dự phòng khi tính số node.
+    keywords: [n+1, du phong, redundan, ha]
+    severity: medium
+    recommendation: Tính số node theo N+1 (hoặc N+zone) và ghi rõ trong bảng sizing.
+
+  - id: SIZ-ENV-01
+    c4_level: deployment
+    area: Môi trường
+    title: Sizing cho đủ các môi trường
+    requirement: Có sizing riêng cho production, DR (nếu có) và staging/test.
+    look_in: Các sheet/bảng sizing
+    pass_when: Có sizing cho production VÀ DR/staging.
+    fail_when: Chỉ có một môi trường hoặc không ghi môi trường.
+    keywords: [production, prod, staging, dr, moi truong, uat]
+    severity: medium
+    recommendation: Lập sizing riêng cho từng môi trường (prod, DR, staging).
+
+  - id: SIZ-ENV-02
+    c4_level: deployment
+    area: Thành phần
+    title: Sizing cho mọi thành phần hạ tầng
+    requirement: Có sizing cho node ứng dụng, CSDL, cache, message broker và lưu trữ backup.
+    look_in: Các sheet/bảng sizing
+    pass_when: Có sizing cho mọi thành phần trên mà kiến trúc sử dụng.
+    fail_when: Chỉ có sizing tổng hoặc chỉ cho node ứng dụng.
+    keywords: [database, csdl, cache, redis, kafka, broker, backup]
+    severity: medium
+    recommendation: Tách sizing theo từng thành phần (app, DB, cache, broker, backup).

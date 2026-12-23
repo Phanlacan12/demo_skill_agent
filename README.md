@@ -13,6 +13,8 @@ Ví dụ thứ hai: [examples/doi-soat-yeu-cau](examples/doi-soat-yeu-cau), skil
 agent riêng kế thừa `skillops.BaseAgent` vì đọc cả tài liệu lẫn source code.
 Ví dụ thứ ba: [examples/tham-dinh-urd](examples/tham-dinh-urd), skill thẩm định URD chạy thành một agent A2A: BE chỉ
 thấy một agent sau gateway, các subagent chấm song song bên trong.
+Ví dụ thứ tư: [examples/tham-dinh-sad-lld](examples/tham-dinh-sad-lld), skill doc-audit (SAD / LLD / Sizing, checklist C4
+96 tiêu chí, pipeline LangGraph) chạy thành agent A2A sau gateway riêng; LLM của từng lệnh cắm vào pipeline qua state.
 
 ## Tài liệu
 

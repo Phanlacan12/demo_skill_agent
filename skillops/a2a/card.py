@@ -68,10 +68,33 @@ def check_declaration(declaration: dict[str, Any]) -> list[str]:
         return [str(e)]
     if identity:
         return identity
+    if slots := subject_errors(card):
+        return slots
     if "direct" in card.llm_modes:
         key_id, jwk = _sample_key()
         card = card.with_direct_key(key_id, json.loads(jwk), cli_available=True)
     return ContractSchema().errors("AgentCard", card.render("http://kiem-tra/a2a"))
+
+
+def subject_errors(card: AgentCard) -> list[str]:
+    """Agent loại động (integration.mode: dynamic): đúng một ô tệp `purpose: subject`
+    (đối tượng thẩm định). BE từ chối khai báo khác ("cần đúng một khe tệp purpose:
+    subject"); schema JSON không diễn đạt được luật đếm này."""
+    inner = card.params.get("declaration") or {}
+    if (inner.get("integration") or {}).get("mode") != "dynamic":
+        return []
+    subjects = [
+        str(i.get("key"))
+        for i in inner.get("inputs") or []
+        if i.get("kind") == "file" and i.get("purpose") == "subject"
+    ]
+    if len(subjects) == 1:
+        return []
+    return [
+        "agent loại động cần đúng một khe tệp purpose: subject "
+        f"(có {len(subjects)}: {', '.join(subjects) or 'không có'}); "
+        "các ô còn lại dùng reference / criteria / template / other"
+    ]
 
 
 def identity_errors(card: AgentCard) -> list[str]:

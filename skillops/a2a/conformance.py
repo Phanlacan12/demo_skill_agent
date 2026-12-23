@@ -198,6 +198,10 @@ class Client:
         cmd = self.platform.command(
             self.target.agent, self.spec.inputs, options=dict(self.spec.options)
         )
+        if self.spec.repositories:  # kho mã của lệnh mẫu (agent cần mã nguồn)
+            cmd["repositories"] = self.platform.repositories(
+                cmd, self.spec.repositories
+            )
         job = self.params["declaration"]["jobTypes"][0]["code"]
         cmd["correlation"] |= {"waybillNo": "J-20261215-0001", "jobType": job}
         cid = cmd["correlation"]["commandId"]

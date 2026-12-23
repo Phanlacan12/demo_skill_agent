@@ -32,8 +32,9 @@ from langchain_core.messages import (
     ToolMessage,
 )
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import RunnableLambda
 from langchain_core.utils.function_calling import convert_to_openai_tool
-from pydantic import ConfigDict, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from skillops.utils import LogManager, StructLogger
 
@@ -191,16 +192,35 @@ class ClaudeCli:
         return self.cache_dir / f"{hashlib.sha256(key.encode()).hexdigest()}.json"
 
     def call(self, system: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
-        """Gọi claude -p, trả dict theo schema; thử lại `retries` lần khi lỗi."""
+        """Gọi claude -p, trả dict theo schema; thử lại `retries` lần khi lỗi.
+
+        Ghi `last_*` của lời gọi; nhiều luồng dùng chung một client thì đọc
+        thông tin của đúng lời gọi bằng `call_full`."""
+        data, meta = self.call_full(system, prompt, schema)
+        with self._lock:
+            self.last_cost_usd = meta["cost_usd"]
+            self.last_usage, self.last_cached = meta["usage"], meta["cached"]
+            self.last_request_id = meta["request_id"]
+        return data
+
+    def call_full(
+        self, system: str, prompt: str, schema: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """(dict theo schema, {usage, cost_usd, cached, request_id} của CHÍNH lời gọi
+        này).
+        """
         cached = self._cache_file(system, prompt, schema)
         if cached is not None and cached.is_file():
             entry = json.loads(cached.read_text(encoding="utf-8"))
             # định dạng cũ (chỉ có kết quả, thiếu token): gọi lại một lần để bổ sung
             if isinstance(entry, dict) and entry.get("_cache") == self.CACHE_FORMAT:
-                self.last_cost_usd, self.last_cached = 0.0, True
-                self.last_request_id = ""
-                self.last_usage = entry.get("usage")
-                return dict(entry["data"])
+                meta = {
+                    "usage": entry.get("usage"),
+                    "cost_usd": 0.0,
+                    "cached": True,
+                    "request_id": "",
+                }
+                return dict(entry["data"]), meta
         last: Exception | None = None
         for attempt in range(1, self.retries + 1):
             try:
@@ -231,10 +251,13 @@ class ClaudeCli:
                 )
                 continue
             with self._lock:
-                self.last_cost_usd = cost
                 self.total_cost_usd += cost
-                self.last_usage, self.last_cached = usage, False
-                self.last_request_id = request_id
+            meta = {
+                "usage": usage,
+                "cost_usd": cost,
+                "cached": False,
+                "request_id": request_id,
+            }
             if cached is not None:
                 entry = {
                     "_cache": self.CACHE_FORMAT,
@@ -243,7 +266,7 @@ class ClaudeCli:
                     "cost_usd": cost,
                 }
                 cached.write_text(json.dumps(entry, ensure_ascii=False), "utf-8")
-            return data
+            return data, meta
         raise RuntimeError(f"Gọi claude CLI thất bại sau {self.retries} lần: {last}")
 
 
@@ -321,6 +344,38 @@ class ClaudeCliChatModel(BaseChatModel):
         kwargs.pop("tool_choice", None)
         kwargs.pop("parallel_tool_calls", None)
         return self.bind(tools=[convert_to_openai_tool(t) for t in tools], **kwargs)
+
+    def with_structured_output(
+        self,
+        schema: Any,
+        *,
+        include_raw: bool = False,
+        **kwargs: Any,
+    ) -> Any:
+        """Đầu ra theo schema (lớp pydantic hoặc JSON schema dạng dict) bằng
+        `--json-schema` của claude -p; mọi `method` đều đi đường này.
+
+        include_raw=True: trả {"raw": AIMessage, "parsed": ..., "parsing_error": ...}
+        như các chat model LangChain khác (lỗi parse không ném ra)."""
+        is_model = isinstance(schema, type) and issubclass(schema, BaseModel)
+        json_schema = schema.model_json_schema() if is_model else dict(schema)
+
+        def parse(msg: AIMessage) -> Any:
+            data = msg.additional_kwargs.get("structured_output")
+            parsed, error = None, None
+            try:
+                if not isinstance(data, dict):
+                    raise ValueError("claude CLI không trả structured_output")
+                parsed = schema.model_validate(data) if is_model else data
+            except Exception as e:  # ValidationError, ValueError
+                if not include_raw:
+                    raise
+                error = e
+            if include_raw:
+                return {"raw": msg, "parsed": parsed, "parsing_error": error}
+            return parsed
+
+        return self.bind(json_schema=json_schema) | RunnableLambda(parse)
 
     # ---------- dựng prompt ----------
     @staticmethod
@@ -401,9 +456,12 @@ class ClaudeCliChatModel(BaseChatModel):
         """Một lượt của agent: gọi claude -p, trả AIMessage (có thể kèm tool_calls)."""
         tools: list[dict[str, Any]] = kwargs.get("tools") or []
         system, prompt = self.render(messages)
+        structured = kwargs.get("json_schema")
+        if structured:
+            return self._generate_structured(system, prompt, structured)
         if tools:
             system += TOOL_PROTOCOL.format(tools=self.describe(tools))
-        data = self._cli.call(system, prompt, self.schema(tools))
+        data, meta = self._cli.call_full(system, prompt, self.schema(tools))
         # tool call tới tool lạ vẫn giữ: deepagent trả lỗi cho model để nó tự sửa
         calls = [
             {
@@ -420,19 +478,35 @@ class ClaudeCliChatModel(BaseChatModel):
             "Claude CLI đã trả lời một lượt",
             model=self.model,
             tool_calls=[c["name"] for c in calls],
-            cost_usd=self._cli.last_cost_usd,
+            cost_usd=meta["cost_usd"],
         )
-        usage = self._cli.last_usage
         msg = AIMessage(
             content=str(data.get("text") or ""),
             tool_calls=calls,
             # usage_metadata: MLflow ghi token lên span / trace (cột Tokens trên GenAI)
-            usage_metadata=usage,  # type: ignore[arg-type]
-            response_metadata={
-                "model_name": self.model or "claude-cli",
-                "cost_usd": self._cli.last_cost_usd,
-                "cached": self._cli.last_cached,
-                "id": self._cli.last_request_id,
-            },
+            usage_metadata=meta["usage"],  # type: ignore[arg-type]
+            response_metadata=self._metadata(meta),
         )
         return ChatResult(generations=[ChatGeneration(message=msg)])
+
+    def _generate_structured(
+        self, system: str, prompt: str, schema: dict[str, Any]
+    ) -> ChatResult:
+        """Một lời gọi trả JSON đúng `schema` (with_structured_output)."""
+        data, meta = self._cli.call_full(system, prompt, schema)
+        msg = AIMessage(
+            content=json.dumps(data, ensure_ascii=False),
+            additional_kwargs={"structured_output": data},
+            usage_metadata=meta["usage"],  # type: ignore[arg-type]
+            response_metadata=self._metadata(meta),
+        )
+        return ChatResult(generations=[ChatGeneration(message=msg)])
+
+    def _metadata(self, meta: dict[str, Any]) -> dict[str, Any]:
+        """response_metadata của một lời gọi (id = session_id, đếm vào usage A2A)."""
+        return {
+            "model_name": self.model or "claude-cli",
+            "cost_usd": meta["cost_usd"],
+            "cached": meta["cached"],
+            "id": meta["request_id"],
+        }

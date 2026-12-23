@@ -266,23 +266,30 @@ class FakePlatform:
     ) -> dict[str, Any]:
         """Lệnh ar.run.v1 từ lệnh mẫu; directLlm đóng phong bì bằng `key`."""
         cmd = self.command(agent, spec.inputs, options=dict(spec.options))
-        cid = cmd["correlation"]["commandId"]
         if spec.repositories:
-            cmd["repositories"] = [
-                {
-                    "subsystemCode": code,
-                    "scmConnectionId": "local",
-                    "repositoryPath": path.name,
-                    "commitV2": hashlib.sha1(str(path).encode()).hexdigest(),
-                    "archiveV2": self.put_object(f"{cid}/repo/{code}", tar_dir(path)),
-                }
-                for code, path in spec.repositories.items()
-            ]
+            cmd["repositories"] = self.repositories(cmd, spec.repositories)
         if spec.direct_llm:
             if key is None:
                 raise ValueError("Lệnh mẫu có direct_llm nhưng không có khoá agent")
             cmd["directLlm"] = self.direct_llm(spec.direct_llm, cmd, key)
         return cmd
+
+    def repositories(
+        self, cmd: dict[str, Any], repos: dict[str, Path]
+    ) -> list[dict[str, Any]]:
+        """`repositories` của lệnh: mỗi thư mục cục bộ một bản chụp archiveV2
+        (tar.gz qua URL ký sẵn), như nền tảng giao kho theo cách snapshot."""
+        cid = cmd["correlation"]["commandId"]
+        return [
+            {
+                "subsystemCode": code,
+                "scmConnectionId": "local",
+                "repositoryPath": path.name,
+                "commitV2": hashlib.sha1(str(path).encode()).hexdigest(),
+                "archiveV2": self.put_object(f"{cid}/repo/{code}", tar_dir(path)),
+            }
+            for code, path in repos.items()
+        ]
 
     @staticmethod
     def direct_llm(

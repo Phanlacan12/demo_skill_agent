@@ -1,0 +1,60 @@
+# Config eval KIỂU TEXT của v1, v2 (lịch sử): mỗi mẫu một yêu cầu SRS, phát lại kết quả chay_skill.py.
+# v3 trở đi chạy theo A2A: skillops.yaml.
+# Dùng: skillops --config skillops-text.yaml <eval|register|promote|all>
+# Chuẩn bị dữ liệu trước: python chuan_bi_du_lieu.py --labels <skill>/eval/labels.json --out data --only-replayable
+# Đường dẫn tương đối tính theo thư mục chứa file này.
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+  experiment: skill-doi-soat-yeu-cau
+
+skill:
+  name: doi-soat-yeu-cau
+  alias: prod
+
+agent:
+  # Skill đọc cả SRS và source code nên không chạy qua deepagent "một câu text".
+  # Agent riêng: lớp DoiSoatAgent KẾ THỪA skillops.BaseAgent, file nằm TRONG thư mục
+  # skill (scripts/) nên được đánh version, kiểm digest cùng skill.
+  class: scripts/doi_soat_agent.py:DoiSoatAgent
+  # Như skill gốc: CHẠY skill một lần (python chay_skill.py, gọi Claude song song) rồi
+  # EVAL chỉ phát lại kết quả, không gọi LLM.
+  # replay:claude-cli:sonnet  phát lại lần chạy skill bằng Claude Sonnet (claude CLI) của
+  #                           đúng script version này: data/runs/claude-cli-sonnet-<băm>/
+  # offline                   phát lại nhận định có sẵn (data/replay.json), cho CI.
+  # claude-cli:sonnet         gọi Claude ngay trong eval, tuần tự từng yêu cầu (chậm).
+  # Biến riêng DOISOAT_MODEL: .env của repo đặt SKILL_MODEL=offline cho ví dụ khác.
+  model: ${DOISOAT_MODEL:-replay:claude-cli:sonnet}
+  options:
+    # Mặc định trỏ vào dữ liệu dự án trên máy (clsp_kiem_dinh/hisl_source), đổi bằng biến môi trường.
+    srs: ${DOISOAT_SRS:-../../../../../hisl_source/ket_qua-DUOC-full/srs.json}
+    src: ${DOISOAT_SRC:-../../../../../hisl_source/source/PM2_VNPTHISL2_CODE}
+    graph: ${DOISOAT_GRAPH:-../../../../../hisl_source/source/graphify_PM2_run3/graphify-out/graph.json}
+    replay: data/replay.json         # chỉ dùng khi model=offline
+    runs_dir: data/runs              # kết quả chay_skill.py, eval replay:<model> đọc từ đây
+    cache_dir: data/.llm_cache       # cache lời gọi Claude: chạy lại không tốn thêm
+    cli_timeout_s: 600
+  output: json
+
+eval:
+  dataset: data/goldset.jsonl
+  input_field: input
+  expected_field: label
+  scorers:
+    - {type: custom, target: "doisoat_scorers:DungNhan"}          # accuracy
+    - {type: custom, target: "doisoat_scorers:BoLotSaiLech"}      # miss_rate_sai_lech
+    - {type: custom, target: "doisoat_scorers:BoLotKhongDat"}     # miss_rate_khong_dat
+    - {type: custom, target: "doisoat_scorers:BaoOan"}            # false_rejection_rate
+    - {type: custom, target: "doisoat_scorers:ChiPhiPhat"}        # expected_cost (0-10)
+    - {type: custom, target: "doisoat_scorers:DiemAnToan"}        # 1 - expected_cost/10
+    - {type: custom, target: "doisoat_scorers:FileDanChung"}      # file_recall
+  gate:
+    accuracy: 0.65
+    miss_rate_sai_lech: {max: 0.60}
+    expected_cost: {max: 2.0}
+  compare_metric: diem_an_toan   # cao hơn là tốt hơn; bản mới thấp hơn thì giữ @prod
+  log_dataset: true
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}

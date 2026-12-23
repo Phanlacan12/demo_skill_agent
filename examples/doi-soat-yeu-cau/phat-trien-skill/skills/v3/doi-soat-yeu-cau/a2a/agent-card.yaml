@@ -1,0 +1,98 @@
+# Phần khai báo card của agent đối soát SRS ↔ code (hợp đồng agent-a2a/v1 1.10.0).
+# Đủ trường như template_a2a/agent-urd-sample/agent-card.yaml.
+# Định danh (version, agentCode, agentVersion) ghi ở đây phải khớp nhau và khớp skills.doi-soat-yeu-cau.a2a trong
+# file project; lúc deploy, giá trị của file project được dùng.
+# Đổi khai báo thì tăng agentVersion ở cả hai nơi, BE đọc lại card.
+# Lúc chạy skillops chỉ điền supportedInterfaces[].url và khoá công khai (keyId, publicKeyJwk).
+name: Đối soát yêu cầu SRS với mã nguồn
+description: >-
+  Đối soát từng yêu cầu SRS với mã nguồn (và với URD nếu có): tách yêu cầu, tìm code ứng viên, AI so từng chi tiết
+  rồi kiểm tra ngược. Mỗi yêu cầu một kết luận Khớp / Khớp một phần / Mâu thuẫn / Thiếu / Chưa chấm, kèm dẫn chứng
+  file:dòng; xuất ma trận truy vết Excel.
+version: 1.0.1
+supportedInterfaces:
+  - {url: "", protocolBinding: JSONRPC}        # điền lúc chạy: địa chỉ của agent trên gateway
+securitySchemes:
+  arKey: {apiKeySecurityScheme: {location: header, name: X-API-Key}}
+security: [{arKey: []}]
+defaultInputModes: [application/json]
+defaultOutputModes: [application/json]
+skills:
+  - id: score
+    name: Đối soát SRS ↔ code
+    description: Chấm từng yêu cầu SRS so với mã nguồn, đối chiếu URD nếu có
+    tags: [review, srs, code, traceability]
+capabilities:
+  streaming: false
+  pushNotifications: true
+  extensions:
+    - uri: urn:agent-review:review:v1
+      required: true
+      params:
+        apiVersion: v1
+        agentCode: doi-soat-yeu-cau
+        agentVersion: 1.0.1
+        providerFeatures: [structured_output]
+        llmAccess:
+          modes: [direct]
+          direct:
+            providerTypes: [anthropic_api, claude_cli]
+            needs: [apiKey, model, baseUrl]
+            credentialEncryption: {alg: RSA-OAEP-256+A256GCM}
+        operations:
+          - name: score
+            outputSlots:
+              - {name: result, maxBytes: 4194304, mediaType: application/json, required: true,
+                 label: Kết luận theo yêu cầu, display: table}
+              - {name: artifact-1, maxBytes: 4194304,
+                 mediaType: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, required: false,
+                 label: Ma trận đối soát, display: download, fileName: ma-tran-doi-soat.xlsx}
+              - {name: artifact-2, maxBytes: 1048576, mediaType: text/markdown, required: false,
+                 label: Tóm tắt đối soát, display: markdown, fileName: tom-tat-doi-soat.md}
+        limits: {maxActiveTasks: 2, maxRequestBytes: 262144}
+        declaration:
+          declarationSchemaVersion: 1
+          agentCode: doi-soat-yeu-cau
+          agentVersion: 1.0.1
+          displayName: Đối soát yêu cầu SRS với mã nguồn
+          integration: {mode: dynamic, code: DOISOAT, description: "Đối soát URD ↔ SRS ↔ mã nguồn, ma trận truy vết có dẫn chứng"}
+          jobTypes:
+            - {code: SRS_CODE_TRACE, name: Đối soát SRS với mã nguồn, documentType: SRS, modes: [review, self_check]}
+          inputs:
+            - {key: srs, label: Tài liệu SRS, kind: file, purpose: subject, requirement: required,
+               formats: [docx, pdf, md, txt, json], maxFiles: 1, maxMb: 50, docType: SRS,
+               description: "SRS gốc, hoặc srs.json đã tách và rà (mỗi phần tử: id, title, description, keywords...)"}
+            - key: code
+              label: Mã nguồn
+              kind: repo
+              purpose: other
+              requirement: recommended
+              description: "Thiếu kho mã thì không đối soát SRS ↔ code: các yêu cầu SRS trả về Chưa xét"
+              # access chỉ snapshot: `upload` (.zip người chạy tải lên) mới có từ hợp đồng 1.10.0, BE đang chạy 1.9.0
+              # từ chối card khai nó
+              repo: {refs: [ver2], access: [snapshot], maxRepos: 3, maxFiles: 2000, maxMb: 1024}
+            - {key: urd, label: Tài liệu URD, kind: file, purpose: reference, requirement: recommended,
+               formats: [docx, pdf, md, txt, json], maxFiles: 1, maxMb: 50, docType: URD,
+               description: "Có URD thì đối soát thêm từng tính năng URD với SRS"}
+            - {key: graph, label: Graph mã nguồn (graphify), kind: file, purpose: reference, requirement: recommended,
+               formats: [json], maxFiles: 1, maxMb: 200,
+               description: "graph.json của graphify trên đúng kho mã; không có thì agent tự lập chỉ mục"}
+            - {key: thuat-ngu, label: Bảng thuật ngữ (Việt – Anh – tên trong code), kind: file, purpose: reference,
+               requirement: recommended, formats: [md, txt, docx], maxFiles: 1, maxMb: 5}
+          options:
+            - {key: phan-he, label: Phân hệ cần đối soát, type: string, required: false, maxLength: 1000,
+               description: "Tên phân hệ (trường module của yêu cầu), cách nhau bằng dấu phẩy; trống = mọi phân hệ"}
+            - {key: ma-yeu-cau, label: Mã yêu cầu cần đối soát, type: string, required: false, maxLength: 4000,
+               description: "Mã SRS (S-001...), cách nhau bằng dấu phẩy; trống = mọi yêu cầu"}
+            - {key: toi-da-yeu-cau, label: Số yêu cầu tối đa một lượt, type: number, required: false, default: 400,
+               minimum: 1, maximum: 2000,
+               description: "Vượt thì lượt dừng (TASK-400): chọn phân hệ để chia nhỏ"}
+          masking: {by: agent, kinds: [EMAIL, PHONE], description: "Che email, số điện thoại trong trích dẫn, ghi chú"}
+          outputs:
+            checklist: {criteriaSetId: doi-soat-yeu-cau}
+            artifacts: [{kind: report, formats: [xlsx, md], releaseDefault: true}]
+          criteriaSets: [{setId: doi-soat-yeu-cau, kind: match_indicators, bundled: true}]
+          notReviewedAllowed: true
+          ai: {askGranularity: criterion, needsTools: false}
+          capabilities: {repoRead: true, rescore: false, publishChecklist: false, selfCheck: true, quotaResume: false}
+          eval: {config: "nhãn chuyên gia trên bộ mẫu (phat-trien-skill/data/mau/goldset-a2a.jsonl)"}

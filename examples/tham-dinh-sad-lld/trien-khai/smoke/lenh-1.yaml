@@ -1,0 +1,12 @@
+# Lệnh mẫu chạy thử bản mới khi deploy: bộ SAD + LLD + sizing bịa (kiem-thu/tao_bo_mau.py), gọi AI thật.
+inputs:
+  sad: [sad.docx]
+  lld: [lld.docx]
+  sizing: [sizing.xlsx]
+options: {ma-du-an: VNPT-Mau, ky: 2026-H2}
+direct_llm:
+  provider: claude_cli             # Claude Code CLI bằng gói Claude; anthropic_api nếu dùng khoá API
+  model: claude-sonnet-5-5
+  api_key_env: SMOKE_ANTHROPIC_KEY # token sk-ant-oat… của `claude setup-token` (anthropic_api: khoá sk-ant-api…)
+  base_url: https://api.anthropic.com
+  max_output_tokens: 16000

@@ -1,0 +1,86 @@
+# Project "tham-dinh-sad-lld" của NGƯỜI DEPLOY: gateway :8020 là mặt tiền A2A chung của ba agent, cùng một domain:
+#   <gateway.public_url>/doc-audit/0.2.0/   thẩm định SAD / LLD / Sizing (skill doc-audit)
+#   <gateway.public_url>/urd-audit/0.1.0/   thẩm định URD (skill urd-audit của examples/tham-dinh-urd)
+#   <gateway.public_url>/doi-soat-yeu-cau/1.0.3/   đối soát SRS ↔ code (skill của examples/doi-soat-yeu-cau)
+# Mỗi agent có card, /health, /a2a, khoá riêng. Các bản build, canary, rollback nằm sau gateway, BE không thấy.
+#   skillops --project tham-dinh.yaml gateway
+#   skillops --project tham-dinh.yaml deploy --skill doc-audit|urd-audit|doi-soat-yeu-cau [--strategy canary]
+#   skillops --project tham-dinh.yaml status | rollback --skill <tên> | undeploy
+# Đường dẫn tương đối tính theo thư mục chứa file này.
+
+project: tham-dinh-sad-lld
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+
+redis_url: ${REDIS_URL:-redis://localhost:6379/0}
+
+gateway:
+  host: 0.0.0.0
+  port: 8020
+  public_url: ${DOC_GATEWAY_PUBLIC_URL:-}     # địa chỉ BE gọi (ghi vào card); trống: http://localhost:8020
+
+api_port_range: 8501-8599
+
+rollout:
+  strategy: ${ROLLOUT_STRATEGY:-bluegreen}    # bluegreen | canary
+  canary:
+    steps: [10, 50, 100]
+    step_interval_s: ${CANARY_STEP_INTERVAL_S:-900}   # một lượt bộ tài liệu thật mất vài phút
+    max_error_rate: 0.05
+    min_requests: 5
+  health_timeout_s: 120
+  smoke_samples: 1
+  drain_timeout_s: 30          # quá hạn mà bản cũ còn task: để DRAINING, vẫn trả lời BE tới khi xong
+  request_timeout_s: 60
+
+skills:
+  doc-audit:
+    alias: prod
+    a2a:
+      agent_code: doc-audit    # agent_code, agent_version khớp a2a/agent-card.yaml của skill
+      agent_version: 0.2.0     # đổi khai báo card -> tăng, BE đăng ký phiên bản mới
+      max_active_tasks: 2
+      api_keys: ["${DOC_A2A_KEY:-}", "${DOC_A2A_KEY_OLD:-}"]   # X-API-Key (>= 32 ký tự), 2 khoá khi xoay
+      private_key_file: ${DOC_LLM_PRIVATE_KEY_FILE:-}          # khoá RSA mở directLlm.credential
+      max_output_tokens: 16000                                 # gồm cả token suy nghĩ (chế độ direct)
+      # AI của mỗi lượt: agent = model của agent đã register (agent.model claude-cli:claude-sonnet-5-5, tức
+      # skillops/claude_cli.py ClaudeCliChatModel, dùng đăng nhập `claude` của máy chạy agent; BE không cần
+      # gửi khoá). direct = khoá directLlm của từng lệnh (khi đó dùng smoke/lenh-1.yaml + SMOKE_ANTHROPIC_KEY).
+      llm: ${DOC_LLM_MODE:-agent}
+      smoke_commands: [smoke/lenh-cli.yaml]                    # chạy thử bản mới với Claude CLI trước khi nhận traffic
+
+  urd-audit:                   # skill của examples/tham-dinh-urd, dùng chung gateway (cùng domain ngrok)
+    alias: prod
+    a2a:
+      agent_code: urd-audit
+      agent_version: 0.1.0     # giữ địa chỉ BE đã đăng ký: /urd-audit/0.1.0/ (trước ở gateway :8011 của URD)
+      max_active_tasks: 1
+      api_keys: ["${URD_A2A_KEY:-}", "${URD_A2A_KEY_OLD:-}"]
+      private_key_file: ../../tham-dinh-urd/trien-khai/agent-llm.pem   # khoá cũ của URD: keyId trong card không đổi
+      max_output_tokens: 16384
+      llm: ${URD_LLM_MODE:-agent}                               # agent: Claude CLI của máy (agent.model claude-cli:sonnet)
+      smoke_commands: [smoke/urd-lenh-cli.yaml]
+
+  doi-soat-yeu-cau:            # skill của examples/doi-soat-yeu-cau (v3), dùng chung gateway (cùng domain ngrok)
+    alias: prod
+    a2a:
+      agent_code: doi-soat-yeu-cau
+      agent_version: 1.0.3     # 1.0.3: bỏ tuỳ chọn toi-da-yeu-cau; 1.0.2: chỉ srs + code (cloneUrl + PAT)
+      max_active_tasks: 2
+      api_keys: ["${DOISOAT_A2A_KEY:-}", "${DOISOAT_A2A_KEY_OLD:-}"]
+      private_key_file: ../../doi-soat-yeu-cau/trien-khai/agent-llm.pem
+      max_output_tokens: 8000
+      llm: ${DOISOAT_LLM_MODE:-agent}                           # agent: Claude CLI của máy (agent.model claude-cli:sonnet)
+      # máy chạy agent cần git và lệnh graphify (pip install graphifyy) trên PATH
+      smoke_commands: [smoke/doisoat-lenh-cli.yaml]
+      # Không gian tạm trên đĩa riêng cho tiến trình agent (kho mã clone về, graph của graphify; xoá khi lượt xong,
+      # tiến trình sau dọn thư mục của tiến trình đã chết). Trống: thư mục tạm của hệ thống ($TMPDIR).
+      workspace: true
+      work_dir: ${DOISOAT_WORK_DIR:-/tmp/doi-soat-work}       # trên đĩa; /tmp được macOS dọn khi khởi động lại
+      min_free_gb: ${DOISOAT_MIN_FREE_GB:-20}                  # đĩa trống dưới mức này thì báo bận (-32005)
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}
+  dir: logs

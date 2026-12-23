@@ -1,0 +1,96 @@
+[
+ {
+  "id": "S-001",
+  "ref": "",
+  "title": "Lưu hồ sơ",
+  "description": "Khi cán bộ bấm nút Lưu, hệ thống kiểm tra Họ tên và Số CCCD là bắt buộc nhập; thiếu thì báo \"Vui lòng nhập đủ thông tin bắt buộc\". Lưu thành công thì báo \"Lưu hồ sơ thành công\".",
+  "section": "1.1",
+  "quote": "Lưu thành công thì báo \"Lưu hồ sơ thành công\".",
+  "keywords": [
+   "luuHoSo",
+   "hoTen",
+   "soCccd",
+   "Lưu hồ sơ thành công",
+   "HO_SO"
+  ],
+  "module": "Hồ sơ một cửa",
+  "quote_ok": true
+ },
+ {
+  "id": "S-002",
+  "ref": "",
+  "title": "Tra cứu hồ sơ theo mã và trạng thái",
+  "description": "Cán bộ tra cứu hồ sơ theo mã hồ sơ và trạng thái. Kết quả phân trang 20 dòng mỗi trang.",
+  "section": "1.2",
+  "quote": "Cán bộ tra cứu hồ sơ theo mã hồ sơ và trạng thái.",
+  "keywords": [
+   "traCuuHoSo",
+   "maHoSo",
+   "TRANG_THAI",
+   "PAGE_SIZE"
+  ],
+  "module": "Hồ sơ một cửa",
+  "quote_ok": true
+ },
+ {
+  "id": "S-003",
+  "ref": "",
+  "title": "Duyệt hồ sơ hai cấp",
+  "description": "Hồ sơ có số tiền trên 50.000.000 đồng phải được chuyên viên duyệt rồi trưởng phòng duyệt (hai cấp); hồ sơ từ 50.000.000 đồng trở xuống chỉ cần chuyên viên duyệt. Khi từ chối hồ sơ, người duyệt phải nhập lý do từ chối.",
+  "section": "1.3",
+  "quote": "Khi từ chối hồ sơ, người duyệt phải nhập lý do từ chối.",
+  "keywords": [
+   "duyetHoSo",
+   "tuChoiHoSo",
+   "NGUONG_HAI_CAP",
+   "TRUONG_PHONG",
+   "lyDo"
+  ],
+  "module": "Hồ sơ một cửa",
+  "quote_ok": true
+ },
+ {
+  "id": "S-004",
+  "ref": "",
+  "title": "Xuất báo cáo thống kê tháng ra Excel",
+  "description": "Lãnh đạo xuất báo cáo thống kê số hồ sơ tiếp nhận, đã duyệt, bị từ chối theo tháng ra tệp Excel.",
+  "section": "2.1",
+  "quote": "Lãnh đạo xuất báo cáo thống kê số hồ sơ tiếp nhận, đã duyệt, bị từ chối theo tháng ra tệp Excel.",
+  "keywords": [
+   "xuatExcel",
+   "exportExcel",
+   "BaoCaoThang"
+  ],
+  "module": "Báo cáo",
+  "quote_ok": true
+ },
+ {
+  "id": "S-005",
+  "ref": "",
+  "title": "[NFR] Thời gian phản hồi tra cứu",
+  "description": "Thời gian phản hồi của chức năng tra cứu hồ sơ dưới 3 giây với 100 người dùng đồng thời.",
+  "section": "1.5",
+  "quote": "Thời gian phản hồi của chức năng tra cứu hồ sơ dưới 3 giây với 100 người dùng đồng thời.",
+  "keywords": [
+   "traCuuHoSo"
+  ],
+  "module": "Hồ sơ một cửa",
+  "quote_ok": true
+ },
+ {
+  "id": "S-006",
+  "ref": "",
+  "title": "Xoá hồ sơ ở trạng thái Nháp",
+  "description": "Chỉ được xoá hồ sơ ở trạng thái Nháp. Trước khi xoá, hệ thống hỏi \"Bạn có chắc muốn xoá?\".",
+  "section": "1.4",
+  "quote": "Chỉ được xoá hồ sơ ở trạng thái Nháp.",
+  "keywords": [
+   "xoaHoSo",
+   "NHAP",
+   "trangThai",
+   "Bạn có chắc muốn xoá"
+  ],
+  "module": "Hồ sơ một cửa",
+  "quote_ok": true
+ }
+]

@@ -1,0 +1,45 @@
+# Project "tham-dinh-sad-lld-thu-nghiem" của NGƯỜI DEPLOY: môi trường thử, gateway riêng ở cổng 8021.
+# Cùng skill với tham-dinh.yaml, agent_version riêng; BE thử đăng ký <gateway>/doc-audit/0.0.1/.
+# Không có smoke_commands nên deploy không cần khoá AI: chỉ kiểm health + card. Khoá AI đến từ lệnh của BE.
+#   skillops --project thu-nghiem.yaml gateway
+#   skillops --project thu-nghiem.yaml deploy --skill doc-audit
+
+project: tham-dinh-sad-lld-thu-nghiem
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+
+redis_url: ${REDIS_URL:-redis://localhost:6379/0}
+
+gateway:
+  host: 0.0.0.0
+  port: 8021
+  public_url: ${DOC_GATEWAY_PUBLIC_URL:-}     # địa chỉ BE gọi (ghi vào card); trống: http://localhost:8021
+
+api_port_range: 8601-8699
+
+rollout:
+  strategy: ${ROLLOUT_STRATEGY:-bluegreen}
+  canary:
+    steps: [50, 100]
+    step_interval_s: ${CANARY_STEP_INTERVAL_S:-60}
+    max_error_rate: 0.5
+    min_requests: 1
+  health_timeout_s: 120
+  drain_timeout_s: 10
+
+skills:
+  doc-audit:
+    alias: prod
+    a2a:
+      agent_code: doc-audit
+      agent_version: 0.2.0
+      max_active_tasks: 2
+      api_keys: ["${DOC_A2A_KEY:-}"]
+      private_key_file: ${DOC_LLM_PRIVATE_KEY_FILE:-}
+      max_output_tokens: 16000
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}
+  dir: logs

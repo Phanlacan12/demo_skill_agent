@@ -1,0 +1,38 @@
+# Ngoại lệ thẩm định của dự án. Mỗi ngoại lệ do hội đồng phê duyệt, có hạn (expires: kỳ cuối còn hiệu lực).
+# Nên sửa bằng CLI để history được ghi đúng:  python -m src.waivers.cli --help
+# Hướng dẫn: projects/README.md
+project_id: Demo
+waivers:
+- id: W-2026H1-001
+  criterion_id: SAD-HA-02
+  criterion_hash: b8b112890e13
+  type: conditional_pass
+  reason: Ngân sách 2026 chưa có DC2; chấp nhận rủi ro vì có backup hằng ngày
+  conditions:
+  - Triển khai DC2 trước kỳ 2027-H1
+  approved_by: Hội đồng kiến trúc - biên bản 12/2026
+  approved_in: 2026-H1
+  expires: 2027-H1
+  status: active
+  history:
+  - period: 2026-H1
+    event: created
+    by: Hội đồng kiến trúc - biên bản 12/2026
+    note: Ngân sách 2026 chưa có DC2; chấp nhận rủi ro vì có backup hằng ngày
+    at: '2026-12-18T16:21:37'
+    expires: 2027-H1
+- id: W-2026H1-002
+  criterion_id: SAD-SEC-05
+  criterion_hash: 26c644859bbe
+  type: not_applicable
+  reason: Hệ thống chỉ phục vụ nội bộ, không public Internet
+  conditions: []
+  approved_by: Hội đồng kiến trúc
+  approved_in: 2026-H1
+  status: active
+  history:
+  - period: 2026-H1
+    event: created
+    by: Hội đồng kiến trúc
+    note: Hệ thống chỉ phục vụ nội bộ, không public Internet
+    at: '2026-12-18T16:21:38'

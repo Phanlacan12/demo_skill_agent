@@ -1,0 +1,46 @@
+# Config của NGƯỜI PHÁT TRIỂN skill thẩm định SAD / LLD / Sizing (doc-audit).
+# Dùng: skillops --config skillops.yaml <eval|register|promote|all|serve>
+# Trước khi eval: python ../kiem-thu/so_sanh_ban_cu.py baseline && python ../kiem-thu/so_sanh_ban_cu.py goldset
+# Đường dẫn tương đối tính theo thư mục chứa file này.
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+  experiment: skill-doc-audit
+
+skill:
+  name: doc-audit
+  alias: prod
+
+agent:
+  class: scripts/doc_audit_agent.py:DocAuditAgent
+  # model cho eval và serve thử; khi deploy, model và khoá lấy từ directLlm của từng lệnh
+  model: ${DOC_MODEL:-claude-cli:claude-sonnet-5-5}
+  options:
+    cache_dir: .llm_cache              # eval lại cùng skill + tài liệu không gọi Claude nữa
+    pipeline_cache_dir: .llm_cache/pipeline   # cache đọc lướt tài liệu dài, chuyển hình
+    cli_timeout_s: 1500
+  output: json
+
+eval:
+  mode: a2a                  # mỗi mẫu là một lượt A2A thật trên nền tảng giả
+  dataset: data/goldset.jsonl
+  input_field: command       # lệnh mẫu (JSON) của ca
+  expected_field: expected   # {mã tiêu chí: verdict} của skill bản gốc
+  scorers:
+    - a2a_result_valid                                                # COMPLETED và đúng ResultDocument
+    - verdict_accuracy                                                # khớp verdict với bản gốc
+    - {type: custom, target: "doc_audit_scorers:KhopNghiemTrong"}     # khop_nghiem_trong: khớp trên critical / high
+    - {type: custom, target: "doc_audit_scorers:LatNghiemTrong"}      # lat_nghiem_trong: lật pass <-> fail critical / high
+    - {type: custom, target: "doc_audit_scorers:CungKetLuan"}         # cung_ket_luan: cùng PASS / PWC / FAIL
+  gate:
+    a2a_result_valid: 1.0
+    verdict_accuracy: 0.80
+    khop_nghiem_trong: 0.85
+    lat_nghiem_trong: {max: 0.05}
+    cung_ket_luan: 1.0
+  compare_metric: verdict_accuracy
+  log_dataset: true
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-text}

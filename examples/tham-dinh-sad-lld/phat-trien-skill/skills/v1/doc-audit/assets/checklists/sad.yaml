@@ -1,0 +1,530 @@
+# Checklist thẩm định SAD (Tài liệu Kiến trúc Giải pháp) theo mô hình C4.
+# Định dạng và ý nghĩa từng trường: knowledge_base/README.md
+# Sửa file này = thay đổi chuẩn thẩm định -> chạy lại eval (python -m src.evaluation.runner).
+
+document: sad
+criteria:
+
+  # ------------------------------------------------------------------ Cấu trúc tài liệu (code kiểm tra)
+  - id: SAD-DOC-01
+    c4_level: context
+    area: Cấu trúc
+    title: Có section Tổng quan / Bối cảnh
+    method: section_present
+    section_keywords: [tong quan, boi canh, gioi thieu, overview, introduction, context]
+    severity: medium
+    recommendation: Bổ sung section Tổng quan mô tả mục tiêu, phạm vi và bối cảnh hệ thống.
+
+  - id: SAD-DOC-02
+    c4_level: cross_cutting
+    area: Cấu trúc
+    title: Có section Yêu cầu phi chức năng (NFR)
+    method: section_present
+    section_keywords: [phi chuc nang, non-functional, nfr, yeu cau chat luong]
+    severity: high
+    recommendation: Bổ sung section NFR với chỉ tiêu định lượng (SLA, TPS, độ trễ, RTO/RPO).
+
+  - id: SAD-DOC-03
+    c4_level: container
+    area: Cấu trúc
+    title: Có section Kiến trúc tổng thể (C2 – Container)
+    method: section_present
+    section_keywords: [kien truc tong the, kien truc logic, logical architecture, high-level, tong quan kien truc,
+                       container]
+    severity: high
+    recommendation: Bổ sung section Kiến trúc tổng thể kèm sơ đồ Container (C4 mức 2).
+
+  - id: SAD-DOC-04
+    c4_level: deployment
+    area: Cấu trúc
+    title: Có section Kiến trúc triển khai
+    method: section_present
+    section_keywords: [trien khai, deployment, ha tang, infrastructure]
+    severity: high
+    recommendation: Bổ sung section Kiến trúc triển khai kèm sơ đồ Deployment.
+
+  - id: SAD-DOC-05
+    c4_level: cross_cutting
+    area: Cấu trúc
+    title: Có section HA / DR
+    method: section_present
+    section_keywords: [high availability, dr, disaster, du phong, san sang cao, ha/dr, ha & dr]
+    severity: critical
+    recommendation: Bổ sung section HA/DR nêu cơ chế dự phòng, RTO/RPO, chiến lược DR và backup.
+
+  - id: SAD-DOC-06
+    c4_level: cross_cutting
+    area: Cấu trúc
+    title: Có section Bảo mật
+    method: section_present
+    section_keywords: [bao mat, an toan thong tin, security, attt]
+    severity: critical
+    recommendation: Bổ sung section Bảo mật (mã hoá, xác thực, phân quyền, quản lý secret, phân vùng mạng).
+
+  - id: SAD-DOC-07
+    c4_level: cross_cutting
+    area: Cấu trúc
+    title: Có section Giám sát / Vận hành
+    method: section_present
+    section_keywords: [giam sat, van hanh, monitoring, observability, operation]
+    severity: medium
+    recommendation: Bổ sung section Giám sát/Vận hành (metrics, log, tracing, alert).
+
+  # ------------------------------------------------------------------ C1 – System Context
+  - id: SAD-C1-01
+    c4_level: context
+    area: Phạm vi
+    title: Xác định rõ phạm vi hệ thống
+    requirement: Tài liệu nêu hệ thống làm gì và ranh giới hệ thống (chức năng thuộc / không thuộc phạm vi), có sơ đồ hoặc mô tả System Context.
+    look_in: Tổng quan, Bối cảnh, Phạm vi
+    pass_when: Có mô tả chức năng chính của hệ thống VÀ có nêu ranh giới (phạm vi, ngoài phạm vi, hoặc sơ đồ context).
+    fail_when: Chỉ có một câu giới thiệu chung, không xác định được hệ thống bao gồm những gì.
+    keywords: [pham vi, scope, system context, so do ngu canh, ngoai pham vi]
+    severity: medium
+    recommendation: Bổ sung sơ đồ System Context (C4 mức 1) và danh sách chức năng trong/ngoài phạm vi.
+
+  - id: SAD-C1-02
+    c4_level: context
+    area: Actor
+    title: Liệt kê đầy đủ người dùng / actor
+    requirement: Mọi nhóm người dùng (khách hàng, nhân viên, quản trị, đối tác…) và kênh truy cập (web, mobile, API) được liệt kê.
+    look_in: Tổng quan, Bối cảnh, Use case
+    pass_when: Có danh sách từ 2 nhóm actor trở lên, hoặc khẳng định rõ chỉ có một nhóm, và nêu kênh truy cập.
+    fail_when: Chỉ nhắc chung chung ("khách hàng") mà không có nhóm quản trị/vận hành hay kênh truy cập.
+    keywords: [actor, quan tri vien, admin, kenh truy cap, nhom nguoi dung]
+    severity: medium
+    recommendation: Liệt kê các nhóm actor, vai trò và kênh truy cập của từng nhóm.
+
+  - id: SAD-C1-03
+    c4_level: context
+    area: Hệ thống ngoài
+    title: Liệt kê hệ thống bên ngoài và mục đích tích hợp
+    requirement: Mỗi hệ thống bên ngoài được nêu tên, mục đích tích hợp và chiều dữ liệu (vào/ra).
+    look_in: Tổng quan, Bối cảnh, Tích hợp
+    pass_when: Mọi hệ thống ngoài được nhắc tới đều có tên cụ thể, mục đích và chiều dữ liệu.
+    fail_when: Có hệ thống ngoài được nhắc tới nhưng thiếu tên cụ thể, mục đích hoặc chiều dữ liệu.
+    na_when: Tài liệu khẳng định hệ thống không tích hợp với hệ thống nào bên ngoài.
+    keywords: [tich hop, doi tac, ben thu ba, third-party, he thong ngoai]
+    severity: high
+    recommendation: Lập bảng hệ thống ngoài gồm tên, mục đích, chiều dữ liệu và giao thức.
+
+  - id: SAD-C1-04
+    c4_level: context
+    area: Quy mô
+    title: Quy mô nghiệp vụ được nêu định lượng
+    requirement: Có số liệu quy mô (số người dùng, DAU, số giao dịch/ngày, khối lượng dữ liệu) làm cơ sở cho NFR và sizing.
+    look_in: Tổng quan, NFR
+    pass_when: Có ít nhất một chỉ số quy mô có con số cụ thể (VD "2 triệu khách hàng hoạt động hằng ngày").
+    fail_when: Chỉ mô tả định tính ("lượng lớn người dùng").
+    keywords: [dau, nguoi dung, khach hang, giao dich/ngay, quy mo]
+    severity: medium
+    recommendation: Nêu số người dùng, DAU, số giao dịch/ngày và dự báo tăng trưởng.
+
+  # ------------------------------------------------------------------ C2 – Container
+  - id: SAD-C2-01
+    c4_level: container
+    area: Container
+    title: Liệt kê container và trách nhiệm từng container
+    requirement: Mọi container (service ứng dụng, API gateway, DB, cache, message broker, batch…) được liệt kê, mỗi container có mô tả trách nhiệm.
+    look_in: Kiến trúc tổng thể
+    pass_when: Có danh sách container VÀ mỗi service ứng dụng có ít nhất một câu mô tả trách nhiệm.
+    fail_when: Chỉ liệt kê tên service mà không nêu trách nhiệm, hoặc không xác định được danh sách container.
+    keywords: [service, container, gateway, microservice]
+    severity: high
+    recommendation: Bổ sung sơ đồ Container (C4 mức 2) và bảng container gồm trách nhiệm, công nghệ, dữ liệu sở hữu.
+
+  - id: SAD-C2-02
+    c4_level: container
+    area: Container
+    title: Mỗi container ghi rõ công nghệ và phiên bản
+    requirement: Mỗi container có công nghệ/nền tảng và phiên bản chính (VD "MySQL 8", "Java 17/Spring Boot 3").
+    look_in: Kiến trúc tổng thể, Kiến trúc triển khai
+    pass_when: Mọi container lưu trữ dữ liệu (DB, cache, broker) có tên công nghệ kèm phiên bản và service ứng dụng có nền tảng.
+    fail_when: Có container thiếu tên công nghệ hoặc DB/cache/broker thiếu phiên bản.
+    keywords: [mysql, postgres, oracle, redis, kafka, rabbitmq, java, spring, nodejs, golang]
+    severity: medium
+    recommendation: Ghi công nghệ và phiên bản cho từng container.
+
+  - id: SAD-C2-03
+    c4_level: container
+    area: Giao tiếp
+    title: Giao tiếp giữa các container có giao thức và kiểu đồng bộ/bất đồng bộ
+    requirement: Các luồng gọi giữa container nêu giao thức (REST, gRPC, Kafka, JDBC…) và kiểu sync/async.
+    look_in: Kiến trúc tổng thể, sơ đồ luồng
+    pass_when: Các luồng chính giữa service–service và service–broker có giao thức và kiểu sync/async.
+    fail_when: Có nhắc tới tương tác giữa container nhưng không nêu giao thức.
+    keywords: [rest api, restful, grpc, http, kafka, rabbitmq, message queue, bat dong bo, async, giao thuc]
+    severity: medium
+    recommendation: Ghi giao thức và kiểu sync/async trên từng mũi tên của sơ đồ Container.
+
+  - id: SAD-C2-04
+    c4_level: container
+    area: Dữ liệu
+    title: Xác định container sở hữu dữ liệu
+    requirement: Nêu service nào sở hữu (ghi) dữ liệu nào/DB nào; dữ liệu dùng chung giữa service phải có lý do.
+    look_in: Kiến trúc tổng thể, Kiến trúc dữ liệu
+    pass_when: Mỗi DB/schema chính gắn với service sở hữu.
+    fail_when: Có DB nhưng không rõ service nào sở hữu, hoặc nhiều service ghi chung một DB mà không giải thích.
+    keywords: [so huu du lieu, data ownership, schema, database per service, du lieu dung chung]
+    severity: medium
+    recommendation: Bổ sung bảng ánh xạ service ↔ dữ liệu/DB sở hữu.
+
+  - id: SAD-C2-05
+    c4_level: container
+    area: Quyết định kiến trúc
+    title: Quyết định kiến trúc quan trọng có lý do và phương án đã cân nhắc
+    requirement: Các lựa chọn chính (kiểu kiến trúc, DB, broker, nền tảng) có ghi lý do và ít nhất một phương án thay thế đã cân nhắc (ADR hoặc tương đương).
+    look_in: Kiến trúc tổng thể, Phụ lục ADR
+    pass_when: Có ít nhất một quyết định kiến trúc ghi lý do VÀ phương án thay thế.
+    fail_when: Chỉ nêu lựa chọn mà không có lý do/phương án cân nhắc.
+    keywords: [adr, quyet dinh kien truc, ly do lua chon, trade-off]
+    severity: low
+    recommendation: Ghi ADR cho các quyết định chính (bối cảnh, phương án, lựa chọn, hệ quả).
+
+  # ------------------------------------------------------------------ Deployment
+  - id: SAD-DEP-01
+    c4_level: deployment
+    area: Môi trường
+    title: Nêu nền tảng, vị trí và các môi trường triển khai
+    requirement: Nêu nền tảng (Kubernetes/VM/cloud), vị trí (datacenter, zone) và các môi trường (production, staging, DR).
+    look_in: Kiến trúc triển khai
+    pass_when: Có đủ ba thông tin nền tảng, vị trí và danh sách môi trường.
+    fail_when: Thiếu một trong ba thông tin trên.
+    keywords: [kubernetes, k8s, vm, datacenter, zone, moi truong, production, staging]
+    severity: high
+    recommendation: Bổ sung sơ đồ Deployment nêu nền tảng, vị trí DC/zone và các môi trường.
+
+  - id: SAD-DEP-02
+    c4_level: deployment
+    area: Node
+    title: Số node và cấu hình cho từng container
+    requirement: Mỗi container (ứng dụng, DB, cache, broker, LB) có số node/instance và cấu hình (vCPU, RAM, disk).
+    look_in: Kiến trúc triển khai
+    pass_when: Mọi container trong kiến trúc tổng thể đều có số node và cấu hình.
+    fail_when: Chỉ có cấu hình cho một phần container (VD chỉ có node ứng dụng, thiếu DB/cache).
+    keywords: [node, instance, vcpu, ram, cau hinh, replica]
+    severity: high
+    recommendation: "Lập bảng triển khai: container → số node → cấu hình → vị trí."
+
+  - id: SAD-DEP-03
+    c4_level: deployment
+    area: Mạng
+    title: Phân vùng mạng và vị trí container trong từng vùng
+    requirement: Có phân vùng mạng (DMZ / App / Data hoặc tương đương) và chỉ rõ container nằm vùng nào.
+    look_in: Kiến trúc triển khai, Bảo mật
+    pass_when: Có ít nhất các vùng DMZ/App/Data (hoặc tương đương) và container được gán vào vùng.
+    fail_when: Có nhắc tới mạng nhưng không phân vùng, hoặc không gán container vào vùng.
+    keywords: [dmz, phan vung mang, vung mang, network zone, vlan, firewall, tuong lua]
+    severity: high
+    recommendation: Bổ sung sơ đồ phân vùng mạng và chính sách mở port giữa các vùng.
+
+  # ------------------------------------------------------------------ NFR
+  - id: SAD-NFR-01
+    c4_level: cross_cutting
+    area: NFR
+    title: SLA sẵn sàng có giá trị định lượng
+    requirement: SLA/availability được nêu bằng con số (VD 99.9%).
+    look_in: NFR
+    pass_when: Có giá trị SLA dạng phần trăm.
+    fail_when: Chỉ nêu định tính ("sẵn sàng cao").
+    keywords: [sla, availability, san sang, uptime]
+    severity: high
+    recommendation: Nêu SLA định lượng và thời gian downtime tối đa cho phép.
+
+  - id: SAD-NFR-02
+    c4_level: cross_cutting
+    area: NFR
+    title: Chỉ tiêu hiệu năng có giá trị định lượng
+    requirement: Có TPS cao điểm và độ trễ (p95 hoặc p99) với con số cụ thể.
+    look_in: NFR
+    pass_when: Có cả TPS (hoặc request/s) cao điểm VÀ độ trễ phân vị có số.
+    fail_when: Thiếu một trong hai, hoặc chỉ có độ trễ trung bình.
+    keywords: [tps, p95, p99, thoi gian phan hoi, latency, do tre]
+    severity: high
+    recommendation: Bổ sung TPS cao điểm và độ trễ p95/p99 mục tiêu.
+
+  # ------------------------------------------------------------------ HA
+  - id: SAD-HA-01
+    c4_level: container
+    area: HA
+    title: Không có Single Point of Failure
+    requirement: Mọi container stateful và hạ tầng dùng chung (DB, cache, message broker, load balancer, gateway) có từ 2 node trở lên hoặc cơ chế failover.
+    look_in: Kiến trúc tổng thể, Kiến trúc triển khai, HA
+    pass_when: Mọi thành phần trên được nêu chế độ HA (cluster, primary-replica, active-standby, sentinel…).
+    fail_when: Có thành phần được ghi rõ chạy một node/single instance, hoặc không nêu chế độ HA cho thành phần đó.
+    keywords: [single node, single instance, 1 node, cluster, sentinel, active-standby, primary-replica, failover]
+    severity: high
+    recommendation: Bổ sung dự phòng (cluster/replica/sentinel) cho mọi thành phần đang là SPOF.
+
+  - id: SAD-HA-02
+    c4_level: deployment
+    area: HA
+    title: Triển khai nhiều AZ/datacenter khi SLA ≥ 99.9%
+    requirement: Hệ thống có SLA ≥ 99.9% phải triển khai tối thiểu 2 zone/datacenter.
+    look_in: NFR, Kiến trúc triển khai
+    pass_when: SLA ≥ 99.9% và tài liệu nêu triển khai từ 2 zone/datacenter trở lên.
+    fail_when: SLA ≥ 99.9% nhưng triển khai 1 datacenter/zone hoặc không nêu số zone.
+    na_when: SLA được nêu nhỏ hơn 99.9%.
+    keywords: [datacenter, zone, az, multi-az, site]
+    severity: high
+    recommendation: Triển khai trên ít nhất 2 zone/datacenter hoặc giải trình cách đạt SLA với 1 site.
+
+  - id: SAD-HA-03
+    c4_level: container
+    area: HA
+    title: Ứng dụng stateless hoặc có cơ chế quản lý session
+    requirement: Service ứng dụng là stateless, hoặc nêu rõ session lưu ở đâu (external store, sticky session).
+    look_in: Kiến trúc tổng thể
+    pass_when: Có câu khẳng định stateless hoặc mô tả nơi lưu session.
+    fail_when: Có lưu trạng thái trên node ứng dụng mà không nêu cơ chế.
+    keywords: [stateless, session, phien, sticky]
+    severity: medium
+    recommendation: Thiết kế service stateless, lưu session ở external store có HA.
+
+  - id: SAD-HA-04
+    c4_level: deployment
+    area: HA
+    title: Có health-check và tự phục hồi / tự mở rộng
+    requirement: Service chạy dài hạn có health-check (liveness/readiness) và cơ chế auto-restart hoặc auto-scaling được ghi trong tài liệu.
+    look_in: Kiến trúc triển khai, Vận hành
+    pass_when: Tài liệu ghi rõ health-check VÀ auto-restart/auto-scaling.
+    fail_when: Chỉ ghi một trong hai.
+    keywords: [health, liveness, readiness, auto-scaling, autoscale, hpa, tu dong khoi dong]
+    severity: medium
+    recommendation: Nêu cấu hình health-check và chính sách auto-restart/auto-scaling cho từng service.
+
+  - id: SAD-HA-05
+    c4_level: container
+    area: HA
+    title: CSDL có cơ chế failover được mô tả
+    requirement: CSDL chính nêu cơ chế failover (tự động/thủ công), thời gian chuyển đổi dự kiến và ảnh hưởng tới dữ liệu.
+    look_in: Kiến trúc tổng thể, HA/DR
+    pass_when: Nêu cơ chế failover và thời gian chuyển đổi.
+    fail_when: Chỉ nêu mô hình (VD "primary-replica") mà không có cơ chế failover hoặc thời gian chuyển đổi.
+    keywords: [failover, chuyen doi du phong, switchover, replica]
+    severity: high
+    recommendation: Mô tả cơ chế failover DB (công cụ, tự động/thủ công, thời gian, rủi ro mất dữ liệu).
+
+  # ------------------------------------------------------------------ DR
+  - id: SAD-DR-01
+    c4_level: cross_cutting
+    area: DR
+    title: RTO và RPO có giá trị định lượng
+    requirement: RTO và RPO được nêu bằng số kèm đơn vị thời gian.
+    look_in: NFR, HA/DR
+    pass_when: Có cả RTO và RPO, mỗi giá trị có số và đơn vị.
+    fail_when: Thiếu RTO hoặc RPO, hoặc chỉ nêu định tính.
+    keywords: [rto, rpo]
+    severity: critical
+    recommendation: Công bố RTO/RPO định lượng phù hợp mức độ quan trọng của hệ thống.
+
+  - id: SAD-DR-02
+    c4_level: deployment
+    area: DR
+    title: Có chiến lược DR phù hợp RPO
+    requirement: Có site DR (active-active, active-passive, warm/cold standby) hoặc chiến lược backup/restore, kèm cơ chế đồng bộ dữ liệu sang DR.
+    look_in: HA/DR, Kiến trúc triển khai
+    pass_when: Nêu mô hình DR và cơ chế đồng bộ dữ liệu.
+    fail_when: Có nhắc DR nhưng không nêu mô hình hoặc cơ chế đồng bộ.
+    keywords: [site dr, dr site, du phong tham hoa, disaster recovery, khoi phuc tham hoa, warm standby, cold standby]
+    severity: high
+    recommendation: Chọn mô hình DR, nêu cơ chế đồng bộ dữ liệu và quy trình chuyển đổi.
+
+  - id: SAD-DR-03
+    c4_level: cross_cutting
+    area: DR
+    title: Chính sách backup đầy đủ
+    requirement: Nêu tần suất backup, thời gian lưu giữ, nơi lưu (tách khỏi site chính) và kiểm thử restore.
+    look_in: HA/DR, Vận hành
+    pass_when: Có đủ tần suất, thời gian lưu và nơi lưu.
+    fail_when: Có nhắc backup nhưng thiếu tần suất, thời gian lưu hoặc nơi lưu.
+    keywords: [backup, sao luu, restore]
+    severity: high
+    recommendation: Bổ sung chính sách backup (tần suất, retention, nơi lưu, kiểm thử restore định kỳ).
+
+  - id: SAD-DR-04
+    c4_level: cross_cutting
+    area: DR
+    title: Có kế hoạch diễn tập DR định kỳ
+    requirement: Có kế hoạch diễn tập chuyển đổi DR tối thiểu 1 lần/năm.
+    look_in: HA/DR, Vận hành
+    pass_when: Nêu tần suất diễn tập ≥ 1 lần/năm.
+    fail_when: Nhắc diễn tập nhưng không có tần suất, hoặc tần suất thưa hơn 1 lần/năm.
+    keywords: [dien tap, drill, dr test]
+    severity: medium
+    recommendation: Lập kế hoạch diễn tập DR tối thiểu 1 lần/năm.
+
+  # ------------------------------------------------------------------ Bảo mật
+  - id: SAD-SEC-01
+    c4_level: cross_cutting
+    area: Bảo mật
+    title: Mã hoá đường truyền TLS ≥ 1.2
+    requirement: Mọi kết nối từ bên ngoài vào và tới đối tác dùng TLS 1.2 trở lên.
+    look_in: Bảo mật
+    pass_when: Nêu TLS phiên bản ≥ 1.2 cho kết nối bên ngoài.
+    fail_when: Không nêu phiên bản, hoặc phiên bản < 1.2, hoặc có kết nối ngoài không mã hoá.
+    keywords: [tls, ssl, https, ma hoa duong truyen]
+    severity: high
+    recommendation: Áp dụng TLS 1.2+ cho mọi kết nối ngoài và nêu rõ trong tài liệu.
+
+  - id: SAD-SEC-02
+    c4_level: cross_cutting
+    area: Bảo mật
+    title: Mã hoá dữ liệu nhạy cảm khi lưu trữ
+    requirement: Dữ liệu nhạy cảm/PII/thanh toán được mã hoá at-rest (TDE, mã hoá cột, KMS…).
+    look_in: Bảo mật, Kiến trúc dữ liệu
+    pass_when: Nêu cơ chế mã hoá at-rest cho dữ liệu nhạy cảm.
+    fail_when: Hệ thống có dữ liệu nhạy cảm nhưng không nêu mã hoá at-rest.
+    na_when: Tài liệu khẳng định hệ thống không lưu dữ liệu nhạy cảm/PII.
+    keywords: [at-rest, at rest, tde, ma hoa du lieu, encrypt, kms]
+    severity: high
+    recommendation: Mã hoá at-rest dữ liệu nhạy cảm, quản lý khoá bằng KMS/HSM.
+
+  - id: SAD-SEC-03
+    c4_level: cross_cutting
+    area: Bảo mật
+    title: Xác thực tập trung
+    requirement: Người dùng và hệ thống được xác thực qua cơ chế tập trung (SSO, OAuth2, OIDC, IAM).
+    look_in: Bảo mật
+    pass_when: Nêu cơ chế xác thực tập trung cụ thể.
+    fail_when: Xác thực riêng lẻ từng service hoặc không nêu cơ chế.
+    keywords: [oauth, oidc, sso, keycloak, iam, xac thuc]
+    severity: high
+    recommendation: Dùng IdP tập trung (OAuth2/OIDC) cho người dùng và service-to-service.
+
+  - id: SAD-SEC-04
+    c4_level: cross_cutting
+    area: Bảo mật
+    title: Secret không lưu trong mã nguồn / file cấu hình
+    requirement: Mật khẩu, khoá, token được quản lý bằng Vault/KMS/secret manager; không hard-code, không để trong file cấu hình ứng dụng.
+    look_in: Bảo mật, Triển khai
+    pass_when: Nêu dùng secret manager (Vault, KMS, Kubernetes Secret có mã hoá…) cho secret.
+    fail_when: Có secret nằm trong mã nguồn hoặc file cấu hình (application.yml, .env, properties…), hoặc không nêu cách quản lý secret.
+    keywords: [secret, vault, kms, mat khau, password, application.yml, hard-code]
+    severity: critical
+    recommendation: Chuyển secret sang Vault/KMS, xoay vòng định kỳ, không lưu trong file cấu hình.
+
+  - id: SAD-SEC-05
+    c4_level: deployment
+    area: Bảo mật
+    title: Có WAF / bảo vệ cho dịch vụ public
+    requirement: Dịch vụ public có WAF, anti-DDoS hoặc lớp bảo vệ tương đương.
+    look_in: Bảo mật, Kiến trúc triển khai
+    pass_when: Nêu WAF hoặc anti-DDoS cho dịch vụ public.
+    fail_when: Có dịch vụ public nhưng không nêu lớp bảo vệ.
+    na_when: Hệ thống chỉ phục vụ nội bộ, không public ra Internet.
+    keywords: [waf, ddos, web application firewall]
+    severity: medium
+    recommendation: Đặt WAF/anti-DDoS trước các endpoint public.
+
+  - id: SAD-SEC-06
+    c4_level: cross_cutting
+    area: Bảo mật
+    title: Có audit log
+    requirement: Có audit log cho thao tác quản trị và truy cập dữ liệu nhạy cảm, nêu nơi lưu và thời gian lưu.
+    look_in: Bảo mật, Vận hành
+    pass_when: Nêu audit log cho thao tác quản trị/dữ liệu nhạy cảm.
+    fail_when: Chỉ có log ứng dụng, không có audit log.
+    keywords: [audit log, audit, nhat ky kiem toan, truy vet]
+    severity: medium
+    recommendation: Bổ sung audit log (ai, làm gì, lúc nào, trên dữ liệu nào), lưu tách biệt, chống sửa.
+
+  - id: SAD-SEC-07
+    c4_level: cross_cutting
+    area: Bảo mật
+    title: Phân loại dữ liệu và yêu cầu tuân thủ
+    requirement: Xác định loại dữ liệu nhạy cảm (PII, dữ liệu thẻ…) và chuẩn phải tuân thủ (VD PCI DSS, Nghị định 13/2023/NĐ-CP về bảo vệ dữ liệu cá nhân).
+    look_in: Bảo mật, Tổng quan
+    pass_when: Có phân loại dữ liệu VÀ nêu chuẩn/quy định áp dụng.
+    fail_when: Hệ thống xử lý dữ liệu cá nhân/thanh toán nhưng không phân loại hoặc không nêu quy định áp dụng.
+    keywords: [pci, pii, du lieu ca nhan, nghi dinh 13, phan loai du lieu, tuan thu]
+    severity: medium
+    recommendation: Phân loại dữ liệu và nêu các chuẩn/quy định phải tuân thủ kèm biện pháp tương ứng.
+
+  - id: SAD-SEC-08
+    c4_level: cross_cutting
+    area: Bảo mật
+    title: Phân quyền theo nguyên tắc least-privilege
+    requirement: Có mô hình phân quyền (RBAC/ABAC) cho người dùng và quyền tối thiểu cho service/tài khoản kỹ thuật.
+    look_in: Bảo mật
+    pass_when: Nêu mô hình phân quyền cụ thể.
+    fail_when: Chỉ nêu xác thực, không nêu phân quyền.
+    keywords: [phan quyen, rbac, abac, role, least privilege, quyen toi thieu]
+    severity: high
+    recommendation: Mô tả mô hình phân quyền và quyền của tài khoản kỹ thuật.
+
+  # ------------------------------------------------------------------ Tích hợp, mở rộng
+  - id: SAD-INT-01
+    c4_level: context
+    area: Tích hợp
+    title: Mỗi tích hợp ngoài có giao thức, xác thực, SLA và xử lý khi đối tác lỗi
+    requirement: "Với mỗi hệ thống ngoài: giao thức, phương thức xác thực, SLA/timeout và hành vi khi đối tác lỗi."
+    look_in: Tích hợp, Kiến trúc tổng thể
+    pass_when: Mọi tích hợp ngoài có đủ bốn thông tin trên.
+    fail_when: Có tích hợp thiếu một trong bốn thông tin.
+    na_when: Tài liệu khẳng định không có tích hợp ngoài.
+    keywords: [tich hop, doi tac, ben thu ba, timeout]
+    severity: high
+    recommendation: "Lập bảng đặc tả tích hợp: giao thức, xác thực, SLA, timeout, phương án khi đối tác lỗi."
+
+  - id: SAD-SCL-01
+    c4_level: container
+    area: Mở rộng
+    title: Có chiến lược mở rộng cho thành phần chịu tải chính
+    requirement: Nêu cách scale (horizontal/vertical, sharding, partition) cho service ứng dụng, DB và cache.
+    look_in: Kiến trúc tổng thể, Kiến trúc triển khai
+    pass_when: Có chiến lược scale cho service ứng dụng VÀ tầng dữ liệu.
+    fail_when: Chỉ có cho một tầng, hoặc không nêu.
+    keywords: [scale, scaling, horizontal, sharding, autoscal, mo rong ngang]
+    severity: medium
+    recommendation: Mô tả chiến lược scale cho từng thành phần chịu tải chính.
+
+  # ------------------------------------------------------------------ Vận hành
+  - id: SAD-OPS-01
+    c4_level: cross_cutting
+    area: Vận hành
+    title: Có giám sát metrics
+    requirement: Có hệ thống thu thập và hiển thị metrics hạ tầng và ứng dụng.
+    look_in: Giám sát / Vận hành
+    pass_when: Nêu công cụ hoặc cơ chế thu thập metrics.
+    fail_when: Không nêu cơ chế thu thập metrics.
+    keywords: [prometheus, grafana, metrics, zabbix, giam sat]
+    severity: medium
+    recommendation: Bổ sung giải pháp metrics (VD Prometheus/Grafana) và danh sách metrics chính.
+
+  - id: SAD-OPS-02
+    c4_level: cross_cutting
+    area: Vận hành
+    title: Có log tập trung
+    requirement: Log của các service được thu thập tập trung.
+    look_in: Giám sát / Vận hành
+    pass_when: Nêu giải pháp log tập trung.
+    fail_when: Log chỉ lưu cục bộ trên node hoặc không nêu.
+    keywords: [elk, elasticsearch, loki, log tap trung, splunk, graylog]
+    severity: medium
+    recommendation: Bổ sung log tập trung (ELK/Loki…) và thời gian lưu log.
+
+  - id: SAD-OPS-03
+    c4_level: cross_cutting
+    area: Vận hành
+    title: Có distributed tracing
+    requirement: Có tracing xuyên service (OpenTelemetry, Jaeger, Zipkin…).
+    look_in: Giám sát / Vận hành
+    pass_when: Nêu giải pháp tracing.
+    fail_when: Không nêu tracing trong khi hệ thống có nhiều service.
+    na_when: Hệ thống chỉ có một service ứng dụng.
+    keywords: [tracing, opentelemetry, jaeger, zipkin, trace]
+    severity: low
+    recommendation: Bổ sung distributed tracing (OpenTelemetry) cho các luồng xuyên service.
+
+  - id: SAD-OPS-04
+    c4_level: cross_cutting
+    area: Vận hành
+    title: Cảnh báo có ngưỡng và kênh nhận rõ ràng
+    requirement: Alert có ngưỡng cụ thể cho các chỉ số chính, kênh nhận và người/nhóm trực xử lý.
+    look_in: Giám sát / Vận hành
+    pass_when: Có ngưỡng cảnh báo cụ thể VÀ kênh nhận.
+    fail_when: Chỉ nêu kênh nhận alert mà không có ngưỡng, hoặc ngược lại.
+    keywords: [alert, canh bao, nguong canh bao, on-call, truc van hanh]
+    severity: medium
+    recommendation: Định nghĩa ngưỡng alert cho các chỉ số chính, kênh nhận và quy trình trực.

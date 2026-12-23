@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import SKILLS
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from pydantic import BaseModel
 
 from skillops.agent import (
     AgentFactory,
@@ -312,3 +313,60 @@ def test_old_cache_entry_is_refreshed_once(tmp_path):
         assert cli.last_cost_usd == 0.0 and len(calls) == 1
     finally:
         subprocess.run = orig
+
+
+# ---------- structured output (with_structured_output) ----------
+class _Verdict(BaseModel):
+    """Schema đầu ra mẫu."""
+
+    code: str
+    ok: bool
+
+
+def test_structured_output_uses_json_schema(fake_claude):
+    """with_structured_output: gửi --json-schema của schema, trả lớp pydantic; usage
+    theo đúng lời gọi.
+    """
+    fake_claude.reply({"code": "A-01", "ok": True})
+    llm = ClaudeCliChatModel(model="sonnet", cli_path=fake_claude.path)
+    out = llm.with_structured_output(
+        _Verdict, include_raw=True, method="json_schema"
+    ).invoke([("system", "Bạn chấm."), ("human", "Chấm A-01")])
+    assert (
+        out["parsed"] == _Verdict(code="A-01", ok=True) and out["parsing_error"] is None
+    )
+    assert out["raw"].additional_kwargs["structured_output"] == {
+        "code": "A-01",
+        "ok": True,
+    }
+    (call,) = fake_claude.calls()
+    assert (
+        json.loads(arg(call["argv"], "--json-schema")) == _Verdict.model_json_schema()
+    )
+    assert arg(call["argv"], "--system-prompt") == "Bạn chấm."
+    assert "Chấm A-01" in call["prompt"]
+
+
+def test_structured_output_parse_error_is_returned(fake_claude):
+    """include_raw=True: câu trả lời sai schema thành parsing_error, không ném."""
+    fake_claude.reply({"code": "A-01"}, {"code": "A-01"})
+    llm = ClaudeCliChatModel(model="sonnet", cli_path=fake_claude.path)
+    out = llm.with_structured_output(_Verdict, include_raw=True).invoke("x")
+    assert out["parsed"] is None and out["parsing_error"] is not None
+    with pytest.raises(Exception):
+        llm.with_structured_output(_Verdict).invoke("x")
+
+
+def test_structured_output_usage_per_call_across_threads(tmp_path, fake_claude):
+    """Nhiều luồng dùng chung một model (pipeline doc-audit chấm các lô song song): lời
+    gọi nào
+    cũng nhận đúng usage của nó, không đọc `last_usage` dùng chung."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    fake_claude.reply(*[{"code": "A-01", "ok": True}] * 12)
+    llm = ClaudeCliChatModel(model="sonnet", cli_path=fake_claude.path)
+    chain = llm.with_structured_output(_Verdict, include_raw=True)
+    with ThreadPoolExecutor(3) as pool:
+        outs = list(pool.map(lambda i: chain.invoke(f"q{i}"), range(6)))
+    assert all(o["parsed"] == _Verdict(code="A-01", ok=True) for o in outs)
+    assert all(o["raw"].response_metadata["cost_usd"] == 0.01 for o in outs)

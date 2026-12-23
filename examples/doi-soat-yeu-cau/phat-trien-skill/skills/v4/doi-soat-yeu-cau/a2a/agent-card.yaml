@@ -1,0 +1,88 @@
+# Phần khai báo card của agent đối soát SRS ↔ mã nguồn (hợp đồng agent-a2a/v1, hợp lệ từ 1.9.0).
+# Đủ trường như template_a2a/agent-urd-sample/agent-card.yaml.
+# Định danh (version, agentCode, agentVersion) ghi ở đây phải khớp nhau và khớp skills.doi-soat-yeu-cau.a2a trong
+# file project; lúc deploy, giá trị của file project được dùng.
+# Đổi khai báo thì tăng agentVersion ở cả hai nơi, BE đọc lại card.
+# Lúc chạy skillops chỉ điền supportedInterfaces[].url và khoá công khai (keyId, publicKeyJwk).
+# 1.0.3: bỏ tuỳ chọn toi-da-yeu-cau (không giới hạn số yêu cầu một lượt).
+# 1.0.2: chỉ còn hai đầu vào (srs, code); kho mã giao bằng cloneUrl + PAT, agent tự clone rồi chạy graphify.
+name: Đối soát yêu cầu SRS với mã nguồn
+description: >-
+  Đối soát từng yêu cầu SRS với mã nguồn: tách yêu cầu, agent tự clone kho mã và dựng graph bằng graphify, tìm code ứng viên,
+  AI so từng chi tiết rồi kiểm tra ngược. Mỗi yêu cầu một kết luận Khớp / Khớp một phần / Mâu thuẫn / Thiếu /
+  Chưa chấm, kèm dẫn chứng file:dòng; xuất ma trận truy vết Excel.
+version: 1.0.3
+supportedInterfaces:
+  - {url: "", protocolBinding: JSONRPC}        # điền lúc chạy: địa chỉ của agent trên gateway
+securitySchemes:
+  arKey: {apiKeySecurityScheme: {location: header, name: X-API-Key}}
+security: [{arKey: []}]
+defaultInputModes: [application/json]
+defaultOutputModes: [application/json]
+skills:
+  - id: score
+    name: Đối soát SRS ↔ code
+    description: Chấm từng yêu cầu SRS so với mã nguồn
+    tags: [review, srs, code, traceability]
+capabilities:
+  streaming: false
+  pushNotifications: true
+  extensions:
+    - uri: urn:agent-review:review:v1
+      required: true
+      params:
+        apiVersion: v1
+        agentCode: doi-soat-yeu-cau
+        agentVersion: 1.0.3
+        providerFeatures: [structured_output]
+        llmAccess:
+          modes: [direct]
+          direct:
+            providerTypes: [anthropic_api, claude_cli]
+            needs: [apiKey, model, baseUrl]
+            credentialEncryption: {alg: RSA-OAEP-256+A256GCM}
+        operations:
+          - name: score
+            outputSlots:
+              - {name: result, maxBytes: 4194304, mediaType: application/json, required: true,
+                 label: Kết luận theo yêu cầu, display: table}
+              - {name: artifact-1, maxBytes: 4194304,
+                 mediaType: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, required: false,
+                 label: Ma trận đối soát, display: download, fileName: ma-tran-doi-soat.xlsx}
+              - {name: artifact-2, maxBytes: 1048576, mediaType: text/markdown, required: false,
+                 label: Tóm tắt đối soát, display: markdown, fileName: tom-tat-doi-soat.md}
+        limits: {maxActiveTasks: 2, maxRequestBytes: 262144}
+        declaration:
+          declarationSchemaVersion: 1
+          agentCode: doi-soat-yeu-cau
+          agentVersion: 1.0.3
+          displayName: Đối soát yêu cầu SRS với mã nguồn
+          integration: {mode: dynamic, code: DOISOAT, description: "Đối soát SRS ↔ mã nguồn, ma trận truy vết có dẫn chứng"}
+          jobTypes:
+            - {code: SRS_CODE_TRACE, name: Đối soát SRS với mã nguồn, documentType: SRS, modes: [review, self_check]}
+          inputs:
+            - {key: srs, label: Tài liệu SRS, kind: file, purpose: subject, requirement: required,
+               formats: [docx, pdf, md, txt, json], maxFiles: 1, maxMb: 50, docType: SRS,
+               description: "SRS gốc, hoặc srs.json đã tách và rà (mỗi phần tử: id, title, description, keywords...)"}
+            - key: code
+              label: Mã nguồn
+              kind: repo
+              purpose: other
+              requirement: required
+              description: "Nền tảng gửi địa chỉ clone + PAT chỉ đọc; agent tự clone đúng commit rồi dựng graph bằng graphify"
+              # pat: lệnh mang cloneUrl + credential (PAT của người chạy, hết hạn tại limits.deadline), agent tự lấy.
+              # Không khai `upload` (.zip tải lên): chỉ có từ hợp đồng 1.10.0, BE đang chạy 1.9.0.
+              repo: {refs: [ver2], access: [pat], scopes: [read_repository], maxRepos: 3, maxFiles: 2000, maxMb: 1024}
+          options:
+            - {key: phan-he, label: Phân hệ cần đối soát, type: string, required: false, maxLength: 1000,
+               description: "Tên phân hệ (trường module của yêu cầu), cách nhau bằng dấu phẩy; trống = mọi phân hệ"}
+            - {key: ma-yeu-cau, label: Mã yêu cầu cần đối soát, type: string, required: false, maxLength: 4000,
+               description: "Mã SRS (S-001...), cách nhau bằng dấu phẩy; trống = mọi yêu cầu"}
+          masking: {by: agent, kinds: [EMAIL, PHONE], description: "Che email, số điện thoại trong trích dẫn, ghi chú"}
+          outputs:
+            checklist: {criteriaSetId: doi-soat-yeu-cau}
+            artifacts: [{kind: report, formats: [xlsx, md], releaseDefault: true}]
+          criteriaSets: [{setId: doi-soat-yeu-cau, kind: match_indicators, bundled: true}]
+          ai: {askGranularity: criterion, needsTools: false}
+          capabilities: {repoRead: true, rescore: false, publishChecklist: false, selfCheck: true, quotaResume: false}
+          eval: {config: "nhãn chuyên gia trên bộ mẫu (phat-trien-skill/data/mau/goldset-a2a.jsonl)"}

@@ -199,6 +199,10 @@ SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 DEV_AGENT_VERSION = "0.0.0-dev"
 
 
+# A2AConfig.llm: directLlm của lệnh | model của agent (vd Claude CLI của máy)
+A2A_LLM_MODES = ("direct", "agent")
+
+
 @dataclass(frozen=True)
 class A2AConfig:
     """Agent A2A mà BE thấy (mục `skills.<tên>.a2a` của file project).
@@ -212,7 +216,16 @@ class A2AConfig:
     smoke_commands: lệnh mẫu (YAML) gửi thử bản mới khi deploy.
     max_output_tokens: trần token ra của mỗi lời gọi LLM (lấy số nhỏ hơn với
         directLlm.maxOutputTokens).
+    llm: LLM của mỗi lượt khi deploy. `direct` (mặc định): mở directLlm của lệnh
+        (khoá của người chạy). `agent`: dùng model của agent đã register
+        (`agent.model`, vd `claude-cli:sonnet` = Claude Code CLI đăng nhập trên máy
+        chạy agent), bỏ qua directLlm; lệnh không cần mang kết nối AI.
     public_url: gốc URL công bố trong card (gateway tự điền khi deploy).
+    workspace / work_dir / min_free_gb: không gian tạm trên đĩa riêng cho mỗi tiến
+        trình (skillops/a2a/workspace.py), TUỲ CHỌN: bật khi `workspace: true` hoặc có
+        `work_dir` (thư mục gốc; trống = thư mục tạm của hệ thống). Khi bật: dọn thư
+        mục của tiến trình đã chết lúc khởi động; đĩa trống dưới `min_free_gb` thì
+        không nhận lượt mới (-32005). Không bật: như cũ (mkdtemp trong $TMPDIR).
     """
 
     agent_code: str = ""
@@ -222,7 +235,16 @@ class A2AConfig:
     private_key_file: str | None = None
     smoke_commands: tuple[str, ...] = ()
     max_output_tokens: int = 8192
+    llm: str = "direct"
     public_url: str = ""
+    workspace: bool = False
+    work_dir: str = ""
+    min_free_gb: float = 0
+
+    @property
+    def uses_workspace(self) -> bool:
+        """Không gian tạm riêng của tiến trình có được bật không."""
+        return bool(self.workspace or self.work_dir)
 
     @classmethod
     def dev(cls, skill: str) -> A2AConfig:
@@ -577,7 +599,13 @@ class ConfigLoader(metaclass=Singleton):
     def build_a2a(self, data: Any, name: str = "a2a") -> A2AConfig:
         """Dựng A2AConfig từ một mục YAML; kiểm khuôn agent_version, khoá."""
         a2a = self.section(A2AConfig, data, name)
-        self.cast_fields(a2a, max_active_tasks=int, max_output_tokens=int)
+        self.cast_fields(
+            a2a, max_active_tasks=int, max_output_tokens=int, min_free_gb=float
+        )
+        if "workspace" in a2a and isinstance(a2a["workspace"], str):
+            a2a["workspace"] = a2a["workspace"].strip().lower() in ("1", "true", "yes")
+        if "work_dir" in a2a:
+            a2a["work_dir"] = str(a2a["work_dir"] or "")
         for key in ("api_keys", "smoke_commands"):
             raw = a2a.get(key) or ()
             if isinstance(raw, str) or not all(isinstance(v, str) for v in raw):
@@ -587,6 +615,10 @@ class ConfigLoader(metaclass=Singleton):
         if version and not SEMVER.match(version):
             raise ValueError(
                 f"{name}.agent_version={version!r} phải là semver, vd 1.0.0"
+            )
+        if str(a2a.get("llm") or "direct") not in A2A_LLM_MODES:
+            raise ValueError(
+                f"{name}.llm={a2a.get('llm')!r} chỉ nhận {', '.join(A2A_LLM_MODES)}"
             )
         if short := [k for k in a2a.get("api_keys", ()) if len(k) < 32]:
             raise ValueError(f"{name}.api_keys: {len(short)} khoá ngắn hơn 32 ký tự")

@@ -1,0 +1,7 @@
+# Lệnh mẫu chạy thử bản mới khi deploy với a2a.llm: agent (Claude Code CLI đăng nhập trên máy chạy agent):
+# không mang directLlm, AI là model của agent. Bộ SAD + LLD + sizing bịa (kiem-thu/tao_bo_mau.py), gọi AI thật.
+inputs:
+  sad: [sad.docx]
+  lld: [lld.docx]
+  sizing: [sizing.xlsx]
+options: {ma-du-an: VNPT-Mau, ky: 2026-H2}

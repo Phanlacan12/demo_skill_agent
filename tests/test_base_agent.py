@@ -151,7 +151,7 @@ def test_config_rejects_non_mapping_options(tmp_path):
 @pytest.fixture
 def doisoat_cfg():
     """Config của ví dụ đối soát, trỏ vào dữ liệu mẫu (không phải dữ liệu dự án)."""
-    cfg = ConfigLoader().load(DOISOAT / "skillops.yaml", env_file=False)
+    cfg = ConfigLoader().load(DOISOAT / "skillops-text.yaml", env_file=False)
     agent = replace(
         cfg.agent,
         model="offline",

@@ -1,0 +1,89 @@
+# Phần khai báo card của agent thẩm định SAD / LLD / Sizing (hợp đồng agent-a2a/v1 1.10.0).
+# Đủ trường như template_a2a/agent-urd-sample/agent-card.yaml, trừ ô input `repo` (agent không nhận mã nguồn).
+# Định danh (version, agentCode, agentVersion) ghi ở đây phải khớp nhau và khớp skills.doc-audit.a2a trong file
+# project (examples/tham-dinh-sad-lld/trien-khai/*.yaml); lúc deploy, giá trị của file project được dùng.
+# Đổi khai báo thì tăng agentVersion ở cả hai nơi, BE đọc lại card.
+# Lúc chạy skillops chỉ điền supportedInterfaces[].url và khoá công khai (keyId, publicKeyJwk).
+name: Thẩm định SAD / LLD / Sizing theo checklist C4 96 tiêu chí
+description: >-
+  Thẩm định bộ tài liệu kiến trúc giải pháp (SAD), thiết kế chi tiết (LLD) và sizing hạ tầng theo checklist mô hình
+  C4 (96 tiêu chí: SAD 44, LLD 32, Sizing 13, đối chiếu liên tài liệu 7); trả kết luận từng tiêu chí kèm trích dẫn đã
+  kiểm chứng và báo cáo Markdown. SAD bắt buộc; LLD, Sizing nên có: tiêu chí của tài liệu không nộp được trả về là
+  chưa xét, tiêu chí đối chiếu cần đủ các tài liệu liên quan. Không nhận mã nguồn.
+version: 0.2.0
+supportedInterfaces:
+  - {url: "", protocolBinding: JSONRPC}        # điền lúc chạy: địa chỉ của agent trên gateway
+securitySchemes:
+  arKey: {apiKeySecurityScheme: {location: header, name: X-API-Key}}
+security: [{arKey: []}]
+defaultInputModes: [application/json]
+defaultOutputModes: [application/json]
+skills:
+  - id: score
+    name: Thẩm định SAD / LLD / Sizing
+    description: Chấm SAD, LLD, Sizing theo checklist C4 96 tiêu chí, đối chiếu giữa các tài liệu
+    tags: [review, sad, lld, sizing, c4, checklist]
+capabilities:
+  streaming: false
+  pushNotifications: true
+  extensions:
+    - uri: urn:agent-review:review:v1
+      required: true
+      params:
+        apiVersion: v1
+        agentCode: doc-audit
+        agentVersion: 0.2.0
+        providerFeatures: [structured_output]   # đọc sơ đồ cần thêm vision (chỉ anthropic_api); thiếu thì hình không được đọc
+        llmAccess:
+          modes: [direct]
+          direct:
+            providerTypes: [anthropic_api, claude_cli]   # pipeline có hỗ trợ openai_api nhưng chưa eval
+            needs: [apiKey, model, baseUrl]
+            credentialEncryption: {alg: RSA-OAEP-256+A256GCM}
+        operations:
+          - name: score
+            outputSlots:
+              - {name: result, maxBytes: 4194304, mediaType: application/json, required: true,
+                 label: Kết luận theo tiêu chí, display: table}
+              - {name: artifact-1, maxBytes: 2097152, mediaType: text/markdown, required: false,
+                 label: Báo cáo thẩm định SAD / LLD / Sizing, display: markdown, fileName: bao-cao-tham-dinh.md}
+              - {name: artifact-2, maxBytes: 4194304, mediaType: application/json, required: false,
+                 label: "Kết quả đầy đủ (kết luận chung, điểm tuân thủ, sizing tính lại)", display: download,
+                 fileName: bao-cao-tham-dinh.json}
+        limits: {maxActiveTasks: 2, maxRequestBytes: 262144}
+        declaration:
+          declarationSchemaVersion: 1
+          agentCode: doc-audit
+          agentVersion: 0.2.0
+          displayName: Thẩm định SAD / LLD / Sizing theo checklist C4 96 tiêu chí
+          integration: {mode: dynamic, code: DOCAUDIT, description: "Thẩm định SAD, LLD, Sizing theo checklist C4, đối chiếu liên tài liệu"}
+          jobTypes:
+            - {code: ARCH_DOCSET_REVIEW, name: Thẩm định bộ tài liệu SAD / LLD / Sizing, documentType: SAD, modes: [review, self_check]}
+          inputs:
+            - {key: sad, label: Tài liệu kiến trúc giải pháp (SAD), kind: file, purpose: subject, requirement: required,
+               formats: [docx, pdf, md], maxFiles: 1, maxMb: 50, docType: SAD,
+               description: "Bắt buộc: đối tượng thẩm định chính. Định dạng .docx / .pdf / .md, 1 tệp, tối đa 50 MB. Chấm 44 tiêu chí SAD (C1 Context, C2 Container, Deployment, NFR, HA/DR, bảo mật, vận hành)"}
+            - {key: lld, label: Tài liệu thiết kế chi tiết (LLD), kind: file, purpose: reference, requirement: recommended,
+               formats: [docx, pdf, md], maxFiles: 1, maxMb: 50, docType: LLD,
+               description: "Nên có, cùng bộ với SAD. Định dạng .docx / .pdf / .md, 1 tệp, tối đa 50 MB. Thiếu LLD thì 32 tiêu chí LLD và tiêu chí đối chiếu với LLD là Chưa xét"}
+            - {key: sizing, label: Tài liệu sizing hạ tầng, kind: file, purpose: reference, requirement: recommended,
+               formats: [xlsx, docx], maxFiles: 1, maxMb: 50, docType: SIZING,
+               description: "Nên có, cùng bộ với SAD. Định dạng .xlsx / .docx, 1 tệp, tối đa 50 MB, bảng tham số dạng [tên, giá trị, đơn vị] theo mô hình DAU/TPS (DAU, request/người dùng/ngày, hệ số cao điểm, TPS/core, số instance...). Thiếu tham số thì các tiêu chí tính lại thành Cần người kiểm tra; thiếu tệp thì 13 tiêu chí Sizing và tiêu chí đối chiếu với Sizing là Chưa xét"}
+            - {key: waivers, label: Ngoại lệ đã duyệt của dự án, kind: file, purpose: reference, requirement: recommended,   # hợp đồng không có 'optional'
+               formats: [yaml], maxFiles: 1, maxMb: 1,
+               description: "Không bắt buộc (hợp đồng chưa có mức optional): thiếu thì không tiêu chí nào thành Chưa xét. waivers.yaml do hội đồng duyệt, project_id trùng Mã dự án (mẫu: assets/waivers.example.yaml của skill); sai cú pháp thì agent trả INPUT-002. Code áp sau khi chấm, không đưa vào prompt"}
+          options:
+            - {key: ma-du-an, label: Mã dự án, type: string, required: true, maxLength: 64,
+               description: "Bắt buộc. Chỉ gồm chữ không dấu, số, '.', '_', '-' (VD GenSlide), không có khoảng trắng; sai dạng thì agent trả TASK-400. Dùng làm tên lượt và khớp project_id của waivers.yaml"}
+            - {key: ky, label: Kỳ thẩm định (YYYY-H1 / YYYY-H2), type: string, required: false, maxLength: 7,
+               description: "Dạng YYYY-H1 hoặc YYYY-H2 (VD 2026-H2). Bỏ trống thì dùng nửa năm hiện tại; sai dạng thì agent trả TASK-400"}
+            - {key: khong-llm, label: Chỉ kiểm tra deterministic (không gọi LLM), type: boolean, default: false, required: false,
+               description: "Bật: không gửi tài liệu cho AI, chỉ chấm 19/96 tiêu chí do code kiểm (section bắt buộc, tính lại sizing), 77 tiêu chí còn lại là Chưa đánh giá. Tắt (mặc định): cần kết nối AI loại Anthropic API hoặc Claude CLI có khoá, thiếu thì agent trả AGT-004"}
+          masking: {by: agent, kinds: [], description: "Agent không che dữ liệu: trích dẫn giữ nguyên văn tài liệu để người thẩm định đối chiếu"}
+          outputs:
+            checklist: {criteriaSetId: c4-arch-checklist-96}
+            artifacts: [{kind: report, formats: [md, json], releaseDefault: true}]
+          criteriaSets: [{setId: c4-arch-checklist-96, kind: checklist, bundled: true}]
+          ai: {askGranularity: criterion, needsTools: false}   # mỗi tiêu chí đúng một kết quả; agent gom tối đa 20 tiêu chí mỗi lời gọi
+          capabilities: {repoRead: false, rescore: false, publishChecklist: false, selfCheck: true, quotaResume: false}
+          eval: {config: "examples/tham-dinh-sad-lld/phat-trien-skill/skillops.yaml: so với skill bản gốc (kiem-thu/so_sanh_ban_cu.py)"}

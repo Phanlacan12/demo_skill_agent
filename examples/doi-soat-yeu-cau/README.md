@@ -1,4 +1,4 @@
-# Ví dụ: skill đối soát URD ↔ SRS ↔ code trên skillops
+# Ví dụ: skill đối soát SRS ↔ code (và URD ↔ SRS ở bản cũ) trên skillops
 
 Skill `doi-soat-yeu-cau` chấm từng yêu cầu SRS so với source code và gán một trong năm nhãn: Khớp, Khớp một phần,
 Sai lệch, Chưa làm, Cần người kiểm tra. Ví dụ này đóng gói skill theo vòng đời của skillops: eval trên goldset,
@@ -20,11 +20,93 @@ Giống skill gốc, **chạy skill** và **eval** là hai bước riêng:
 v1 và v2 dùng chung `doisoat.py` + `ds.py` (cùng mã băm) nên chung một lần chạy skill; v2 khác ở bước kiểm tra ngược
 `adversarial_heuristic.py` chạy lúc eval.
 
+## v4: agent A2A sau gateway (BE gọi được)
+
+Từ v3 skill chạy thành **một agent** theo hợp đồng `agent-a2a/v1` (card hợp lệ từ 1.9.0), như
+[tham-dinh-urd](../tham-dinh-urd) và [tham-dinh-sad-lld](../tham-dinh-sad-lld). v4 (`agentVersion` 1.0.3) chỉ còn
+**hai đầu vào** và chỉ đối soát **SRS ↔ code**:
+
+| Ô | Loại | BE gửi | Agent làm |
+|---|---|---|---|
+| `srs` (subject, bắt buộc) | tệp .docx / .pdf / .md / .txt, hoặc `srs.json` đã tách | URL ký sẵn | tải, tách yêu cầu (AI); `srs.json` thì dùng nguyên |
+| `code` (bắt buộc) | kho mã, `repo.access: [pat]` | `cloneUrl` + `credential` (PAT chỉ đọc của người chạy) + `commitV2` | `git fetch --depth 1` đúng commit (PAT qua biến môi trường của git, không ghi đĩa, không log), rồi tự chạy `graphify update <kho> --no-cluster` |
+
+graphify chỉ trích AST (không gom cụm nên không gọi AI đặt tên cụm), chạy với môi trường không có khoá API nào.
+
+**Không gian tạm (trên đĩa, không phải RAM).** Mỗi lượt chạy trong
+`<work_dir>/skillops-work/doi-soat-yeu-cau/<deploy_id>-<pid>/run-*/` (SRS, kho đã clone, `graphify-out/`, graph, ma
+trận Excel) và bị xoá khi lượt xong, kể cả lỗi / bị huỷ. Bật bằng `a2a.workspace: true` trong file project (chỉ khối
+`doi-soat-yeu-cau`; `doc-audit`, `urd-audit` không bật nên chạy như cũ):
+
+| Khoá (`skills.doi-soat-yeu-cau.a2a`) | Mặc định | Nghĩa |
+|---|---|---|
+| `work_dir` | `${DOISOAT_WORK_DIR:-}` (trống = `$TMPDIR`) | Thư mục gốc, nên đặt trên ổ dữ liệu lớn |
+| `min_free_gb` | `${DOISOAT_MIN_FREE_GB:-20}` | Đĩa trống dưới mức này thì không nhận lượt mới (`-32005`, nền tảng xếp hàng lại) |
+
+Tiến trình agent khởi động thì xoá thư mục của tiến trình **đã chết** (bị kill giữa lượt), giữ của tiến trình còn
+sống (bản cũ đang drain khi blue-green). Khi clone, agent chỉ tải nội dung tệp mã (`--filter=blob:none` + sparse
+checkout theo `CODE_PATHS` trong agent; HISL 3,8 GB → khoảng 0,5 GB) rồi kiểm trần 1 GB / kho của card (`INPUT-002`
+nếu vượt: tách kho theo phân hệ).
+Máy chạy agent cần `git` và lệnh `graphify` (`pip install graphifyy`) trên PATH; thiếu graphify thì lượt lỗi
+`internal`. Tuỳ chọn của lệnh: `phan-he`, `ma-yeu-cau`; không giới hạn số yêu cầu một lượt (người vận hành đặt trần bằng `agent.options.max_requirements` nếu cần).
+
+| File | Nội dung |
+|---|---|
+| [a2a/agent-card.yaml](phat-trien-skill/skills/v4/doi-soat-yeu-cau/a2a/agent-card.yaml) | Khai báo card |
+| [scripts/doi_soat_agent.py](phat-trien-skill/skills/v4/doi-soat-yeu-cau/scripts/doi_soat_agent.py) | `review(ctx)`: tách yêu cầu → graphify → `match_code` + kiểm tra ngược từng yêu cầu |
+| [scripts/chi_muc_code.py](phat-trien-skill/skills/v4/doi-soat-yeu-cau/scripts/chi_muc_code.py) | Chạy graphify, chuẩn hoá đường dẫn của graph; tự quét symbol chỉ khi `agent.options.graphify: false` (test) |
+| [skillops.yaml](phat-trien-skill/skillops.yaml), [data/mau/goldset-a2a.jsonl](phat-trien-skill/data/mau/goldset-a2a.jsonl) | Eval `mode: a2a` trên bộ mẫu bịa, cùng tên metric với v1/v2 |
+| [trien-khai/](trien-khai) | `doi-soat.yaml` (`:8030`, project riêng), `thu-nghiem.yaml` (`:8031`, `llm: direct`) |
+| [kiem-thu/](kiem-thu) | Bộ mẫu bịa (SRS 6 yêu cầu, kho mã nhỏ), AI giả, kiểm qua gateway |
+
+v3 (còn ô `urd`, `graph`, `thuat-ngu`, đối soát thêm URD ↔ SRS) giữ lại làm lịch sử.
+
+| Kết luận của skill | `ItemResult.verdict` | Kèm theo |
+|---|---|---|
+| Khớp | `pass` | dẫn chứng `file:dòng` (đoạn code) + trích SRS |
+| Khớp một phần | `fail` | `fixSuggestion` phần còn thiếu |
+| Mâu thuẫn | `fail`, `redLight` | `fixSuggestion` từng điểm SRS → code |
+| Thiếu | `fail` | điều đã tìm (không có code ứng viên thì `source: rule`, không gọi AI) |
+| Chưa chấm (gồm `[NFR]`: chuyển kiểm thử, không gọi AI) | `needs_human` | `needsHumanDetail` |
+
+`reason` mở đầu bằng kết luận của skill (`"Mâu thuẫn. ..."`). Khe: `result`, `artifact-1` (ma trận Excel của
+`write_report`), `artifact-2` (tóm tắt Markdown). Lỗi: thiếu SRS hoặc kho mã → `INPUT-001`; tệp sai định dạng /
+hỏng, kho không có tệp mã → `INPUT-002`; không clone được kho → `INPUT-003` (retryable); lọc không ra yêu cầu nào,
+hoặc vượt `max_requirements` của người vận hành → `TASK-400`; không có kết nối AI → `AGT-004`; khoá AI sai → `AGT-003`; graphify lỗi / không
+có, mọi lời gọi AI đều lỗi → `internal`.
+
+**Gateway chung:** agent chạy trên gateway `:8020` của project
+[tham-dinh-sad-lld/trien-khai/tham-dinh.yaml](../tham-dinh-sad-lld/trien-khai/tham-dinh.yaml), cùng domain ngrok với
+`doc-audit` và `urd-audit` ([ngrok-policy.yml](../tham-dinh-sad-lld/trien-khai/ngrok-policy.yml) mở
+`/doi-soat-yeu-cau/`). BE đăng ký `<domain>/doi-soat-yeu-cau/1.0.3/` với `X-API-Key` (`DOISOAT_A2A_KEY` trong
+`.env`). Khoá RSA dùng `trien-khai/agent-llm.pem` của ví dụ này, smoke
+[smoke/doisoat-lenh-cli.yaml](../tham-dinh-sad-lld/trien-khai/smoke/doisoat-lenh-cli.yaml).
+
+```bash
+# người phát triển skill
+cd examples/doi-soat-yeu-cau/phat-trien-skill
+skillops --config skillops.yaml all --skill skills/v4/doi-soat-yeu-cau     # register + eval (Claude thật) + promote
+
+# người deploy, trên gateway chung (thư mục examples/tham-dinh-sad-lld/trien-khai)
+bash public_ngrok.sh tham-dinh.yaml                                         # bật ngrok + gateway, deploy cả ba agent
+DOC_GATEWAY_PUBLIC_URL=<domain> skillops --project tham-dinh.yaml deploy --skill doi-soat-yeu-cau   # chỉ agent này
+python ../../doi-soat-yeu-cau/kiem-thu/kiem_gateway.py mot-luot --url <domain>/doi-soat-yeu-cau/1.0.3   # đóng vai BE
+```
+
+Kiểm thử offline: `pytest tests/test_doi_soat_agent.py` (gồm clone thật bằng cloneUrl + PAT qua kho git cục bộ, và
+graphify thật nếu máy có) và `pytest tests/test_a2a_conformance.py -k doi_soat`. Lệnh mẫu của smoke / eval giao kho
+bằng bản chụp (nền tảng giả của skillops chưa dựng lệnh clone); agent nhận được cả hai cách.
+
+Kho mã qua A2A tối đa 1 GB / 2.000 tệp mỗi kho (khai trong card): kho lớn như HISL (3,7 GB) phải chia theo phân hệ.
+Đáp án của bộ mẫu là nhãn tự đặt cho mã bịa, chỉ để kiểm đường chạy và gate; eval 296 ca HISL vẫn ở v1/v2
+(`skillops-text.yaml`).
+
 ## Cấu trúc
 
 ```
 phat-trien-skill/
-  skillops.yaml               # kho, agent.class, scorer, gate
+  skillops.yaml               # v3+: eval mode a2a (kho, agent.class, scorer, gate)
+  skillops-text.yaml          # v1, v2: eval kiểu text, phát lại chay_skill.py
   doisoat_scorers.py          # chỉ số theo eval/src/eval.py của skill
   chuan_bi_du_lieu.py         # eval/labels.json -> data/goldset.jsonl + data/replay.json
   chay_skill.py               # chạy skill của một version trên goldset -> data/runs/<model>-<băm>/srs_code.json
@@ -81,10 +163,10 @@ python chay_skill.py --skill skills/v2/doi-soat-yeu-cau --workers 4
 # v1 cùng script với v2 nên dùng chung kết quả này; version đổi doisoat.py / ds.py thì chạy lại cho nó.
 
 # 2. Eval: chỉ phát lại kết quả trên, không gọi Claude (mặc định DOISOAT_MODEL=replay:claude-cli:sonnet)
-skillops --config skillops.yaml all --skill skills/v1/doi-soat-yeu-cau      # trượt gate, mã thoát 1
-V=$(skillops --config skillops.yaml register --skill skills/v2/doi-soat-yeu-cau)
-skillops --config skillops.yaml eval --version $V
-skillops --config skillops.yaml promote --version $V                       # @prod = v2
+skillops --config skillops-text.yaml all --skill skills/v1/doi-soat-yeu-cau      # trượt gate, mã thoát 1
+V=$(skillops --config skillops-text.yaml register --skill skills/v2/doi-soat-yeu-cau)
+skillops --config skillops-text.yaml eval --version $V
+skillops --config skillops-text.yaml promote --version $V                       # @prod = v2
 ```
 
 Không có máy đăng nhập Claude (CI): `export DOISOAT_MODEL=offline` để phát lại `data/replay.json` thay cho bước 1.
@@ -175,5 +257,4 @@ Hướng dẫn chung về giao diện và truy vấn: [MLflow là gì, mục 7 v
   ở code ứng viên gửi kèm từng yêu cầu (khoảng 87% prompt), không phải phần hướng dẫn.
 - Agent chấm từng yêu cầu bằng `match_code`, tương đương chế độ tự động của skill, không lần theo code như khi
   chạy trong Claude Code.
-- Deploy lên API chưa làm trong ví dụ này: đối soát chạy theo lô trên cả bộ tài liệu, không hợp một API trả lời
-  tức thì.
+- v1, v2 không deploy được (không có card A2A); deploy từ v4, xem mục v4 ở trên.

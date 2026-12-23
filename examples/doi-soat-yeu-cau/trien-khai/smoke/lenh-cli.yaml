@@ -1,0 +1,6 @@
+# Lệnh mẫu chạy thử bản mới khi deploy với a2a.llm: agent (Claude CLI đăng nhập trên máy chạy agent): không mang
+# directLlm. Bộ mẫu BỊA (kiem-thu/mau): SRS .md (agent tự tách yêu cầu) + kho mã nhỏ; gọi AI thật (~10 lời gọi).
+inputs:
+  srs: [../../kiem-thu/mau/srs.md]
+repositories:
+  ho-so: ../../kiem-thu/mau/code

@@ -1,0 +1,13 @@
+# Python >= 3.11. Cài: python -m pip install -r scripts/requirements.txt
+langgraph>=0.2
+langchain-core>=0.3
+langchain-anthropic>=0.2
+langchain-openai>=0.2
+pydantic>=2.7
+pydantic-settings>=2.3
+python-docx>=1.1
+pypdf>=4.0
+openpyxl>=3.1
+pyyaml>=6.0
+# Tuỳ chọn: theo dõi run bằng MLflow (đặt MLFLOW_TRACKING_URI). run_audit.py không dùng.
+# mlflow>=2.14

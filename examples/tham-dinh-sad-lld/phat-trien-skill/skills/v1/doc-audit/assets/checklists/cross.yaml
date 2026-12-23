@@ -1,0 +1,91 @@
+# Checklist nhất quán giữa các tài liệu: các mức C4 phải khớp nhau
+# (C1 SAD ↔ tích hợp LLD, C2 SAD ↔ C3 LLD, Deployment SAD ↔ Sizing, NFR SAD ↔ Sizing/LLD).
+# `compare`: các tài liệu phải đối chiếu. Thiếu một tài liệu -> tiêu chí không được đánh giá (not_assessed).
+# PASS/FAIL phải có trích dẫn đã kiểm chứng từ MỖI tài liệu trong `compare`.
+
+document: cross
+criteria:
+
+  - id: XDOC-C1-01
+    c4_level: context
+    area: Nhất quán
+    title: Hệ thống ngoài trong SAD khớp tích hợp trong LLD
+    compare: [sad, lld]
+    requirement: Mọi hệ thống ngoài LLD gọi tới đều có trong SAD, và mọi tích hợp SAD giao cho service đó đều có trong LLD.
+    pass_when: Danh sách hệ thống ngoài của LLD là tập con khớp với SAD.
+    fail_when: LLD gọi hệ thống ngoài không có trong SAD, hoặc thiếu tích hợp SAD giao cho service.
+    keywords: [ngan hang, doi tac, tich hop]
+    severity: medium
+    recommendation: Đồng bộ danh sách hệ thống ngoài giữa SAD (C1) và LLD.
+
+  - id: XDOC-C2-01
+    c4_level: container
+    area: Nhất quán
+    title: Service trong LLD là container có trong SAD
+    compare: [sad, lld]
+    requirement: Service mà LLD thiết kế trùng tên với một container trong SAD.
+    pass_when: Tên service trong LLD xuất hiện trong danh sách container của SAD.
+    fail_when: LLD thiết kế service không có trong SAD.
+    keywords: [service]
+    severity: medium
+    recommendation: Đồng bộ tên container giữa SAD (C2) và LLD (C3).
+
+  - id: XDOC-TECH-01
+    c4_level: container
+    area: Nhất quán
+    title: Công nghệ (DB, cache, broker) giữa SAD và LLD giống nhau
+    compare: [sad, lld]
+    requirement: Engine CSDL, cache, message broker và phiên bản trong LLD trùng với SAD.
+    pass_when: Mọi công nghệ được cả hai tài liệu nêu đều trùng nhau.
+    fail_when: Có công nghệ khác nhau giữa hai tài liệu (VD SAD ghi MySQL, LLD dùng PostgreSQL).
+    keywords: [mysql, postgres, oracle, redis, kafka, rabbitmq, mongodb]
+    severity: high
+    recommendation: Thống nhất công nghệ giữa SAD và LLD; nếu thay đổi phải cập nhật SAD và ghi ADR.
+
+  - id: XDOC-DEP-01
+    c4_level: deployment
+    area: Nhất quán
+    title: Số node trong sizing khớp kiến trúc triển khai SAD
+    compare: [sad, sizing]
+    requirement: Số node/instance của từng thành phần trong sizing bằng số node trong SAD.
+    pass_when: Số node của mọi thành phần được cả hai tài liệu nêu đều bằng nhau.
+    fail_when: Có thành phần có số node khác nhau giữa hai tài liệu.
+    keywords: [node, instance]
+    severity: medium
+    recommendation: Thống nhất số node giữa SAD và sizing.
+
+  - id: XDOC-DEP-02
+    c4_level: deployment
+    area: Nhất quán
+    title: Cấu hình mỗi node trong sizing khớp SAD
+    compare: [sad, sizing]
+    requirement: vCPU, RAM của mỗi node trong sizing bằng cấu hình trong SAD.
+    pass_when: Cấu hình node được cả hai tài liệu nêu đều bằng nhau.
+    fail_when: Có thông số cấu hình node khác nhau.
+    keywords: [vcpu, ram, core, gb]
+    severity: medium
+    recommendation: Thống nhất cấu hình node giữa SAD và sizing.
+
+  - id: XDOC-NFR-01
+    c4_level: cross_cutting
+    area: Nhất quán
+    title: TPS cao điểm trong NFR khớp TPS khai báo trong sizing
+    compare: [sad, sizing]
+    requirement: TPS cao điểm trong NFR của SAD bằng TPS cao điểm khai báo trong sizing.
+    pass_when: Hai giá trị bằng nhau.
+    fail_when: Hai giá trị khác nhau.
+    keywords: [tps, cao diem, peak]
+    severity: medium
+    recommendation: Thống nhất TPS cao điểm giữa NFR (SAD) và sizing.
+
+  - id: XDOC-DATA-01
+    c4_level: code
+    area: Nhất quán
+    title: Khối lượng dữ liệu trong LLD khớp giả định sizing
+    compare: [lld, sizing]
+    requirement: Số bản ghi/ngày và kích thước bản ghi nêu trong LLD khớp tham số sizing (record size, write ratio).
+    pass_when: Các số liệu được cả hai tài liệu nêu đều khớp.
+    fail_when: Có số liệu khối lượng dữ liệu mâu thuẫn giữa LLD và sizing.
+    keywords: [ban ghi, record, trieu]
+    severity: medium
+    recommendation: Thống nhất khối lượng dữ liệu giữa LLD và sizing.

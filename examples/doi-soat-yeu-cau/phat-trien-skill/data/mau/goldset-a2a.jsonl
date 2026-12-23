@@ -1,0 +1,1 @@
+{"ca": "mau", "command": {"inputs": {"srs": ["../kiem-thu/mau/srs.json"]}, "repositories": {"ho-so": "../kiem-thu/mau/code"}}, "expected": {"S-001": "Khớp", "S-002": "Sai lệch", "S-003": "Khớp một phần", "S-004": "Chưa làm", "S-005": "Cần người kiểm tra", "S-006": "Sai lệch"}}

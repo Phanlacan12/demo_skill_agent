@@ -1,6 +1,7 @@
-# Config của NGƯỜI PHÁT TRIỂN skill đối soát URD ↔ SRS ↔ code.
-# Dùng: skillops --config skillops.yaml <eval|register|promote|all>
-# Chuẩn bị dữ liệu trước: python chuan_bi_du_lieu.py --labels <skill>/eval/labels.json --out data --only-replayable
+# Config của NGƯỜI PHÁT TRIỂN skill đối soát URD ↔ SRS ↔ code, từ v3: agent A2A.
+# Dùng: skillops --config skillops.yaml <eval|register|promote|all|serve>
+# v1, v2 (eval kiểu text, phát lại chay_skill.py): skillops-text.yaml.
+# Từ v4: đầu vào chỉ có SRS + kho mã (cloneUrl + PAT), agent tự clone và chạy graphify.
 # Đường dẫn tương đối tính theo thư mục chứa file này.
 
 mlflow:
@@ -12,42 +13,36 @@ skill:
   alias: prod
 
 agent:
-  # Skill đọc cả SRS và source code nên không chạy qua deepagent "một câu text".
-  # Agent riêng: lớp DoiSoatAgent KẾ THỪA skillops.BaseAgent, file nằm TRONG thư mục
-  # skill (scripts/) nên được đánh version, kiểm digest cùng skill.
+  # File nằm TRONG thư mục skill: đánh version, kiểm digest cùng skill.
   class: scripts/doi_soat_agent.py:DoiSoatAgent
-  # Như skill gốc: CHẠY skill một lần (python chay_skill.py, gọi Claude song song) rồi
-  # EVAL chỉ phát lại kết quả, không gọi LLM.
-  # replay:claude-cli:sonnet  phát lại lần chạy skill bằng Claude Sonnet (claude CLI) của
-  #                           đúng script version này: data/runs/claude-cli-sonnet-<băm>/
-  # offline                   phát lại nhận định có sẵn (data/replay.json), cho CI.
-  # claude-cli:sonnet         gọi Claude ngay trong eval, tuần tự từng yêu cầu (chậm).
-  # Biến riêng DOISOAT_MODEL: .env của repo đặt SKILL_MODEL=offline cho ví dụ khác.
-  model: ${DOISOAT_MODEL:-replay:claude-cli:sonnet}
+  # Model cho eval và serve thử; khi deploy: directLlm của từng lệnh, hoặc model này nếu
+  # file project khai a2a.llm: agent. Biến riêng DOISOAT_MODEL: .env của repo đặt
+  # SKILL_MODEL=offline cho ví dụ khác.
+  model: ${DOISOAT_MODEL:-claude-cli:sonnet}
   options:
-    # Mặc định trỏ vào dữ liệu dự án trên máy (clsp_kiem_dinh/hisl_source), đổi bằng biến môi trường.
-    srs: ${DOISOAT_SRS:-../../../../../hisl_source/ket_qua-DUOC-full/srs.json}
-    src: ${DOISOAT_SRC:-../../../../../hisl_source/source/PM2_VNPTHISL2_CODE}
-    graph: ${DOISOAT_GRAPH:-../../../../../hisl_source/source/graphify_PM2_run3/graphify-out/graph.json}
-    replay: data/replay.json         # chỉ dùng khi model=offline
-    runs_dir: data/runs              # kết quả chay_skill.py, eval replay:<model> đọc từ đây
-    cache_dir: data/.llm_cache       # cache lời gọi Claude: chạy lại không tốn thêm
+    workers: 8               # số yêu cầu đối soát song song trong một lượt
+    extract_workers: 8       # số phần SRS tách song song
+    chunk_chars: 30000       # cỡ mỗi phần SRS gửi AI khi tách (có phan-he: chỉ mục phân hệ đó)
+    cache_dir: .llm_cache    # eval lại cùng skill + dữ liệu không gọi Claude nữa (deploy tự tắt)
     cli_timeout_s: 600
+    graphify: true           # agent tự chạy `graphify update --no-cluster` trên kho của lượt (cần graphifyy)
   output: json
 
 eval:
-  dataset: data/goldset.jsonl
-  input_field: input
-  expected_field: label
+  mode: a2a                  # mỗi mẫu là một lượt A2A thật trên nền tảng giả
+  dataset: data/mau/goldset-a2a.jsonl
+  input_field: command       # lệnh mẫu: srs + kho mã
+  expected_field: expected   # {mã yêu cầu: nhãn chuyên gia} (5 nhãn của goldset)
   scorers:
-    - {type: custom, target: "doisoat_scorers:DungNhan"}          # accuracy
-    - {type: custom, target: "doisoat_scorers:BoLotSaiLech"}      # miss_rate_sai_lech
-    - {type: custom, target: "doisoat_scorers:BoLotKhongDat"}     # miss_rate_khong_dat
-    - {type: custom, target: "doisoat_scorers:BaoOan"}            # false_rejection_rate
-    - {type: custom, target: "doisoat_scorers:ChiPhiPhat"}        # expected_cost (0-10)
-    - {type: custom, target: "doisoat_scorers:DiemAnToan"}        # 1 - expected_cost/10
-    - {type: custom, target: "doisoat_scorers:FileDanChung"}      # file_recall
+    - a2a_result_valid                                              # COMPLETED và đúng ResultDocument
+    - {type: custom, target: "doisoat_scorers:DungNhanA2A"}         # accuracy
+    - {type: custom, target: "doisoat_scorers:BoLotSaiLechA2A"}     # miss_rate_sai_lech
+    - {type: custom, target: "doisoat_scorers:BoLotKhongDatA2A"}    # miss_rate_khong_dat
+    - {type: custom, target: "doisoat_scorers:BaoOanA2A"}           # false_rejection_rate
+    - {type: custom, target: "doisoat_scorers:ChiPhiPhatA2A"}       # expected_cost (0-10)
+    - {type: custom, target: "doisoat_scorers:DiemAnToanA2A"}       # 1 - expected_cost/10
   gate:
+    a2a_result_valid: 1.0
     accuracy: 0.65
     miss_rate_sai_lech: {max: 0.60}
     expected_cost: {max: 2.0}

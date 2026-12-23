@@ -144,3 +144,131 @@ class FileDanChung(Scorer):
         if not gold or not pred:
             return None
         return len(gold & pred) / len(gold)
+
+
+# ---------- eval.mode: a2a (v3 trở đi) ----------
+# Một mẫu = một lượt A2A (nhiều yêu cầu); đáp án {mã yêu cầu: nhãn goldset}. Nhãn của
+# agent lấy từ đầu `reason` của ItemResult ("Mâu thuẫn. ..."), đổi sang bộ nhãn goldset.
+# Điểm của mẫu là trung bình trên các yêu cầu thuộc nhóm của chỉ số; cùng tên metric với
+# bản text nên so được v1, v2 với v3 trên MLflow.
+A2A_LABEL = {
+    "Khớp một phần": "Khớp một phần",  # trước "Khớp": so tiền tố dài trước
+    "Khớp": "Khớp",
+    "Mâu thuẫn": "Sai lệch",
+    "Thiếu": "Chưa làm",
+    "Chưa chấm": "Cần người kiểm tra",
+}
+
+
+def a2a_labels(result) -> dict[str, str]:
+    """{criterionCode: nhãn goldset} của lượt A2A; mục không có nhãn (Chưa xét) bị bỏ."""
+    doc = (result.output or {}).get("result") or {}
+    out = {}
+    for item in doc.get("items") or []:
+        reason = str(item.get("reason") or "")
+        for raw, label in A2A_LABEL.items():
+            if reason.startswith(raw + "."):
+                out[str(item.get("criterionCode"))] = label
+                break
+    return out
+
+
+class _A2A(Scorer):
+    """Phần chung: áp `one(dự đoán, gold)` cho từng yêu cầu của đáp án, lấy trung bình."""
+
+    name = ""
+
+    def one(self, pred: str | None, gold: str) -> float | None:
+        """Điểm một yêu cầu; None: không thuộc nhóm của chỉ số."""
+        raise NotImplementedError
+
+    def score(self, result, case):
+        """Trung bình trên các yêu cầu tính được; không có thì None."""
+        expected = case.expected
+        if isinstance(expected, str):
+            expected = json.loads(expected)
+        if not isinstance(expected, dict):
+            return None
+        pred = a2a_labels(result)
+        values = [
+            v
+            for code, gold in expected.items()
+            if gold in LABELS_5 and (v := self.one(pred.get(code), gold)) is not None
+        ]
+        if not values:
+            return None
+        wrong = sorted(c for c, g in expected.items() if pred.get(c) != g)
+        return Score(
+            sum(values) / len(values), f"lệch nhãn: {', '.join(wrong) or 'không'}"
+        )
+
+
+class DungNhanA2A(_A2A):
+    """accuracy: tỷ lệ yêu cầu có nhãn trùng nhãn chuyên gia."""
+
+    name = "accuracy"
+
+    def one(self, pred, gold):
+        """1 nếu trùng."""
+        return float(pred == gold)
+
+
+class BoLotSaiLechA2A(_A2A):
+    """miss_rate_sai_lech: trên yêu cầu gold Sai lệch, tỷ lệ agent cho qua."""
+
+    name = "miss_rate_sai_lech"
+
+    def one(self, pred, gold):
+        """Chỉ yêu cầu gold Sai lệch."""
+        return float(pred in PASS_LABELS) if gold == "Sai lệch" else None
+
+
+class BoLotKhongDatA2A(_A2A):
+    """miss_rate_khong_dat: như trên, cho cả Sai lệch và Chưa làm."""
+
+    name = "miss_rate_khong_dat"
+
+    def one(self, pred, gold):
+        """Chỉ yêu cầu gold không đạt."""
+        return float(pred in PASS_LABELS) if gold in FAIL_LABELS else None
+
+
+class BaoOanA2A(_A2A):
+    """false_rejection_rate: trên yêu cầu gold Khớp / KMP, tỷ lệ agent báo không đạt."""
+
+    name = "false_rejection_rate"
+
+    def one(self, pred, gold):
+        """Chỉ yêu cầu gold đạt."""
+        return float(pred not in PASS_LABELS) if gold in PASS_LABELS else None
+
+
+class ChiPhiPhatA2A(_A2A):
+    """expected_cost: điểm phạt trung bình (0-10) theo penalty_matrix.json."""
+
+    name = "expected_cost"
+
+    def __init__(
+        self, matrix: str = "data/penalty_matrix.json", name: str | None = None
+    ):
+        """matrix: penalty_matrix.json của skill (tương đối: theo thư mục file này)."""
+        path = Path(matrix)
+        path = path if path.is_absolute() else HERE / path
+        self.matrix = json.loads(path.read_text(encoding="utf-8"))["matrix"]
+        self.name = name or self.name
+
+    def one(self, pred, gold):
+        """Không có nhãn (Chưa xét, lượt lỗi): phạt như agent cho qua (Khớp), vì người
+        dùng không được cảnh báo gì về yêu cầu đó."""
+        row = self.matrix.get(pred) or self.matrix["Khớp"]
+        return float(row.get(gold, 0))
+
+
+class DiemAnToanA2A(ChiPhiPhatA2A):
+    """diem_an_toan = 1 - phạt/10: cao hơn là tốt hơn (compare_metric)."""
+
+    name = "diem_an_toan"
+
+    def one(self, pred, gold):
+        """1 = không bị phạt."""
+        return 1.0 - super().one(pred, gold) / 10.0

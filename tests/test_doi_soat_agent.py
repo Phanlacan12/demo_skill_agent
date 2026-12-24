@@ -32,7 +32,8 @@ DEV = EXAMPLE / "phat-trien-skill"
 SKILL = DEV / "skills/v4/doi-soat-yeu-cau"
 MAU = EXAMPLE / "kiem-thu/mau"
 AGENT = ("doi-soat-yeu-cau", "1.0.3")
-# test không phụ thuộc graphify trên máy: tự quét symbol (ca graphify thật ở dưới, skip nếu thiếu)
+# test không phụ thuộc graphify trên máy: tự quét symbol
+# (ca graphify thật ở dưới, skip nếu thiếu)
 NO_GRAPHIFY = {"graphify": False}
 REPO = {"ho-so": MAU / "code"}
 
@@ -41,7 +42,8 @@ class Harness:
     """Nền tảng giả + agent đối soát v3."""
 
     def __init__(self, llm_factory=None, options=None):
-        """llm_factory: thay cách dựng model của lượt (mặc định: model truyền vào run)."""
+        """llm_factory: thay cách dựng model của lượt
+        (mặc định: model truyền vào run)."""
         opts = NO_GRAPHIFY if options is None else options
         cfg = AgentConfig(cls="scripts/doi_soat_agent.py:DoiSoatAgent", options=opts)
         self.agent = AgentFactory().build(SKILL, cfg, ROOT)
@@ -111,7 +113,8 @@ def harness():
 
 # ---------- card ----------
 def test_card_declaration_is_valid():
-    """a2a/agent-card.yaml đúng schema; đầu vào chỉ có srs (subject) và code (kho, PAT)."""
+    """a2a/agent-card.yaml đúng schema; đầu vào chỉ có srs (subject)
+    và code (kho, PAT)."""
     decl = load_declaration(SKILL)
     assert check_declaration(decl) == []
     params = decl["capabilities"]["extensions"][0]["params"]
@@ -136,7 +139,8 @@ def test_dev_config_is_a2a():
 
 # ---------- một lượt ----------
 def test_srs_json_with_repo(harness):
-    """srs.json + kho mã: đủ 6 yêu cầu, verdict theo nhãn của skill, dẫn chứng file:dòng."""
+    """srs.json + kho mã: đủ 6 yêu cầu, verdict theo nhãn của skill,
+    dẫn chứng file:dòng."""
     llm = fake_llm()
     state, items, cid = harness.run(llm, {"srs": "srs.json"}, REPO)
     assert state == "COMPLETED"
@@ -166,8 +170,9 @@ def test_srs_json_with_repo(harness):
         items["S-005"]["needsHumanDetail"]["suggestion"]
         == "Chuyển kiểm thử phi chức năng"
     )
-    # chấm theo nhóm (batch_size 6): S-001, 002, 003, 006 cùng phân hệ -> 1 lời gọi chấm + 1
-    # lời gọi kiểm tra ngược (S-001 Khớp, S-003 Khớp một phần); S-004 không ứng viên, S-005 [NFR]
+    # chấm theo nhóm (batch_size 6): S-001, 002, 003, 006 cùng phân hệ -> 1 lời gọi
+    # chấm + 1 lời gọi kiểm tra ngược (S-001 Khớp, S-003 Khớp một phần);
+    # S-004 không ứng viên, S-005 [NFR]
     assert llm.stats["calls"] == 2
     xlsx = harness.platform.read(f"{cid}/artifact-1")
     from openpyxl import load_workbook
@@ -178,7 +183,8 @@ def test_srs_json_with_repo(harness):
 
 
 def test_per_requirement_mode_still_works():
-    """batch_size 1: chấm từng yêu cầu như match_code của skill (4 + 2 kiểm tra ngược)."""
+    """batch_size 1: chấm từng yêu cầu như match_code của skill
+    (4 + 2 kiểm tra ngược)."""
     h = Harness(options={"graphify": False, "batch_size": 1})
     try:
         llm = fake_llm()
@@ -202,7 +208,8 @@ def test_srs_md_is_extracted(harness):
 
 
 def test_srs_md_cut_by_phan_he(harness):
-    """Như chạy skill: có phan-he thì chỉ tách yêu cầu trong mục "Phân hệ <tên>" của SRS,
+    """Như chạy skill: có phan-he thì chỉ tách yêu cầu trong mục
+    "Phân hệ <tên>" của SRS,
     gắn module; không thấy mục -> TASK-400 kèm danh sách phân hệ có trong SRS."""
     llm = fake_llm()
     state, items, _ = harness.run(
@@ -221,7 +228,8 @@ def test_srs_md_cut_by_phan_he(harness):
 
 
 def test_limit_error_explains_by_phan_he():
-    """Trần nội bộ của người vận hành (max_requirements): vượt -> TASK-400 kèm số yêu cầu
+    """Trần nội bộ của người vận hành (max_requirements): vượt -> TASK-400
+    kèm số yêu cầu
     từng phân hệ (yêu cầu vẫn gắn phân hệ theo mục SRS) và việc người chạy cần làm."""
     harness = Harness(options={"graphify": False, "max_requirements": 2})
     state, _, cid = harness.run(fake_llm(), {"srs": "srs.md"}, REPO)
@@ -336,7 +344,8 @@ def test_graphify_missing_is_agent_error():
 
 
 def test_module_filter_and_limit(harness):
-    """phan-he chọn đúng phân hệ; lệnh không còn giới hạn số yêu cầu; ma-yeu-cau lạ -> TASK-400."""
+    """phan-he chọn đúng phân hệ; lệnh không còn giới hạn số yêu cầu;
+    ma-yeu-cau lạ -> TASK-400."""
     state, items, _ = harness.run(
         fake_llm(), {"srs": "srs.json"}, REPO, **{"phan-he": "báo cáo"}
     )
@@ -363,7 +372,8 @@ def test_ai_error_of_one_requirement_is_isolated(harness):
 
 
 def test_missing_ai_connection():
-    """Lệnh không có kết nối AI dùng được -> AGT-004 (lỗi của lệnh, không phải agent)."""
+    """Lệnh không có kết nối AI dùng được -> AGT-004
+    (lỗi của lệnh, không phải agent)."""
 
     def no_llm(ctx):
         raise need_ai_key("Lệnh không có directLlm")
@@ -394,7 +404,7 @@ def tools():
     return load_file_module(SKILL / "scripts/chi_muc_code.py")
 
 
-def test_builtin_index_finds_symbols(tmp_path):
+def test_builtin_index_finds_symbols():
     """Tự quét: hàm JS thành node callable, có cạnh contains / calls."""
     graph = tools().build_graph(MAU, [MAU / "code"])
     labels = {n["label"] for n in graph["nodes"] if n["_callable"]}
@@ -467,3 +477,99 @@ def test_a2a_scorers():
     assert sc.DungNhanA2A.name == sc.DungNhan.name == "accuracy"
     cost = sc.ChiPhiPhatA2A().score(result, case).value
     assert cost == pytest.approx((0 + 10 + 0 + 0) / 4)
+
+
+# ---------- chạy được với MỌI model (BE chọn model nào cũng được) ----------
+def verdicts(items):
+    """Kết luận từng yêu cầu (để so hai lượt)."""
+    return {code: (i["verdict"], i.get("redLight", False)) for code, i in items.items()}
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        pytest.param({"sloppy": True}, id="model-au"),
+        pytest.param({"structured": False}, id="khong-structured-output"),
+        pytest.param({"sloppy": True, "structured": False}, id="ca-hai"),
+    ],
+)
+def test_any_model_same_verdicts(harness, variant):
+    """Model trả lệch schema (thiếu section / quote / note, keywords là chuỗi, mã "s1",
+    trạng thái viết thường, số dòng là chuỗi, enum "CRITICAL", một nhóm lỗi IndexError)
+    hoặc không hỗ trợ structured output: lượt vẫn COMPLETED, cùng kết luận với
+    model chuẩn, có đủ ma trận Excel + tóm tắt (lượt ILIS từng sập KeyError
+    'section' ở bước ghi Excel).
+    """
+    state, good, _ = harness.run(fake_llm(), {"srs": "srs.md"}, REPO)
+    assert state == "COMPLETED"
+    state, got, cid = harness.run(fake_llm(**variant), {"srs": "srs.md"}, REPO)
+    assert state == "COMPLETED", harness.platform.read_json(f"{cid}/error.json")
+    assert verdicts(got) == verdicts(good)
+    xlsx = harness.platform.read(f"{cid}/artifact-1")
+    assert xlsx and harness.platform.read(f"{cid}/artifact-2")
+    from openpyxl import load_workbook
+
+    assert load_workbook(BytesIO(xlsx)).sheetnames
+
+
+def test_conform_fills_and_coerces():
+    """chuan_hoa_ai.conform: đủ trường bắt buộc, đúng kiểu,
+    enum lệch -> hợp lệ hoặc rỗng."""
+    ai = load_file_module(SKILL / "scripts/chuan_hoa_ai.py", "chuan_hoa_ai_test")
+    agent = Harness().agent
+    schema = {
+        "type": "object",
+        "properties": {
+            "results": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "srs_id": {"type": "string"},
+                        **agent.ds.CODE_SCHEMA["properties"],
+                    },
+                    "required": ["srs_id", *agent.ds.CODE_SCHEMA["required"]],
+                },
+            }
+        },
+        "required": ["results"],
+    }
+    got = ai.conform(
+        {
+            "results": [
+                {
+                    "srs_id": 7,
+                    "status": "khớp MỘT phần",
+                    "evidence": {"file": "a.js", "line_start": "12", "line_end": 15.0},
+                    "contradictions": [{"severity": "CRITICAL"}, "rác"],
+                },
+                "rác",
+                {"status": "Đạt"},
+            ]
+        },
+        schema,
+    )
+    first, second = got["results"]
+    assert first["srs_id"] == "7" and first["status"] == "Khớp một phần"
+    assert first["evidence"] == [{"file": "a.js", "line_start": 12, "line_end": 15}]
+    assert first["contradictions"] == [
+        {"severity": "critical", "srs_detail": "", "code_behavior": ""}
+    ]
+    assert first["note"] == ""
+    assert (
+        second["status"] == "" and second["evidence"] == [] and second["srs_id"] == ""
+    )
+    assert ai.conform(None, schema) == {"results": []}
+    assert ai.srs_key("s1") == ai.srs_key(" S 001 ") == "S-001"
+    assert ai.json_from_text('ok:\n```json\n{"a": 1}\n```') == {"a": 1}
+    assert ai.json_from_text('trả lời {"a": {"b": 2}} xong') == {"a": {"b": 2}}
+
+
+def test_extract_splits_part_model_cannot_answer(harness):
+    """Model không trả lời nổi một phần SRS (vd giới hạn đầu ra nhỏ,
+    câu trả lời bị cắt):
+    agent chia đôi phần đó rồi tách lại, vẫn đủ yêu cầu và cùng kết luận."""
+    state, good, _ = harness.run(fake_llm(), {"srs": "srs.md"}, REPO)
+    state, got, cid = harness.run(fake_llm(max_doc=600), {"srs": "srs.md"}, REPO)
+    assert state == "COMPLETED", harness.platform.read_json(f"{cid}/error.json")
+    assert verdicts(got) == verdicts(good)

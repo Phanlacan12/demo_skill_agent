@@ -80,6 +80,9 @@ CLI_ISOLATION = [
 ]
 ID_SAFE = re.compile(r"[^\w.\-]")
 RETRIES = 2
+SPLIT_DEPTH = 2  # một phần SRS AI không tách được: chia đôi tối đa 2 lần
+# cách lấy JSON từ model, theo thứ tự ưu tiên (RunLlm tự chuyển khi model không hỗ trợ)
+METHODS = ("json_schema", "function_calling", "text")
 MAX_MISS_SHOWN = 10  # số yêu cầu Thiếu liệt kê trong tóm tắt (Mâu thuẫn: liệt kê hết)
 DEFAULT_LIMIT = 400
 # tệp cần lấy từ kho (mẫu kiểu gitignore): mã nguồn graphify đọc được + tệp giao diện,
@@ -107,6 +110,11 @@ class DoiSoatAgent(BaseAgent):
     def index_tools(self) -> Any:
         """scripts/chi_muc_code.py: chạy graphify, chuẩn hoá graph."""
         return self.load_script("chi_muc_code.py")
+
+    @cached_property
+    def ai(self) -> Any:
+        """scripts/chuan_hoa_ai.py: ép câu trả lời của AI về đúng schema (mọi model)."""
+        return self.load_script("chuan_hoa_ai.py")
 
     @cached_property
     def post(self) -> Any:
@@ -176,7 +184,7 @@ class DoiSoatAgent(BaseAgent):
                     "Kho mã nguồn bắt buộc, cùng phiên bản với SRS.",
                 ),
             )
-        llm = RunLlm(ctx, self.ds.SYSTEM)
+        llm = RunLlm(ctx, self.ds.SYSTEM, self.ai)
 
         # HAI LUỒNG SONG SONG từ đầu lượt:
         #   luồng mã nguồn (nền): clone kho -> graphify -> CodeIndex
@@ -316,11 +324,34 @@ class DoiSoatAgent(BaseAgent):
             for ch in self.ds.chunk_text(body, chunk)
         ]
 
-        def one(task: tuple[str, str]) -> list[dict[str, Any]]:
+        def extract(ch: str, depth: int = 0) -> list[dict[str, Any]]:
+            """Tách một phần; AI không trả lời được (vd model giới hạn đầu ra nhỏ, câu
+            trả lời bị cắt) thì chia đôi phần đó rồi tách lại, tối đa SPLIT_DEPTH lần.
+            """
             llm.stop_if_fatal()
             ctx.check()
+            try:
+                return self.ds.extract_items(llm, ch, "SRS", "S", "", len(ch) + 1, 1)
+            except (AgentError, Canceled):
+                raise
+            except ctx.env.auth_errors:
+                raise
+            except Exception as e:
+                halves = self.ds.chunk_text(ch, len(ch) // 2 + 1)
+                if depth >= SPLIT_DEPTH or len(halves) < 2:
+                    raise
+                log.warning(
+                    "doisoat.extract.split",
+                    "Không tách được một phần SRS, chia nhỏ rồi tách lại",
+                    chars=len(ch),
+                    parts=len(halves),
+                    error_type=type(e).__name__,
+                )
+                return [it for h in halves for it in extract(h, depth + 1)]
+
+        def one(task: tuple[str, str]) -> list[dict[str, Any]]:
             title, ch = task
-            got = self.ds.extract_items(llm, ch, "SRS", "S", "", len(ch) + 1, 1)
+            got = [c for c in (clean_req(it) for it in extract(ch)) if c]
             for it in got:
                 if title:
                     it["module"] = title
@@ -487,6 +518,55 @@ class DoiSoatAgent(BaseAgent):
         with ThreadPoolExecutor(max_workers=workers) as pool:
             return list(pool.map(one, srs))
 
+    def _judge(
+        self,
+        nhom: Any,
+        llm: RunLlm,
+        group: list[dict[str, Any]],
+        idx: Any,
+        glossary: str,
+        ctx: RunContext,
+    ) -> list[dict[str, Any]]:
+        """Chấm một nhóm; nhóm lỗi (AI trả lệch, lỗi sau khi đã thử lại) thì chấm lại TỪNG
+        yêu cầu một; yêu cầu vẫn lỗi -> Chưa chấm (chỉ hỏng yêu cầu đó, không hỏng lượt).
+        """
+        try:
+            return nhom.judge_group(self.ds, llm, group, idx, glossary, ctx.check)
+        except (AgentError, Canceled):
+            raise
+        except ctx.env.auth_errors:
+            raise
+        except Exception as e:
+            log.warning(
+                "doisoat.group.failed",
+                "Không chấm được một nhóm yêu cầu, chấm lại từng yêu cầu",
+                srs_ids=[r["id"] for r in group],
+                error_type=type(e).__name__,
+                where=where(e),
+            )
+        if len(group) == 1:
+            return [not_judged(group[0])]
+        out = []
+        for req in group:
+            llm.stop_if_fatal()
+            ctx.check()
+            try:
+                out += nhom.judge_group(self.ds, llm, [req], idx, glossary, ctx.check)
+            except (AgentError, Canceled):
+                raise
+            except ctx.env.auth_errors:
+                raise
+            except Exception as e:
+                log.warning(
+                    "doisoat.req.failed",
+                    "Không chấm được một yêu cầu",
+                    srs_id=req["id"],
+                    error_type=type(e).__name__,
+                    where=where(e),
+                )
+                out.append(not_judged(req))
+        return out
+
     def _match_groups(
         self,
         ctx: RunContext,
@@ -516,30 +596,7 @@ class DoiSoatAgent(BaseAgent):
         def one(group: list[dict[str, Any]]) -> list[dict[str, Any]]:
             llm.stop_if_fatal()
             ctx.check()
-            try:
-                got = nhom.judge_group(self.ds, llm, group, idx, glossary, ctx.check)
-            except (AgentError, Canceled):
-                raise
-            except ctx.env.auth_errors:
-                raise
-            except Exception as e:  # AI lỗi sau khi đã thử lại: chỉ hỏng nhóm này
-                log.warning(
-                    "doisoat.group.failed",
-                    "Không chấm được một nhóm yêu cầu",
-                    srs_ids=[r["id"] for r in group],
-                    error_type=type(e).__name__,
-                )
-                got = [
-                    {
-                        "srs_id": r["id"],
-                        "status": NONE,
-                        "evidence": [],
-                        "evidence_ok": False,
-                        "note": "AI không trả được kết luận cho yêu cầu này; cần người đối soát.",
-                        "agent_error": True,
-                    }
-                    for r in group
-                ]
+            got = self._judge(nhom, llm, group, idx, glossary, ctx)
             with lock:
                 done[0] += len(group)
                 ctx.progress(
@@ -652,10 +709,15 @@ class RunLlm:
     luồng dừng, rồi ném cho TaskExecutor (AGT-004, AGT-003...).
     """
 
-    def __init__(self, ctx: RunContext, system: str) -> None:
-        """ctx: lượt đang chạy; system: system prompt của skill (doisoat.SYSTEM)."""
+    def __init__(self, ctx: RunContext, system: str, ai: Any = None) -> None:
+        """ctx: lượt đang chạy; system: system prompt của skill (doisoat.SYSTEM);
+        ai: scripts/chuan_hoa_ai.py (conform, json_from_text) để chạy được mọi model."""
         self.ctx = ctx
         self.system = system
+        self.ai = ai
+        # cách lấy JSON, thử lần lượt; model không hỗ trợ cách nào thì chuyển cách sau
+        # (dùng chung cho cả lượt: một lần biết model không hỗ trợ là đủ)
+        self.methods = list(METHODS)
         self.local = threading.local()
         self.lock = threading.Lock()
         self.fatal: BaseException | None = None
@@ -681,14 +743,13 @@ class RunLlm:
     def call(self, user: str, tool: str, schema: dict[str, Any]) -> dict[str, Any]:
         """Một câu hỏi, câu trả lời dict theo `schema`."""
         last: BaseException | None = None
-        for _ in range(RETRIES + 1):
+        attempts = 0
+        while attempts <= RETRIES:
             self.stop_if_fatal()
             self.ctx.check()
+            method = self.methods[0]
             try:
-                runnable = self._model().with_structured_output(
-                    strict_schema(schema, tool), method="json_schema"
-                )
-                data = runnable.invoke([("system", self.system), ("human", user)])
+                data = self._ask(method, user, tool, schema)
             except (AgentError, Canceled) as e:
                 self.fatal = e
                 raise
@@ -697,13 +758,30 @@ class RunLlm:
                 raise
             except Exception as e:  # mạng, quá tải, JSON sai schema: thử lại
                 last = e
+                if unsupported(e) and len(self.methods) > 1:
+                    with (
+                        self.lock
+                    ):  # model không hỗ trợ cách này: đổi cách, không tính lượt
+                        if self.methods and self.methods[0] == method:
+                            self.methods.pop(0)
+                    log.warning(
+                        "doisoat.llm.method",
+                        "Model không hỗ trợ cách lấy JSON này, chuyển cách khác",
+                        method=method,
+                        next=self.methods[0],
+                        error_type=type(e).__name__,
+                    )
+                    continue
+                attempts += 1
                 continue
             if hasattr(data, "model_dump"):
                 data = data.model_dump()
             if isinstance(data, dict):
                 with self.lock:
                     self.calls += 1
-                return data
+                # mọi model: đủ trường bắt buộc, đúng kiểu, enum hợp lệ trước khi dùng
+                return self.ai.conform(data, schema) if self.ai else data
+            attempts += 1
             last = ValueError("AI không trả JSON theo schema")
         with self.lock:
             self.failed += 1
@@ -711,11 +789,72 @@ class RunLlm:
             f"Gọi AI thất bại sau {RETRIES + 1} lần: {type(last).__name__}"
         )
 
+    def _ask(self, method: str, user: str, tool: str, schema: dict[str, Any]) -> Any:
+        """Một lần hỏi theo `method`: json_schema | function_calling (tool use) | text."""
+        messages = [("system", self.system), ("human", user)]
+        if method != "text":
+            runnable = self._model().with_structured_output(
+                strict_schema(schema, tool), method=method
+            )
+            return runnable.invoke(messages)
+        if self.ai is None:
+            raise ValueError("không có bộ đọc JSON cho câu trả lời dạng chữ")
+        ask = (
+            f"{user}\n\nChỉ trả về DUY NHẤT một đối tượng JSON (không giải thích) đúng "
+            f"JSON Schema sau:\n{json.dumps(schema, ensure_ascii=False)}"
+        )
+        reply = self._model().invoke([("system", self.system), ("human", ask)])
+        content = getattr(reply, "content", reply)
+        if isinstance(content, list):  # khối nội dung của Messages API
+            content = "".join(
+                str(b.get("text", "")) if isinstance(b, dict) else str(b)
+                for b in content
+            )
+        return self.ai.json_from_text(content)
+
     def raise_if_all_failed(self) -> None:
         """Có gọi AI mà không lần nào thành công: lỗi của agent, nền tảng thử lại."""
         self.ctx.check()
         if self.failed and not self.calls:
             raise internal("Mọi lời gọi AI đều lỗi", retryable=True)
+
+
+def not_judged(req: dict[str, Any]) -> dict[str, Any]:
+    """Dòng Chưa chấm cho một yêu cầu AI không chấm được."""
+    return {
+        "srs_id": req["id"],
+        "status": NONE,
+        "evidence": [],
+        "evidence_ok": False,
+        "note": "AI không trả được kết luận cho yêu cầu này; cần người đối soát.",
+        "agent_error": True,
+    }
+
+
+def where(e: BaseException) -> str:
+    """Tệp:dòng nơi lỗi xảy ra (khung cuối của traceback) để chẩn đoán qua log."""
+    import traceback
+
+    frames = traceback.extract_tb(e.__traceback__)
+    if not frames:
+        return ""
+    last = frames[-1]
+    return f"{Path(last.filename).name}:{last.lineno} {last.name}: {str(e)[:200]}"
+
+
+def unsupported(e: BaseException) -> bool:
+    """Lỗi vì model / nhà cung cấp không hỗ trợ cách lấy JSON (không phải lỗi tạm thời):
+    chưa hiện thực, hoặc Messages API trả 400 cho output_config / tool."""
+    if isinstance(e, (NotImplementedError, TypeError)):
+        return True
+    status = getattr(e, "status_code", None) or getattr(
+        getattr(e, "response", None), "status_code", None
+    )
+    text = str(e).lower()
+    return status == 400 and any(
+        k in text
+        for k in ("output_config", "json_schema", "output_format", "tool", "schema")
+    )
 
 
 def own_llm(llm: Any) -> Any:
@@ -841,21 +980,41 @@ def json_items(path: Path, prefix: str) -> list[dict[str, Any]]:
         if rid in seen:
             continue
         seen.add(rid)
-        title = str(raw.get("title") or "")
-        items.append(
-            {
-                **raw,
-                "id": rid,
-                "ref": str(raw.get("ref") or ""),
-                "title": title,
-                "description": str(raw.get("description") or raw.get("quote") or title),
-                "section": str(raw.get("section") or ""),
-                "quote": str(raw.get("quote") or ""),
-                "keywords": [str(k) for k in raw.get("keywords") or []],
-                "quote_ok": bool(raw.get("quote_ok", False)),
-            }
-        )
+        item = clean_req({**raw, "id": rid})
+        if item is not None:
+            items.append(item)
     return items
+
+
+def clean_req(raw: Any) -> dict[str, Any] | None:
+    """Một yêu cầu đủ trường, đúng kiểu (srs.json, hoặc AI tách ra: model nào cũng có thể
+    bỏ trường / trả sai kiểu); không có cả tên lẫn mô tả -> None (bỏ)."""
+    if not isinstance(raw, dict):
+        return None
+
+    def text(key: str) -> str:
+        value = raw.get(key)
+        return "" if value is None else str(value).strip()
+
+    title, desc, quote = text("title"), text("description"), text("quote")
+    if not (title or desc or quote):
+        return None
+    words = raw.get("keywords") or []
+    if isinstance(words, str):  # "a, b" thay vì ["a", "b"]
+        words = re.split(r"[,;\n]", words)
+    if not isinstance(words, list):
+        words = [words]
+    return {
+        **raw,
+        "id": text("id"),
+        "ref": text("ref"),
+        "title": title or (desc or quote)[:120],
+        "description": desc or quote or title,
+        "section": text("section"),
+        "quote": quote,
+        "keywords": [str(k).strip() for k in words if str(k or "").strip()],
+        "quote_ok": bool(raw.get("quote_ok", False)),
+    }
 
 
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")

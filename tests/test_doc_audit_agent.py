@@ -12,9 +12,9 @@ from collections import Counter
 
 import httpx
 import pytest
-import yaml
 from conftest import ROOT
 from fake_doc_llm import fake_llm
+from fakes import card_gaps, finish
 
 from skillops.a2a.card import AgentCard, check_declaration, load_declaration
 from skillops.a2a.core import A2ACore
@@ -83,11 +83,7 @@ class Harness:
     def run(self, llm, inputs, edit=None, **options):
         """Chạy trọn một lượt; trả (callback cuối, items theo mã, command id)."""
         tid, cid = self.send(llm, inputs, edit, **options)
-        final = self.platform.wait_final(tid, 60)
-        result = self.platform.read_json(f"{cid}/result")
-        if result is not None:
-            assert ContractSchema().errors("ResultDocument", result) == []
-        items = {i["criterionCode"]: i for i in (result or {}).get("items", [])}
+        final, items = finish(self.platform, tid, cid)
         return final, items, cid
 
     def error(self, cid):
@@ -125,10 +121,7 @@ def test_card_declaration_is_valid():
     """
     decl = load_declaration(SKILL)
     assert check_declaration(decl) == []
-    sample = yaml.safe_load(
-        (ROOT / "template_a2a/agent-urd-sample/agent-card.yaml").read_text()
-    )
-    missing = paths(sample) - paths(decl)
+    missing = card_gaps(decl)
     # agent không nhận mã nguồn (ô repo), không có tuỳ chọn kiểu enum (options[].values)
     skipped = ("/inputs[]/repo", "/options[]/values")
     assert {m for m in missing if not any(s in m for s in skipped)} == set()
@@ -141,16 +134,6 @@ def test_card_declaration_is_valid():
         "sizing",
         "waivers",
     ]
-
-
-def paths(node, at=""):
-    """Mọi đường dẫn khoá trong một tài liệu YAML."""
-    if isinstance(node, list):
-        return {p for value in node for p in paths(value, f"{at}[]")}
-    if not isinstance(node, dict):
-        return set()
-    found = {f"{at}/{key}" for key in node}
-    return found.union(*(paths(v, f"{at}/{k}") for k, v in node.items()))
 
 
 def test_predict_is_not_supported(harness):

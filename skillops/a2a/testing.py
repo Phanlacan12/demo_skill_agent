@@ -27,6 +27,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tarfile
 import threading
 import time
@@ -362,3 +363,105 @@ class FakePlatform:
                     return update
             time.sleep(0.05)
         raise TimeoutError(f"Task {task_id} chưa kết thúc sau {timeout:g}s")
+
+
+def message_text(content: Any) -> str:
+    """Văn bản của `content` (chuỗi hoặc danh sách khối) trong Messages API."""
+    if isinstance(content, str):
+        return content
+    return "".join(b.get("text", "") for b in content if isinstance(b, dict))
+
+
+class FakeMessagesApi:
+    """Anthropic Messages API giả (B5 `anthropic_api`): POST /v1/messages, 127.0.0.1.
+
+    Lớp con hiện thực `reply(body)`: văn bản trả lời cho thân lời gọi. Thiếu
+    `x-api-key` hoặc khoá bắt đầu bằng `sai` -> 401; khoá `sk-cham-<giây>` -> mỗi lời
+    gọi mất chừng đó giây (còn lại: `delay`). `requests` giữ khoá, header
+    authorization và thân đã nhận; `max_active` là số lời gọi đồng thời cao nhất.
+    """
+
+    def __init__(self, port: int = 0, delay: float = 0) -> None:
+        """port 0: cổng ngẫu nhiên."""
+        self.delay = delay
+        self.requests: list[dict[str, Any]] = []
+        self.active = 0
+        self.max_active = 0
+        self.lock = threading.Lock()
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def reply(self, body: dict[str, Any]) -> str:
+        """Văn bản trả lời cho một lời gọi; lớp con hiện thực."""
+        raise NotImplementedError(f"{type(self).__name__} phải hiện thực reply")
+
+    def start(self) -> "FakeMessagesApi":
+        """Chạy nền."""
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def set_delay(self, seconds: float) -> None:
+        """Đổi độ trễ của các lời gọi sau (bộ kiểm hợp đồng cần task đang chạy)."""
+        self.delay = seconds
+
+    def close(self) -> None:
+        """Tắt server."""
+        self.server.shutdown()
+        self.server.server_close()
+
+    def answer(self, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
+        """(mã HTTP, thân) như Messages API."""
+        key = headers.get("x-api-key", "")  # hợp đồng B5: khoá chỉ ở x-api-key
+        seen = {"key": key, "authorization": headers.get("authorization")}
+        with self.lock:
+            self.requests.append({**seen, "body": body})
+        if not key or key.startswith("sai"):
+            error = {"type": "authentication_error", "message": "invalid x-api-key"}
+            return 401, {"type": "error", "error": error}
+        with self.lock:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        try:
+            text = self.reply(body)
+            slow = re.match(r"sk-cham-([\d.]+)", key)
+            time.sleep(float(slow.group(1)) if slow else self.delay)
+        finally:
+            with self.lock:
+                self.active -= 1
+        prompt = "".join(message_text(m["content"]) for m in body["messages"])
+        return 200, {
+            "id": f"msg_{uuid.uuid4().hex[:12]}",
+            "type": "message",
+            "role": "assistant",
+            "model": body["model"],
+            "content": [{"type": "text", "text": text}],
+            "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "usage": {"input_tokens": len(prompt) // 4, "output_tokens": 100},
+        }
+
+    def _handler(self) -> type[BaseHTTPRequestHandler]:
+        """Handler gắn với server này."""
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            """POST /v1/messages."""
+
+            def serve(self) -> None:
+                """Đọc thân, trả JSON."""
+                size = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(size))
+                headers = {k.lower(): v for k, v in self.headers.items()}
+                status, data = fake.answer(headers, body)
+                raw = json.dumps(data, ensure_ascii=False).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *args: Any) -> None:
+                """Không in log."""
+
+        setattr(Handler, "do_POST", Handler.serve)
+        return Handler

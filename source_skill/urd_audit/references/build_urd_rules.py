@@ -4,12 +4,14 @@ Usage:
     python build_urd_rules.py <Checklist_tham_dinh_URD_SRS_PRD.xlsx> [output.json]
 
 Nội dung, hướng dẫn, mức độ, áp dụng: đọc nguyên văn từ sheet "URD".
-check_type, cross_docs, external_docs, section_ref, heading_hints, red_flags: bổ sung trong OVERRIDES.
+check_type, cross_docs, external_docs, section_ref, heading_hints, red_flags: bổ sung
+trong OVERRIDES.
 
 Phạm vi skill: chỉ nạp URD (bắt buộc) và SRS (đối chiếu).
   cross_docs    = tài liệu skill nạp để đối chiếu (chỉ "SRS").
-  external_docs = tài liệu checklist yêu cầu nhưng skill KHÔNG nạp (STRATEGY, PRD, URD_prev):
-                  agent chấm phần kiểm được trong URD, phần còn lại để người thẩm định đối chiếu.
+  external_docs = tài liệu checklist yêu cầu nhưng skill KHÔNG nạp (STRATEGY, PRD,
+                  URD_prev): agent chấm phần kiểm được trong URD, phần còn lại để
+                  người thẩm định đối chiếu.
 """
 
 import json
@@ -20,10 +22,11 @@ import openpyxl
 
 SHEET = "URD"
 
-# Vị trí tìm bằng chứng trong URD (theo cấu trúc BM_URD: Tổng quan / Tổng quan hệ thống / Quy trình nghiệp vụ /
-# Yêu cầu chức năng / Yêu cầu phi chức năng / Tiêu chuẩn nghiệm thu).
-# cross_docs: tài liệu skill nạp kèm để đối chiếu (chỉ SRS).
-# external_docs: tài liệu ngoài phạm vi skill: STRATEGY = chiến lược sản phẩm, PRD, URD_prev = URD phiên bản trước.
+# Vị trí tìm bằng chứng trong URD (theo cấu trúc BM_URD: Tổng quan / Tổng quan hệ thống
+# / Quy trình nghiệp vụ / Yêu cầu chức năng / Yêu cầu phi chức năng / Tiêu chuẩn nghiệm
+# thu). cross_docs: tài liệu skill nạp kèm để đối chiếu (chỉ SRS).
+# external_docs: tài liệu ngoài phạm vi skill: STRATEGY = chiến lược sản phẩm, PRD,
+# URD_prev = URD phiên bản trước.
 FR = ["yêu cầu chức năng"]
 NFR = ["phi chức năng"]
 SIGN = ["soạn thảo", "xem xét", "thẩm định", "phê chuẩn"]
@@ -359,7 +362,8 @@ OVERRIDES = {
         heading_hints=NFR + ["giao tiếp"],
         red_flags=[],
     ),
-    # --- G. Đối chiếu tài liệu chiến lược (ngoài phạm vi skill: chấm phần có trong URD, còn lại người thẩm định đối chiếu) ---
+    # --- G. Đối chiếu tài liệu chiến lược (ngoài phạm vi skill: chấm phần có trong URD,
+    # còn lại người thẩm định đối chiếu) ---
     "URD-G01": dict(
         check_type="external_doc",
         section_ref="Tài liệu chiến lược (bảng ký, hiệu lực, lộ trình)",
@@ -419,7 +423,8 @@ OVERRIDES = {
 }
 
 # scope: nơi bước 1 lấy bằng chứng.
-#   front_matter = phần trước heading cấp 1 đầu tiên (bìa, bảng ký, lịch sử thay đổi, mục lục) + header/footer
+#   front_matter = phần trước heading cấp 1 đầu tiên (bìa, bảng ký, lịch sử thay đổi,
+#                  mục lục) + header/footer
 #   document     = quét toàn văn (heading list, chú thích hình/bảng, red flags)
 #   section      = text dưới heading khớp heading_hints
 SCOPE_FRONT = {
@@ -456,26 +461,47 @@ def _scope(rule_id: str) -> str:
 
 HEADER = {
     "document_type": "URD",
-    "template_ref": "Biểu mẫu BM_URD hiện hành của công ty (chưa có file mẫu; section_ref theo cấu trúc chương URD thường gặp)",
+    "template_ref": (
+        "Biểu mẫu BM_URD hiện hành của công ty (chưa có file mẫu; section_ref "
+        "theo cấu trúc chương URD thường gặp)"
+    ),
     "checklist_ref": "Checklist_tham_dinh_URD_SRS_PRD v1.0.xlsx (sheet URD)",
     "input_docs": {
         "required": ["URD"],
         "cross_check": ["SRS"],
         "external": ["STRATEGY", "PRD", "URD_prev"],
-        "note": "Skill chỉ nạp URD và SRS. Tài liệu chiến lược (nhóm G), PRD (E13) và URD bản trước (E11, E14) nằm ngoài phạm vi: agent chấm phần kiểm được trong URD, phần cần đối chiếu tài liệu đó ghi 'Cần người kiểm tra' để người thẩm định xác nhận.",
+        "note": (
+            "Skill chỉ nạp URD và SRS. Tài liệu chiến lược (nhóm G), PRD (E13) và "
+            "URD bản trước (E11, E14) nằm ngoài phạm vi: agent chấm phần kiểm "
+            "được trong URD, phần cần đối chiếu tài liệu đó ghi 'Cần người kiểm "
+            "tra' để người thẩm định xác nhận."
+        ),
     },
     "product_types": ["Mới", "Nâng cấp"],
-    "applies_to_rule": "'Tất cả' và 'Mới, Nâng cấp' áp dụng cho cả SPDV mới và nâng cấp; 'Nâng cấp' chỉ áp dụng khi SPDV nâng cấp, SPDV mới → N/A kèm lý do.",
+    "applies_to_rule": (
+        "'Tất cả' và 'Mới, Nâng cấp' áp dụng cho cả SPDV mới và nâng cấp; 'Nâng "
+        "cấp' chỉ áp dụng khi SPDV nâng cấp, SPDV mới → N/A kèm lý do."
+    ),
     "levels": {
-        "Chính": "Thiếu hoặc sai nội dung cốt lõi, sai biểu mẫu, không truy vết được, số liệu mâu thuẫn, sao chép sản phẩm khác, URD không đáp ứng tính năng trong tài liệu chiến lược; phải sửa trước khi phê duyệt.",
+        "Chính": (
+            "Thiếu hoặc sai nội dung cốt lõi, sai biểu mẫu, không truy vết được, "
+            "số liệu mâu thuẫn, sao chép sản phẩm khác, URD không đáp ứng tính "
+            "năng trong tài liệu chiến lược; phải sửa trước khi phê duyệt."
+        ),
         "Phụ": "Lỗi hình thức, trình bày, chính tả; sửa trong lần cập nhật tài liệu.",
     },
     "verdicts": ["Đạt", "Không đạt", "N/A", "Cần người kiểm tra"],
     "verdict_rules": {
         "Đạt": "Ghi vị trí bằng chứng (mục, trang, mã yêu cầu).",
         "Không đạt": "Ghi vị trí và yêu cầu chỉnh sửa cụ thể.",
-        "N/A": "Ghi lý do (vd tiêu chí 'Nâng cấp' với SPDV mới, mục 'nếu có' không áp dụng).",
-        "Cần người kiểm tra": "Ghi nội dung cần xác nhận (vd thiếu tài liệu đối chiếu, cần công cụ ngoài).",
+        "N/A": (
+            "Ghi lý do (vd tiêu chí 'Nâng cấp' với SPDV mới, mục 'nếu có' không "
+            "áp dụng)."
+        ),
+        "Cần người kiểm tra": (
+            "Ghi nội dung cần xác nhận (vd thiếu tài liệu đối chiếu, cần công cụ "
+            "ngoài)."
+        ),
     },
     "conclusion_rules": [
         {"if": "còn tiêu chí chưa đánh giá", "then": "CHƯA HOÀN THÀNH"},
@@ -486,17 +512,31 @@ HEADER = {
     "pass_rate": "Đạt / (Đạt + Không đạt), không tính N/A",
     "legal_refs": [
         "QĐ 226/VNPT-IT-CLGSP ngày 05/7/2018 (quản lý số hiệu phiên bản phần mềm)",
-        "QĐ 910/QĐ-VNPT IT-CLGSP ngày 11/6/2026 (Quy trình phát triển phần mềm DevSecOps, AI-First)",
-        "QĐ 1096/QĐ-VNPT IT-CLGSP ngày 10/7/2026 (Quy trình Kiểm định SPPM lần 4, mục 1.3.5)",
+        "QĐ 910/QĐ-VNPT IT-CLGSP ngày 11/6/2026 (Quy trình phát triển phần mềm "
+        "DevSecOps, AI-First)",
+        "QĐ 1096/QĐ-VNPT IT-CLGSP ngày 10/7/2026 (Quy trình Kiểm định SPPM lần 4, "
+        "mục 1.3.5)",
         "CV 332/CV-CLGSP ngày 22/12/2023 (kịch bản đánh giá SLA)",
     ],
     "check_types": {
         "doc_structure": "Kiểm tra cấu trúc, đánh số, mục lục trong chính URD.",
         "doc_content": "Kiểm tra nội dung có mặt và đủ trong chính URD.",
-        "cross_doc": "Phải đối chiếu với SRS (cross_docs); không nạp SRS → không được Đạt.",
-        "external_doc": "Cần tài liệu ngoài phạm vi skill (external_docs: STRATEGY, PRD, URD_prev): chấm phần có trong URD, URD sai → Không đạt, còn lại → Cần người kiểm tra; không bao giờ Đạt.",
-        "conditional": "Chỉ áp dụng khi điều kiện đúng (nâng cấp, 'nếu có'); không áp dụng → N/A kèm lý do. Có external_docs thì áp thêm quy tắc external_doc.",
-        "tool": "Kiểm bằng công cụ chạy ở bước 0 (A14: spellcheck.py — spylls + hunspell-vi + en_US); agent lọc báo nhầm và kết luận.",
+        "cross_doc": (
+            "Phải đối chiếu với SRS (cross_docs); không nạp SRS → không được Đạt."
+        ),
+        "external_doc": (
+            "Cần tài liệu ngoài phạm vi skill (external_docs: STRATEGY, PRD, "
+            "URD_prev): chấm phần có trong URD, URD sai → Không đạt, còn lại → "
+            "Cần người kiểm tra; không bao giờ Đạt."
+        ),
+        "conditional": (
+            "Chỉ áp dụng khi điều kiện đúng (nâng cấp, 'nếu có'); không áp dụng → "
+            "N/A kèm lý do. Có external_docs thì áp thêm quy tắc external_doc."
+        ),
+        "tool": (
+            "Kiểm bằng công cụ chạy ở bước 0 (A14: spellcheck.py — spylls + "
+            "hunspell-vi + en_US); agent lọc báo nhầm và kết luận."
+        ),
         "external_info": "Cần thông tin ngoài tài liệu (vd hiệu lực văn bản pháp lý).",
     },
 }

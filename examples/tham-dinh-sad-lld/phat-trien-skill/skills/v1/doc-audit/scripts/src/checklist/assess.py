@@ -11,6 +11,8 @@ Các ràng buộc chống hallucination (code áp dụng, không tin LLM):
 
 from __future__ import annotations
 
+from typing import Literal
+
 from src.checklist.evidence import FIGURE_LOCATION_TAG, MAX_QUOTE_CHARS, DocIndex
 from src.checklist.models import Criterion
 from src.schemas.audit import (
@@ -25,6 +27,7 @@ from src.schemas.audit import (
     CriterionResult,
     Evidence,
     EvidenceDraft,
+    SourceDoc,
     Status,
 )
 
@@ -37,7 +40,7 @@ def make_result(
     c: Criterion,
     status: Status,
     *,
-    method: str,
+    method: Literal["deterministic", "llm"],
     observed: str = "",
     reason: str = "",
     evidence: list[Evidence] | None = None,
@@ -92,8 +95,8 @@ def finalize(
 
     results = []
     for c in criteria:
-        a = answers.get(c.id)
-        if a is None:
+        answer = answers.get(c.id)
+        if answer is None:
             results.append(
                 make_result(
                     c,
@@ -104,11 +107,11 @@ def finalize(
                 )
             )
         else:
-            results.append(_check(c, a, indexes))
+            results.append(_check(c, answer, indexes))
     return results, dropped
 
 
-def _docs_of(c: Criterion) -> list[str]:
+def _docs_of(c: Criterion) -> list[SourceDoc]:
     return list(c.compare) if c.document == "cross" else [c.document]
 
 
@@ -116,7 +119,7 @@ def _verify(
     draft: EvidenceDraft, c: Criterion, indexes: dict[str, DocIndex]
 ) -> Evidence:
     quote = draft.quote.strip()[:MAX_QUOTE_CHARS]
-    candidates = [draft.document] if draft.document else _docs_of(c)
+    candidates: list[SourceDoc] = [draft.document] if draft.document else _docs_of(c)
     for doc in candidates:
         idx = indexes.get(doc)
         if idx and (loc := idx.locate(quote)):

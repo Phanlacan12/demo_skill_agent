@@ -83,18 +83,21 @@ def main(argv=None) -> int:
     labels = (
         yaml.safe_load(args.labels.read_text(encoding="utf-8")) if args.labels else {}
     )
+    routed = tree.render(s.max_doc_chars)[1] != []
+    route_items = {
+        cid: [
+            {"path": index.units[i].path, "score": round(r.scores.get(i, 0.0), 2)}
+            for i in r.units
+        ]
+        for cid, r in routes.items()
+    }
+    rc = recall(index, routes, labels) if labels else None
     result = {
         "document": str(args.doc),
         "sections": index.n,
-        "routed": tree.render(s.max_doc_chars)[1] != [],
-        "routes": {
-            cid: [
-                {"path": index.units[i].path, "score": round(r.scores.get(i, 0.0), 2)}
-                for i in r.units
-            ]
-            for cid, r in routes.items()
-        },
-        "recall": recall(index, routes, labels) if labels else None,
+        "routed": routed,
+        "routes": route_items,
+        "recall": rc,
     }
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -103,15 +106,15 @@ def main(argv=None) -> int:
         f"{args.doc}: {index.n} section; "
         + (
             "vượt giới hạn -> sẽ định tuyến"
-            if result["routed"]
+            if routed
             else "vừa giới hạn -> gửi nguyên văn"
         )
     )
-    for cid, items in result["routes"].items():
+    for cid, items in route_items.items():
         print(f"\n{cid}  ({routes[cid].chars:,} ký tự)")
         for it in items:
             print(f"  {it['score']:>6}  {it['path']}")
-    if rc := result["recall"]:
+    if rc:
         print(
             f"\nRecall trung bình: {rc['mean_recall']:.0%}"
             if rc["mean_recall"] is not None

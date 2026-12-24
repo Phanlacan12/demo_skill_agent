@@ -261,6 +261,4 @@ def test_file_log_never_colored(tmp_path, monkeypatch):
 )
 def test_token_counts_are_not_redacted(key, hidden):
     """Che khóa bí mật (token, api_token) nhưng giữ số đếm token của LLM."""
-    from skillops.utils.log import BaseFormatter
-
     assert (BaseFormatter.redact({key: 5})[key] == "***") is hidden

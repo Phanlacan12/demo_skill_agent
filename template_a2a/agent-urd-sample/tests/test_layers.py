@@ -1,10 +1,12 @@
-"""Luật phụ thuộc giữa các lớp (chỉ hướng vào trong) + nghiệp vụ thuần chạy không cần HTTP."""
+"""Luật phụ thuộc giữa các lớp (chỉ hướng vào trong) + nghiệp vụ thuần chạy không cần
+HTTP."""
 
 from __future__ import annotations
 
 import ast
 from pathlib import Path
 
+from moi_truong_agent import nap_app
 from urd_agent.domain import Document, Masker, Template, judge
 
 PKG = Path(__file__).resolve().parents[1] / "urd_agent"
@@ -70,7 +72,7 @@ def test_domain_judges_without_io():
 
 
 def test_card_yaml_matches_template():
-    import app
+    app = nap_app()
 
     tpl = app.load_yaml("bieu-mau-urd.yaml")
     decl = app.CARD.params["declaration"]

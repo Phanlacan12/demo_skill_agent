@@ -55,7 +55,8 @@ def _rules():
 
 
 def gate1(output_dir: str) -> bool:
-    """Gate 1: urd_context.json sau bước 1 (phân tích cấu trúc + gom bằng chứng đối chiếu)."""
+    """Gate 1: urd_context.json sau bước 1 (phân tích cấu trúc + gom bằng chứng đối
+    chiếu)."""
     try:
         ctx = _load(Path(output_dir) / "urd_context.json")
     except Exception as e:
@@ -86,7 +87,8 @@ def gate1(output_dir: str) -> bool:
         ("V1.1", "valid JSON", True),
         (
             "V1.2",
-            f"total_rules={ctx.get('total_rules')}=={len(rules)} và rules[]={len(ctx_rules)}",
+            f"total_rules={ctx.get('total_rules')}=={len(rules)} và "
+            f"rules[]={len(ctx_rules)}",
             ctx.get("total_rules") == len(rules) == len(ctx_rules),
         ),
         ("V1.3", "rule_id khớp rules file", ids == expected_ids),
@@ -103,7 +105,8 @@ def gate1(output_dir: str) -> bool:
         ),
         (
             "V1.7",
-            f"rule scope=section map heading {len(mapped)}/{len(section_rules)}>={need_mapped}",
+            "rule scope=section map heading "
+            f"{len(mapped)}/{len(section_rules)}>={need_mapped}",
             len(mapped) >= need_mapped,
         ),
         (
@@ -122,12 +125,14 @@ def gate1(output_dir: str) -> bool:
         ),
         (
             "V1.10",
-            "cross_evidence đủ cho tài liệu có nạp, missing_docs cho tài liệu không nạp",
+            "cross_evidence đủ cho tài liệu có nạp, missing_docs cho tài liệu "
+            "không nạp",
             all(cross_ok(r) for r in ctx_rules),
         ),
         (
             "V1.11",
-            "trace có urd_req_ids, goal_ids, process_step_ids (và srs_coverage nếu nạp SRS)",
+            "trace có urd_req_ids, goal_ids, process_step_ids (và srs_coverage "
+            "nếu nạp SRS)",
             all(
                 isinstance(ctx.get("trace", {}).get(k), list)
                 for k in ("urd_req_ids", "goal_ids", "process_step_ids")
@@ -139,7 +144,8 @@ def gate1(output_dir: str) -> bool:
         ),
         (
             "V1.12",
-            "đã chạy spellcheck.py (có spellcheck.json) và section_text URD-A14 có '[Công cụ chính tả]'",
+            "đã chạy spellcheck.py (có spellcheck.json) và section_text URD-A14 "
+            "có '[Công cụ chính tả]'",
             (Path(output_dir) / "spellcheck.json").exists()
             and "[Công cụ chính tả]"
             in next(
@@ -183,7 +189,9 @@ def gate2(output_dir: str) -> bool:
 
     rmap = {r["rule_id"]: r for r in ctx["rules"]}
     is_new = ctx.get("product_type") == "Mới"
-    s = lambda v: str(v or "").strip()
+
+    def s(v):
+        return str(v or "").strip()
 
     def fails(cond):
         return [i.get("rule_id") for i in resp if not cond(i)]
@@ -224,7 +232,8 @@ def gate2(output_dir: str) -> bool:
         ),
         (
             "V2.11",
-            "thiếu SRS (missing_docs) hoặc cần tài liệu ngoài phạm vi (external_docs) → không được Đạt",
+            "thiếu SRS (missing_docs) hoặc cần tài liệu ngoài phạm vi "
+            "(external_docs) → không được Đạt",
             lambda i: not (
                 rmap.get(i.get("rule_id"), {}).get("missing_docs")
                 or rmap.get(i.get("rule_id"), {}).get("external_docs")

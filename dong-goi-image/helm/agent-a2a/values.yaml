@@ -1,0 +1,102 @@
+# Giá trị mặc định: agent doi-soat-yeu-cau. Cài:
+#   helm upgrade --install doi-soat-yeu-cau dong-goi-image/helm/agent-a2a \
+#     -n agent-doi-soat-yeu-cau --create-namespace \
+#     --set ingress.host=<host BE gọi> --set secrets.a2aApiKey=$DOISOAT_A2A_KEY \
+#     --set-file secrets.agentLlmPem=examples/doi-soat-yeu-cau/trien-khai/agent-llm.pem
+# Agent khác: -f dong-goi-image/helm/values-doc-audit.yaml (hoặc values-urd-audit.yaml).
+
+# Định danh BE thấy. PHẢI khớp image (agents/<skill>.yaml lúc build): dùng cho đường dẫn Ingress
+# <publicUrl>/<code>/<version>/ và kiểm tra (helm test).
+agent:
+  code: doi-soat-yeu-cau
+  version: 1.0.4
+
+image:
+  repository: ghcr.io/phanlacan12/doi-soat-yeu-cau
+  tag: 1.0.4-v16                # <agentVersion>-v<bản MLflow>, build.sh in tên
+  pullPolicy: IfNotPresent
+
+# Image public: để trống. Image private trên ghcr.io: tạo Secret docker-registry rồi ghi tên vào đây.
+imagePullSecrets: []
+#  - name: ghcr-pull
+
+# Gốc địa chỉ BE gọi, KHÔNG kèm /<code>/<version>. Card công bố <publicUrl>/<code>/<version>/a2a.
+# Trống: https://<ingress.host>.
+publicUrl: ""
+
+# AI của mỗi lượt.
+#   direct (mặc định): BE gửi API key trong directLlm.credential của từng lệnh, mã hoá bằng khoá công
+#     khai trong card; agent mở bằng agent-llm.pem. providerType claude_cli -> `claude -p` chỉ nhận
+#     ANTHROPIC_API_KEY của lệnh đó; anthropic_api -> gọi thẳng Messages API. Pod KHÔNG giữ khoá AI.
+#   agent: model đã eval của skill, khoá cố định secrets.anthropicApiKey của Pod.
+llm:
+  mode: direct
+
+logFormat: json
+logLevel: INFO
+
+secrets:
+  # true: chart tạo Secret từ các giá trị dưới (truyền bằng --set / --set-file, đừng ghi vào file commit).
+  # false: dùng Secret có sẵn tên existingSecret, gồm các khoá ANTHROPIC_API_KEY, A2A_API_KEY,
+  #        A2A_API_KEY_OLD (tuỳ chọn), agent-llm.pem.
+  create: true
+  existingSecret: ""
+  anthropicApiKey: ""           # CHỈ khi llm.mode=agent; direct: bỏ trống, khoá AI đến từ BE
+  a2aApiKey: ""                 # X-API-Key BE gửi (>= 32 ký tự): đúng khoá BE đang dùng với agent này
+  a2aApiKeyOld: ""              # khoá đang xoay (tuỳ chọn)
+  agentLlmPem: ""               # --set-file: pem đang dùng của agent -> keyId, card không đổi
+
+# Không gian tạm (doi-soat clone kho mã + graphify). Ổ ĐĨA, không tmpfs; xoá sau mỗi lượt.
+# 20Gi cho tối đa 2 lượt cùng lúc (max_active_tasks trong image): lượt đầu luôn có ~20 GB; lượt thứ hai
+# chỉ được nhận khi lượt đang chạy còn để lại >= minFreeGb. minFreeGb phải NHỎ hơn size, bằng hoặc lớn
+# hơn thì agent từ chối mọi lượt (-32005).
+workspace:
+  enabled: true
+  minFreeGb: 8                  # dưới mức này agent từ chối lượt mới (-32005)
+  persistence:
+    size: 20Gi
+    storageClass: ""            # trống: storage class mặc định của cluster
+    existingClaim: ""
+
+resources:
+  requests: {cpu: "2", memory: 1Gi}
+  limits: {memory: 8Gi}
+
+# Một lượt thật có thể vài chục phút: preStop chờ hết task (agent tự callback kết quả về BE)
+terminationGracePeriodSeconds: 3600
+
+service:
+  # ClusterIP: BE gọi qua Ingress. NodePort: BE gọi thẳng http://<IP node>:<nodePort>/<code>/<version>/
+  # (đặt publicUrl=http://<IP node>:<nodePort>, ingress.enabled=false); agent tự nhận tiền tố.
+  type: ClusterIP
+  port: 8080
+  nodePort: null                # 30000-32767; null: k8s tự chọn
+
+ingress:
+  enabled: true
+  className: nginx
+  host: agents.example.vn
+  tls:
+    enabled: true
+    secretName: agents-tls
+  annotations: {}               # thêm annotation riêng của cluster (cert-manager, ...)
+
+# helm test: chạy kiem_ket_noi.py nhanh từ một Pod trong namespace, qua đúng địa chỉ BE gọi (Ingress).
+tests:
+  enabled: true
+
+# Tên máy chủ trong URL BE gửi (tải tệp, ghi kết quả, callback) mà DNS của cluster không biết, vd BE
+# công bố http://agent-review.ktht-ai.local (chỉ có trong /etc/hosts của người dùng). Ghi vào /etc/hosts
+# của Pod; thiếu thì lượt hỏng ngay AGT-001 ConnectError "Name or service not known".
+hostAliases: []
+#  - ip: 10.171.132.139
+#    hostnames: [agent-review.ktht-ai.local]
+
+podAnnotations: {}
+# Chỗ chạy: áp cho cả Pod agent lẫn Pod helm test. Vd ghim vào vài node:
+#   affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0]
+#     .matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [worker-09, ...]}]
+# PVC ổ cục bộ (lvm-thin-hdd, openebs) dính vào node đầu tiên Pod chạy: đổi danh sách node thì xoá PVC cũ.
+nodeSelector: {}
+tolerations: []
+affinity: {}

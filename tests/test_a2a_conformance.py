@@ -383,7 +383,7 @@ prompt = sys.stdin.read()
 with open({log!r}, "a") as f:
     f.write(json.dumps(argv) + "\\n")
 structured = "results" in json.dumps(schema)
-out = answer("", prompt, structured)
+out = answer(prompt, structured)
 data = out if structured else {{"text": out}}
 print(json.dumps({{"is_error": False, "result": "", "structured_output": data,
                   "session_id": "s-1", "total_cost_usd": 0.0,

@@ -1,0 +1,34 @@
+# Project một agent cho image doc-audit (dong-goi-image): chỉ agent A2A, không gateway / MLflow / Redis lúc chạy.
+# Khối a2a giữ y như skills.doc-audit trong examples/tham-dinh-sad-lld/trien-khai/tham-dinh.yaml để card BE thấy không đổi.
+# Bản chỉ chấm Sizing (repo sizing_skill_agent) nay là agent riêng sizing-audit: agents/sizing-audit.yaml.
+# mlflow chỉ dùng khi xuat_skill.py kéo bản @prod trên máy dev; trong container skill đọc từ bundle (chay_agent.py).
+
+project: image-doc-audit
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+
+gateway:
+  # địa chỉ gốc BE gọi (Ingress), card trỏ <PUBLIC_URL>/doc-audit/0.2.1/a2a như khi qua gateway
+  public_url: ${PUBLIC_URL:-}
+
+skills:
+  doc-audit:
+    alias: prod
+    a2a:
+      agent_code: doc-audit
+      # 0.2.1: bản image (dong-goi-image) chạy trên k8s, llm direct; 0.2.0 vẫn là bản sau gateway
+      agent_version: 0.2.1
+      max_active_tasks: 2
+      api_keys: ["${A2A_API_KEY:-}", "${A2A_API_KEY_OLD:-}"]   # X-API-Key (>= 32 ký tự), 2 khoá khi xoay
+      private_key_file: ${A2A_PRIVATE_KEY_FILE:-/run/secrets/a2a/agent-llm.pem}
+      max_output_tokens: 16000
+      # direct (mặc định): BE gửi API key trong directLlm.credential của từng lệnh (mã hoá bằng khoá công khai
+      # trong card, agent mở bằng agent-llm.pem); providerType claude_cli -> `claude -p` chỉ nhận ANTHROPIC_API_KEY
+      # của lệnh, anthropic_api -> gọi thẳng Messages API. agent: model đã eval, ANTHROPIC_API_KEY của Pod.
+      llm: ${A2A_LLM_MODE:-direct}
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-json}
+  dir: /tmp/logs

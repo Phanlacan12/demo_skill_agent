@@ -1,12 +1,16 @@
-"""Ngoại lệ (waiver) và sổ thẩm định của từng dự án, lưu trong projects/<project_id>/ (commit vào git).
+"""Ngoại lệ (waiver) và sổ thẩm định của từng dự án, lưu trong projects/<project_id>/
+(commit vào git).
 
     projects/<project_id>/
       project.yaml      thông tin dự án (tuỳ chọn)
-      waivers.yaml      ngoại lệ do hội đồng phê duyệt; mỗi ngoại lệ có history[] chỉ ghi thêm
+      waivers.yaml      ngoại lệ do hội đồng phê duyệt; mỗi ngoại lệ có history[]
+                        chỉ ghi thêm
       reviews/<kỳ>.yaml quyết định của người thẩm định cho từng tiêu chí (src/review/)
-      audit_log.jsonl   mỗi đợt CHỐT (review finalize) một dòng: kỳ, verdict, trạng thái từng tiêu chí, điểm
+      audit_log.jsonl   mỗi đợt CHỐT (review finalize) một dòng: kỳ, verdict, trạng
+                        thái từng tiêu chí, điểm
 
-Ngoại lệ không bao giờ được đưa vào prompt: agent chấm theo tài liệu, code áp ngoại lệ sau (src/waivers/apply.py).
+Ngoại lệ không bao giờ được đưa vào prompt: agent chấm theo tài liệu, code áp ngoại lệ
+sau (src/waivers/apply.py).
 """
 
 from __future__ import annotations
@@ -19,7 +23,6 @@ from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
-from src.config import ROOT_DIR
 
 PROJECTS_DIR = (
     Path.cwd() / "projects"
@@ -78,11 +81,13 @@ class Waiver(BaseModel):
                 )
             if not self.conditions:
                 raise ValueError(
-                    f"{self.id}: ngoại lệ conditional_pass phải có ít nhất một điều kiện"
+                    f"{self.id}: ngoại lệ conditional_pass phải có ít nhất một "
+                    "điều kiện"
                 )
         if self.expires and period_key(self.expires) < period_key(self.approved_in):
             raise ValueError(
-                f"{self.id}: expires {self.expires} trước kỳ phê duyệt {self.approved_in}"
+                f"{self.id}: expires {self.expires} trước kỳ phê duyệt "
+                f"{self.approved_in}"
             )
         return self
 
@@ -92,7 +97,8 @@ class Waiver(BaseModel):
 
     @property
     def current_hash(self) -> str:
-        """Hash tiêu chí được chấp nhận gần nhất (lúc duyệt, hoặc lần xác nhận lại sau cùng)."""
+        """Hash tiêu chí được chấp nhận gần nhất (lúc duyệt, hoặc lần xác nhận lại sau
+        cùng)."""
         confirmed = [
             e.criterion_hash
             for e in self.history
@@ -101,7 +107,8 @@ class Waiver(BaseModel):
         return confirmed[-1] if confirmed else self.criterion_hash
 
     def in_effect(self, period: str) -> bool:
-        """Còn hiệu lực ở kỳ `period`: active, đã được duyệt từ kỳ đó trở về trước, chưa quá hạn."""
+        """Còn hiệu lực ở kỳ `period`: active, đã được duyệt từ kỳ đó trở về trước, chưa
+        quá hạn."""
         if self.status != "active" or period_key(self.approved_in) > period_key(period):
             return False
         return self.expires is None or period_key(period) <= period_key(self.expires)
@@ -127,7 +134,8 @@ class WaiverFile(BaseModel):
         dup = {c for c in active if active.count(c) > 1}
         if dup:
             raise ValueError(
-                f"waivers.yaml: nhiều ngoại lệ active cho cùng tiêu chí: {', '.join(sorted(dup))}"
+                "waivers.yaml: nhiều ngoại lệ active cho cùng tiêu chí: "
+                f"{', '.join(sorted(dup))}"
             )
         return self
 
@@ -139,14 +147,16 @@ class WaiverFile(BaseModel):
 
 
 _HEADER = """\
-# Ngoại lệ thẩm định của dự án. Mỗi ngoại lệ do hội đồng phê duyệt, có hạn (expires: kỳ cuối còn hiệu lực).
+# Ngoại lệ thẩm định của dự án. Mỗi ngoại lệ do hội đồng phê duyệt, có hạn (expires: \
+kỳ cuối còn hiệu lực).
 # Nên sửa bằng CLI để history được ghi đúng:  python -m src.waivers.cli --help
 # Hướng dẫn: projects/README.md
 """
 
 
 _REVIEW_HEADER = """\
-# Quyết định của người thẩm định cho kỳ này. action: confirm (đồng ý với agent) | override (sửa kết luận).
+# Quyết định của người thẩm định cho kỳ này. action: confirm (đồng ý với agent) | \
+override (sửa kết luận).
 # Nên sửa bằng CLI: python -m src.review.cli --help   ·   Hướng dẫn: projects/README.md
 """
 
@@ -219,7 +229,8 @@ class ProjectStore:
         return [json.loads(line) for line in lines if line.strip()]
 
     def previous_audit(self, period: str) -> dict | None:
-        """Đợt đã chốt gần nhất TRƯỚC kỳ `period` (chốt lại cùng kỳ không so với chính nó)."""
+        """Đợt đã chốt gần nhất TRƯỚC kỳ `period` (chốt lại cùng kỳ không so với chính
+        nó)."""
         earlier = [
             e for e in self.audit_log() if period_key(e["period"]) < period_key(period)
         ]

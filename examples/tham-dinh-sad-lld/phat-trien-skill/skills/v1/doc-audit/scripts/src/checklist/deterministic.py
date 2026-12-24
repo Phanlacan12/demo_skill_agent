@@ -13,6 +13,7 @@ from src.schemas.audit import (
     CriterionResult,
     Evidence,
     SizingResult,
+    SourceDoc,
     Status,
 )
 from src.validators.sizing_calc import REQUIRED_INPUTS
@@ -43,7 +44,7 @@ _METRIC_INPUTS = {
 # ---------------------------------------------------------------- section_present
 
 
-def check_section(c: Criterion, tree: DocTree, kind: str) -> CriterionResult:
+def check_section(c: Criterion, tree: DocTree, kind: SourceDoc) -> CriterionResult:
     matched = [
         s
         for s in tree.iter_sections()

@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "agent.fullname" . }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+data:
+  PUBLIC_URL: {{ include "agent.publicUrl" . | quote }}
+  A2A_LLM_MODE: {{ .Values.llm.mode | quote }}
+  LOG_FORMAT: {{ .Values.logFormat | quote }}
+  LOG_LEVEL: {{ .Values.logLevel | quote }}
+  {{- if .Values.workspace.enabled }}
+  WORK_DIR: /work
+  MIN_FREE_GB: {{ .Values.workspace.minFreeGb | quote }}
+  {{- end }}

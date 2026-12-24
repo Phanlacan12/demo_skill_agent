@@ -1,0 +1,9 @@
+# Agent urd-audit (URD, checklist 59 tiêu chí) với chart agent-a2a:
+#   helm upgrade --install urd-audit dong-goi-image/helm/agent-a2a -f dong-goi-image/helm/values-urd-audit.yaml \
+#     -n agent-urd-audit --create-namespace --set ingress.host=... --set secrets... --set-file secrets.agentLlmPem=...
+agent: {code: urd-audit, version: 0.1.1}
+image: {repository: ghcr.io/phanlacan12/urd-audit, tag: 0.1.1-v3}
+workspace: {enabled: false}
+resources:
+  requests: {cpu: 500m, memory: 1Gi}
+  limits: {memory: 2Gi}

@@ -1,0 +1,39 @@
+# Mặt tiền BE gọi, thay cho gateway: cùng khuôn địa chỉ <gốc>/<skill>/<agentVersion>/{.well-known/agent-card.json,
+# health, a2a}. Ingress bỏ tiền tố /<skill>/<agentVersion> trước khi tới agent (agent phục vụ ở gốc /).
+# Card agent công bố <PUBLIC_URL>/<skill>/<agentVersion>/a2a: PUBLIC_URL (configMap của overlay) = https://<host> ở đây.
+# Sửa host, ingressClassName, secret TLS theo cluster; mỗi agent một path, thêm agentVersion mới = thêm path.
+#   kubectl apply -f dong-goi-image/k8s/ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: agent-review
+  namespace: agent-review
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    # thân JSON-RPC tối đa maxRequestBytes của card (256 KiB); tệp đi qua URL ký sẵn, không qua đây.
+    # Phải LỚN HƠN 256 KiB để agent tự trả 413 đúng hợp đồng (bộ kiểm ERR gửi 256 KiB + 1).
+    nginx.ingress.kubernetes.io/proxy-body-size: 1m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [agents.example.vn]
+      secretName: agents-tls
+  rules:
+    - host: agents.example.vn
+      http:
+        paths:
+          - path: /doc-audit/0.2.1(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend: {service: {name: doc-audit-agent, port: {name: http}}}
+          - path: /sizing-audit/0.1.0(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend: {service: {name: sizing-audit-agent, port: {name: http}}}
+          - path: /urd-audit/0.1.1(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend: {service: {name: urd-audit-agent, port: {name: http}}}
+          - path: /doi-soat-yeu-cau/1.0.4(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend: {service: {name: doi-soat-yeu-cau-agent, port: {name: http}}}

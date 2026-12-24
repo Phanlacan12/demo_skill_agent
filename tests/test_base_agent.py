@@ -96,16 +96,14 @@ def test_agent_tag_round_trip_keeps_class_and_options():
 
 def test_base_agent_cannot_override_invoke():
     """invoke là phần base (FINAL): lớp con chỉ được hiện thực predict."""
+
+    def echo(_self, text):
+        """predict / invoke giả: trả lại văn bản."""
+        return text
+
     with pytest.raises(TypeError, match="invoke"):
-
-        class Sai(BaseAgent):  # pylint: disable=unused-variable
-            """Ghi đè invoke: phải bị chặn."""
-
-            def predict(self, text):
-                return text
-
-            def invoke(self, text):
-                return text
+        # tạo lớp con ghi đè invoke (như `class Sai(BaseAgent)`): phải bị chặn
+        type("Sai", (BaseAgent,), {"predict": echo, "invoke": echo})
 
 
 def test_base_agent_text_and_prediction(tmp_path):

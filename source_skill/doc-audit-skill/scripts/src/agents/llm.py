@@ -1,9 +1,13 @@
 """Tạo LLM theo provider cấu hình + adapter gọi Claude qua `claude -p` (subscription).
 
-Mọi provider đều trả về một LangChain BaseChatModel, nên nodes.py dùng chung một cách gọi:
-    get_llm().invoke(messages)                                                   -> AIMessage
-    get_llm().with_structured_output(Schema, include_raw=True, method="json_schema").invoke(messages)
-        -> {"raw": AIMessage, "parsed": Schema | None, "parsing_error": Exception | None}
+Mọi provider đều trả về một LangChain BaseChatModel, nên nodes.py dùng chung một cách
+gọi:
+    get_llm().invoke(messages)  -> AIMessage
+    get_llm().with_structured_output(
+        Schema, include_raw=True, method="json_schema"
+    ).invoke(messages)
+        -> {"raw": AIMessage, "parsed": Schema | None,
+            "parsing_error": Exception | None}
 """
 
 from __future__ import annotations
@@ -15,11 +19,11 @@ import tempfile
 from functools import lru_cache
 from typing import Any
 
-from langchain_core.language_models import BaseChatModel
+from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable, RunnableLambda
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 from src.config import get_settings
 
 
@@ -32,7 +36,8 @@ def get_llm() -> BaseChatModel:
 
 @lru_cache
 def get_aux_llm() -> BaseChatModel:
-    """Model phụ, rẻ: đọc lướt tài liệu dài (tóm tắt section, trích sự kiện) và chọn section qua mục lục."""
+    """Model phụ, rẻ: đọc lướt tài liệu dài (tóm tắt section, trích sự kiện) và chọn
+    section qua mục lục."""
     s = get_settings()
     return _make_llm(aux_model(), s.aux_llm_effort)
 
@@ -68,12 +73,27 @@ def _make_llm(model: str, effort: str | None) -> BaseChatModel:
     if s.llm_provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
-        # Không truyền temperature: API Anthropic hiện tại trả 400 khi có temperature/top_p/top_k.
+        # Không truyền temperature: API Anthropic hiện tại trả 400 khi có
+        # temperature/top_p/top_k.
+        # timeout/stop truyền rõ giá trị mặc định (None): mypy không đọc được default
+        # khai báo dạng Field(None, alias=...) của ChatAnthropic.
+        output_config = {"effort": effort} if effort else None
+        if s.anthropic_api_key is None:
+            # không cấu hình khoá: ChatAnthropic tự lấy ANTHROPIC_API_KEY / gateway
+            return ChatAnthropic(
+                model_name=model,
+                max_tokens_to_sample=s.llm_max_tokens,
+                timeout=None,
+                stop=None,
+                output_config=output_config,
+            )
         return ChatAnthropic(
-            model=model,
-            max_tokens=s.llm_max_tokens,
-            api_key=s.anthropic_api_key,
-            output_config={"effort": effort} if effort else None,
+            model_name=model,
+            max_tokens_to_sample=s.llm_max_tokens,
+            timeout=None,
+            stop=None,
+            api_key=SecretStr(s.anthropic_api_key),
+            output_config=output_config,
         )
     if s.llm_provider == "claude_cli":
         return ClaudeCLIChatModel(
@@ -99,7 +119,8 @@ def cache_enabled() -> bool:
 
 
 def system_message(text: str) -> SystemMessage:
-    """System prompt; với provider anthropic gắn cache_control để cache vai trò + giao thức (cố định theo agent)."""
+    """System prompt; với provider anthropic gắn cache_control để cache vai trò + giao
+    thức (cố định theo agent)."""
     if cache_enabled():
         return SystemMessage(
             content=[
@@ -110,8 +131,9 @@ def system_message(text: str) -> SystemMessage:
 
 
 def user_message(stable: str, volatile: str) -> HumanMessage:
-    """User message 2 phần: `stable` (tài liệu, giống nhau giữa các lời gọi) đứng trước và được đánh dấu cache;
-    `volatile` (tiêu chí của batch) đứng sau. Prompt caching là khớp tiền tố nên thứ tự này là bắt buộc.
+    """User message 2 phần: `stable` (tài liệu, giống nhau giữa các lời gọi) đứng trước
+    và được đánh dấu cache; `volatile` (tiêu chí của batch) đứng sau. Prompt caching là
+    khớp tiền tố nên thứ tự này là bắt buộc.
     """
     if cache_enabled():
         return HumanMessage(
@@ -127,17 +149,19 @@ def user_message(stable: str, volatile: str) -> HumanMessage:
     return HumanMessage(content=f"{stable}\n\n{volatile}")
 
 
-# ---------------------------------------------------------------- claude -p (subscription)
+# ------------------------------------------------------------- claude -p (subscription)
 
 # Biến môi trường KHÔNG chuyển cho tiến trình con:
-# - ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN: nếu có, Claude Code dùng chúng thay vì subscription
-#   -> lặng lẽ tính tiền API. Mục đích của provider này là dùng subscription.
+# - ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN: nếu có, Claude Code dùng chúng thay vì
+#   subscription -> lặng lẽ tính tiền API. Mục đích của provider này là dùng
+#   subscription.
 # - CLAUDECODE: đánh dấu đang chạy bên trong một phiên Claude Code khác.
 _STRIPPED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE")
 
 
 class ClaudeCLIChatModel(BaseChatModel):
-    """Gọi `claude -p` một lượt, không tool, không session, không hook/MCP/CLAUDE.md của máy.
+    """Gọi `claude -p` một lượt, không tool, không session, không hook/MCP/CLAUDE.md của
+    máy.
 
     Không dùng `--bare` vì chế độ đó bỏ qua đăng nhập subscription.
     Mỗi lần gọi chạy trong một thư mục tạm rỗng để không nạp cấu hình của repo nào.
@@ -165,12 +189,24 @@ class ClaudeCLIChatModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=_to_ai_message(data))])
 
     def with_structured_output(
-        self, schema: type[BaseModel], *, include_raw: bool = False, **kwargs: Any
-    ) -> Runnable:
-        """Dùng --json-schema của Claude Code; kết quả nằm ở trường structured_output."""
+        self,
+        schema: dict[str, Any] | type,
+        *,
+        include_raw: bool = False,
+        **kwargs: Any,
+    ) -> Runnable[LanguageModelInput, dict[str, Any] | BaseModel]:
+        """Dùng --json-schema của Claude Code; kết quả nằm ở trường
+        structured_output.
 
-        def parse(msg: AIMessage):
-            parsed, err = None, None
+        Chỉ hỗ trợ schema là lớp pydantic BaseModel.
+        """
+        if not (isinstance(schema, type) and issubclass(schema, BaseModel)):
+            raise TypeError(
+                f"ClaudeCLIChatModel chỉ hỗ trợ schema là lớp pydantic, nhận {schema!r}"
+            )
+        model_cls: type[BaseModel] = schema
+
+        def parse(msg: AIMessage) -> dict[str, Any] | BaseModel:
             so = msg.additional_kwargs.get("structured_output")
             try:
                 if so is None:
@@ -178,18 +214,20 @@ class ClaudeCLIChatModel(BaseChatModel):
                         f"claude -p không trả structured_output (stop_reason="
                         f"{msg.response_metadata.get('stop_reason')})"
                     )
-                parsed = schema.model_validate(so)
+                parsed = model_cls.model_validate(so)
             except Exception as e:
                 if not include_raw:
                     raise
-                err = e
+                return {"raw": msg, "parsed": None, "parsing_error": e}
             return (
-                {"raw": msg, "parsed": parsed, "parsing_error": err}
+                {"raw": msg, "parsed": parsed, "parsing_error": None}
                 if include_raw
                 else parsed
             )
 
-        return self.bind(json_schema=schema.model_json_schema()) | RunnableLambda(parse)
+        return self.bind(json_schema=model_cls.model_json_schema()) | RunnableLambda(
+            parse
+        )
 
     def _command(self, system: str, json_schema: dict | None) -> list[str]:
         cmd = [
@@ -220,7 +258,8 @@ class ClaudeCLIChatModel(BaseChatModel):
         env = {k: v for k, v in os.environ.items() if k not in _STRIPPED_ENV}
         with tempfile.TemporaryDirectory(prefix="doc-audit-claude-") as cwd:
             try:
-                # check=False: lỗi được đọc từ JSON trên stdout (Claude Code in lỗi vào trường result)
+                # check=False: lỗi được đọc từ JSON trên stdout (Claude Code in lỗi vào
+                # trường result)
                 proc = subprocess.run(
                     self._command(system, json_schema),
                     input=user,
@@ -242,7 +281,8 @@ class ClaudeCLIChatModel(BaseChatModel):
             data = json.loads(proc.stdout)
         except json.JSONDecodeError as e:
             raise RuntimeError(
-                f"claude -p exit {proc.returncode}: {(proc.stderr or proc.stdout)[:500]}"
+                f"claude -p exit {proc.returncode}: "
+                f"{(proc.stderr or proc.stdout)[:500]}"
             ) from e
         if proc.returncode != 0 or data.get("is_error"):
             raise RuntimeError(
@@ -275,7 +315,8 @@ def _to_ai_message(data: dict) -> AIMessage:
             "stop_reason": data.get("stop_reason"),
             "num_turns": data.get("num_turns"),
             "duration_ms": data.get("duration_ms"),
-            # ước tính phía client theo giá API; với subscription không bị tính tiền theo số này
+            # ước tính phía client theo giá API; với subscription không bị tính tiền
+            # theo số này
             "total_cost_usd": data.get("total_cost_usd"),
             "model_usage": data.get("modelUsage"),
         },

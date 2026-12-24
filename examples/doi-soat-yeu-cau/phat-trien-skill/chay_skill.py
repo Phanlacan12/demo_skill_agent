@@ -1,7 +1,9 @@
-"""Chạy skill đối soát của một version trên goldset, như `doisoat.py code` của skill gốc.
+"""Chạy skill đối soát của một version trên goldset, như `doisoat.py code` của skill
+gốc.
 
     python chay_skill.py --skill skills/v2/doi-soat-yeu-cau
-    python chay_skill.py --skill skills/v2/doi-soat-yeu-cau --model claude-cli:sonnet --workers 4
+    python chay_skill.py --skill skills/v2/doi-soat-yeu-cau --model claude-cli:sonnet \
+        --workers 4
     python chay_skill.py --skill skills/v2/doi-soat-yeu-cau --limit 20   # thử một phần
 
 Gọi match_code (scripts/doisoat.py CỦA version đó) cho cả lô yêu cầu trong goldset:
@@ -24,11 +26,26 @@ import time
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 
 from skillops.agent import AgentFactory
 from skillops.config import ConfigLoader
 
 HERE = Path(__file__).resolve().parent
+
+
+@runtime_checkable
+class GoldsetRunner(Protocol):
+    """Phần agent riêng của skill đối soát (agent.class) mà script này dùng."""
+
+    def run_file(self, model: str) -> Path:
+        """Tệp kết quả của lượt chạy bằng `model`."""
+
+    def run_skill(self, reqs: list[dict], workers: int = 4) -> list[dict]:
+        """Chạy skill cho cả lô yêu cầu, `workers` lời gọi song song."""
+
+    def scripts_hash(self, model: str = "") -> str:
+        """Dấu vân tay của scripts/ (ghi kèm kết quả)."""
 
 
 def main() -> int:
@@ -63,6 +80,11 @@ def main() -> int:
     agent_cfg = replace(cfg.agent, model=args.model)
     skill_dir = Path(args.skill).resolve()
     agent = AgentFactory().build(skill_dir, agent_cfg, cfg.root)
+    if not isinstance(agent, GoldsetRunner):
+        ap.error(
+            f"agent.class của {skill_dir} ({type(agent).__name__}) "
+            "không có run_file / run_skill / scripts_hash"
+        )
 
     reqs = [
         json.loads(json.loads(line)[cfg.eval.input_field])
@@ -80,7 +102,7 @@ def main() -> int:
     t0 = time.monotonic()
     rows = agent.run_skill(reqs, args.workers)
     elapsed = time.monotonic() - t0
-    cost = getattr(agent.llm, "total_cost_usd", None)
+    cost = getattr(getattr(agent, "llm", None), "total_cost_usd", None)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
         json.dumps(
@@ -102,7 +124,8 @@ def main() -> int:
     )
     counts = dict(Counter(r["status"] for r in rows))
     print(
-        f"Xong {len(rows)} yêu cầu trong {elapsed:.0f}s, chi phí lời gọi mới: {cost} USD, {counts}",
+        f"Xong {len(rows)} yêu cầu trong {elapsed:.0f}s, "
+        f"chi phí lời gọi mới: {cost} USD, {counts}",
         file=sys.stderr,
     )
     print(out)

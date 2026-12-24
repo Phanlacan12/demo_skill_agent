@@ -1,15 +1,21 @@
-"""Định tuyến tài liệu dài: chọn section liên quan cho từng tiêu chí, bằng code, không embedding.
+"""Định tuyến tài liệu dài: chọn section liên quan cho từng tiêu chí, bằng code, không
+embedding.
 
-Tài liệu vừa giới hạn `max_doc_chars` thì vẫn gửi nguyên văn (đọc hết, phát hiện "không đề cập" tốt nhất).
-Tài liệu dài hơn (LLD vài trăm trang) thì mỗi tiêu chí chỉ đọc các section được chọn, kèm mục lục đầy đủ.
+Tài liệu vừa giới hạn `max_doc_chars` thì vẫn gửi nguyên văn (đọc hết, phát hiện "không
+đề cập" tốt nhất). Tài liệu dài hơn (LLD vài trăm trang) thì mỗi tiêu chí chỉ đọc các
+section được chọn, kèm mục lục đầy đủ.
 
 Điểm của một section cho một tiêu chí (cộng dồn):
-- BM25 theo `keywords` + `section_keywords` của tiêu chí trên nội dung section (đã bỏ dấu, lowercase).
-  Mỗi từ khoá (cả cụm như "co che retry") là một term; idf thấp với từ có ở khắp nơi.
-- Từ khoá xuất hiện trong đường dẫn tiêu đề: cộng thêm idf * TITLE_BOOST (tiêu đề nói lên chủ đề cả section).
-- `look_in` (tên mục nên xem, VD "Thiết kế API, Xử lý lỗi") khớp đường dẫn tiêu đề: so khớp mờ theo từ, có trọng
-  số idf của từ trong tiêu đề, nên "Thiết kế" (có ở mọi tiêu đề) gần như không tính, còn "API" thì quyết định.
-Section được chọn theo khớp tiêu đề mà nội dung riêng gần như trống (chỉ là tiêu đề chương) -> lấy các section con.
+- BM25 theo `keywords` + `section_keywords` của tiêu chí trên nội dung section (đã bỏ
+  dấu, lowercase). Mỗi từ khoá (cả cụm như "co che retry") là một term; idf thấp với từ
+  có ở khắp nơi.
+- Từ khoá xuất hiện trong đường dẫn tiêu đề: cộng thêm idf * TITLE_BOOST (tiêu đề nói
+  lên chủ đề cả section).
+- `look_in` (tên mục nên xem, VD "Thiết kế API, Xử lý lỗi") khớp đường dẫn tiêu đề: so
+  khớp mờ theo từ, có trọng số idf của từ trong tiêu đề, nên "Thiết kế" (có ở mọi tiêu
+  đề) gần như không tính, còn "API" thì quyết định.
+Section được chọn theo khớp tiêu đề mà nội dung riêng gần như trống (chỉ là tiêu đề
+chương) -> lấy các section con.
 """
 
 from __future__ import annotations
@@ -168,7 +174,8 @@ class SectionIndex:
     def route(
         self, c: Criterion, top_k: int, max_chars: int, picks: list[int] | None = None
     ) -> Route:
-        """`picks`: section do model phụ chọn (định tuyến dự phòng) -> được lấy trước, rồi mới tới theo điểm."""
+        """`picks`: section do model phụ chọn (định tuyến dự phòng) -> được lấy trước,
+        rồi mới tới theo điểm."""
         scores, kw_units = self.score(c)
         chosen: list[int] = []
         used = 0
@@ -215,8 +222,8 @@ class SectionIndex:
 
     # -- hiển thị
     def toc(self, max_chars: int, summaries: dict[int, str] | None = None) -> str:
-        """Mục lục đầy đủ; có `summaries` và vừa max_chars thì kèm tóm tắt từng section, quá dài thì chỉ tiêu đề,
-        rồi chỉ giữ các cấp nông hơn."""
+        """Mục lục đầy đủ; có `summaries` và vừa max_chars thì kèm tóm tắt từng section,
+        quá dài thì chỉ tiêu đề, rồi chỉ giữ các cấp nông hơn."""
         sections = [u for u in self.units if u.path != ROOT_PATH]
         if summaries:
             text = "\n".join(
@@ -264,10 +271,12 @@ def plan_batches(
     max_size: int,
     max_chars: int,
 ) -> list[Batch]:
-    """Gom tiêu chí theo thứ tự checklist; đóng batch khi đủ số tiêu chí hoặc hợp các section vượt `max_chars`.
+    """Gom tiêu chí theo thứ tự checklist; đóng batch khi đủ số tiêu chí hoặc hợp các
+    section vượt `max_chars`.
 
-    `routes`: tài liệu -> mã tiêu chí -> Route. Tiêu chí cùng nhóm (cùng area) thường dùng chung section, nên gom
-    theo thứ tự checklist giữ được phần nội dung chung lớn."""
+    `routes`: tài liệu -> mã tiêu chí -> Route. Tiêu chí cùng nhóm (cùng area) thường
+    dùng chung section, nên gom theo thứ tự checklist giữ được phần nội dung chung
+    lớn."""
     batches: list[Batch] = []
     cur: Batch | None = None
     for c in criteria:

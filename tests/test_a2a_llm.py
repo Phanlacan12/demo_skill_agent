@@ -5,7 +5,6 @@ tiến trình con, đăng nhập của máy thì không.
 """
 
 import json
-import sys
 import textwrap
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from fakes import FakeCli
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
@@ -68,9 +68,7 @@ def fake_cli(tmp_path, monkeypatch):
     """`claude` giả: trả JSON theo replies.json; ghi argv + biến đăng nhập nhận được."""
     state = tmp_path / "cli"
     state.mkdir()
-    exe = state / "claude"
-    exe.write_text(
-        f"#!{sys.executable}\n" + textwrap.dedent(f"""
+    script = textwrap.dedent(f"""
             import json, os, sys, pathlib
             d = pathlib.Path({str(state)!r})
             n = len(list(d.glob("call_*.json")))
@@ -87,29 +85,9 @@ def fake_cli(tmp_path, monkeypatch):
                     "usage": {{"input_tokens": 11, "output_tokens": 7,
                                "cache_read_input_tokens": 5,
                                "cache_creation_input_tokens": 0}}}}))
-            """),
-        encoding="utf-8",
-    )
-    exe.chmod(0o755)
+            """)
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-cua-may-khong-duoc-lo")
-
-    class Fake:
-        """Điều khiển CLI giả."""
-
-        path = str(exe)
-
-        @staticmethod
-        def reply(*replies):
-            """Các câu trả lời lần lượt ("auth": báo lỗi đăng nhập)."""
-            (state / "replies.json").write_text(json.dumps(replies), encoding="utf-8")
-
-        @staticmethod
-        def calls():
-            """Các lần gọi đã ghi."""
-            files = sorted(state.glob("call_*.json"), key=lambda p: int(p.stem[5:]))
-            return [json.loads(p.read_text()) for p in files]
-
-    return Fake
+    return FakeCli(state, script)  # câu trả lời "auth": báo lỗi đăng nhập
 
 
 class Run:

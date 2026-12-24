@@ -1,0 +1,41 @@
+# doi-soat-yeu-cau trên cluster k8s-ktht-ai, mở thẳng bằng IP:cổng (NodePort, không Ingress):
+#   BE gọi http://10.171.132.139:30830/doi-soat-yeu-cau/1.0.4/  (card trỏ .../a2a)
+#   helm upgrade --install doi-soat-yeu-cau dong-goi-image/helm/agent-a2a \
+#     -f dong-goi-image/helm/values-doi-soat-yeu-cau-nodeport.yaml -n agent-doi-soat-yeu-cau --create-namespace \
+#     --set secrets.a2aApiKey=$DOISOAT_A2A_KEY --set-file secrets.agentLlmPem=examples/doi-soat-yeu-cau/trien-khai/agent-llm.pem
+publicUrl: http://10.171.132.139:30830
+service:
+  type: NodePort
+  nodePort: 30830
+ingress:
+  enabled: false
+# BE (namespace agent-review-test) gửi URL tệp / khe kết quả / webhook theo AR_PUBLIC_STORE_URL,
+# AR_A2A_PUBLIC_WEBHOOK_URL = http://agent-review.ktht-ai.local: DNS của cluster không có tên này,
+# trỏ thẳng vào Ingress của BE trên node
+hostAliases:
+  - ip: 10.171.132.139
+    hostnames: [agent-review.ktht-ai.local]
+# /work 20Gi (mặc định của chart, minFreeGb 8). lvm-thin-hdd là ổ cục bộ của node: PVC dính vào node
+# Pod chạy lần đầu, đổi danh sách node dưới đây thì phải xoá PVC doi-soat-yeu-cau-work rồi cài lại.
+workspace:
+  minFreeGb: 8
+  persistence:
+    size: 20Gi
+    storageClass: lvm-thin-hdd
+# Chỉ chạy trên worker-08 .. worker-15 (worker-08 hiện chưa có trong cluster: vẫn để trong danh sách,
+# có node thì Pod được xếp vào được luôn).
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [worker-08, worker-09, worker-10, worker-11, worker-12, worker-13, worker-14, worker-15]
+# worker-13 .. 15 có taint workload.vnpt.vn/elasticsearch=true:NoSchedule; thiếu toleration này thì Pod
+# chỉ vào được worker-09 .. 12.
+tolerations:
+  - key: workload.vnpt.vn/elasticsearch
+    operator: Equal
+    value: "true"
+    effect: NoSchedule

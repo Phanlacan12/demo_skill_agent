@@ -12,7 +12,7 @@ import operator
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel
@@ -59,6 +59,10 @@ from src.waivers.models import WaiverFile
 log = logging.getLogger(__name__)
 
 _STATE_KEY = {"sad": "sad", "lld": "lld", "sizing": "sizing_input"}
+
+# tài liệu dạng văn bản (DocTree) trong state, theo đúng tên khoá của AuditState
+TreeKind = Literal["sad", "lld"]
+_TREE_KINDS: tuple[TreeKind, ...] = ("sad", "lld")
 
 
 class AuditState(TypedDict, total=False):
@@ -136,8 +140,19 @@ def provided_docs(state: AuditState) -> set[str]:
     return {d for d, k in _STATE_KEY.items() if state.get(k)}
 
 
+def _doc_tree(state: AuditState, kind: str) -> DocTree | None:
+    """DocTree của SAD/LLD trong state; loại khác (sizing, cross) không có DocTree -> None."""
+    if kind == "sad":
+        return state.get("sad")
+    if kind == "lld":
+        return state.get("lld")
+    return None
+
+
 def _indexes(state: AuditState) -> dict[str, DocIndex]:
-    idx = {k: DocIndex.from_tree(k, state[k]) for k in ("sad", "lld") if state.get(k)}
+    idx: dict[str, DocIndex] = {
+        k: DocIndex.from_tree(k, doc) for k in _TREE_KINDS if (doc := state.get(k))
+    }
     if inp := state.get("sizing_input"):
         idx["sizing"] = DocIndex.from_sizing(inp)
     return idx
@@ -305,7 +320,7 @@ _LAYOUT: dict[str, list[tuple[str | None, str]]] = {
 
 def _routing_index(state: AuditState, kind: str) -> SectionIndex | None:
     """Index để định tuyến nếu tài liệu vượt max_doc_chars và bật định tuyến; None = gửi nguyên văn."""
-    doc = state.get(kind) if kind in ("sad", "lld") else None
+    doc = _doc_tree(state, kind)
     s = get_settings()
     if not doc or not s.routing or not doc.render(s.max_doc_chars)[1]:
         return None
@@ -317,9 +332,9 @@ def _doc_part(
 ) -> str:
     if kind == "sizing":
         return _sizing_md(state)
-    if idx is None:
-        return _doc_md(state.get(kind))
-    doc = state[kind]
+    doc = _doc_tree(state, kind)
+    if idx is None or doc is None:
+        return _doc_md(doc)
     s = get_settings()
     notes = (state.get("doc_notes") or {}).get(kind)
     head = f"**Tiêu đề tài liệu:** {doc.title}\n\n" if doc.title else ""
@@ -347,7 +362,7 @@ def _run_reviewer(state: AuditState, agent: str) -> dict:
     criteria = [
         c
         for c in get_checklist().for_document(agent, method="llm")
-        if all(d in present for d in (c.compare or [agent]))
+        if (all(d in present for d in c.compare) if c.compare else agent in present)
     ]
     if not criteria:
         return {}
@@ -620,7 +635,7 @@ def input_warnings(state: AuditState) -> dict[str, list[str]]:
     """
     out: dict[str, list[str]] = {}
     max_chars = get_settings().max_doc_chars
-    for kind in ("sad", "lld"):
+    for kind in _TREE_KINDS:
         if not (doc := state.get(kind)):
             continue
         warns = list(doc.parse_report.warnings) if doc.parse_report else []
@@ -638,7 +653,7 @@ def input_warnings(state: AuditState) -> dict[str, list[str]]:
 def input_notes(state: AuditState) -> dict[str, list[str]]:
     s = get_settings()
     out: dict[str, list[str]] = {}
-    for k in ("sad", "lld"):
+    for k in _TREE_KINDS:
         if not (doc := state.get(k)):
             continue
         notes = list(doc.parse_report.notes) if doc.parse_report else []
@@ -783,7 +798,7 @@ def read_figures(state: AuditState) -> dict:
     def invoke(name, system, user, schema):
         return _invoke_logged(state, name, system, user, schema, role="vision")
 
-    for kind in ("sad", "lld"):
+    for kind in _TREE_KINDS:
         doc = state.get(kind)
         if not doc or not any(f.status == "pending" for f in doc.figures):
             continue
@@ -817,10 +832,10 @@ def index_docs(state: AuditState) -> dict:
     def invoke(name, system, user, schema):
         return _invoke_logged(state, name, system, user, schema, role="aux")
 
-    for kind in ("sad", "lld"):
+    for kind in _TREE_KINDS:
         if (idx := _routing_index(state, kind)) is None:
             continue
-        doc_index = DocIndex.from_tree(kind, state[kind])
+        doc_index = DocIndex.from_tree(kind, idx.tree)
         notes[kind], recs = build_notes(
             kind,
             idx,
@@ -839,7 +854,11 @@ def index_docs(state: AuditState) -> dict:
             for c in get_checklist().criteria
             if c.method == "llm"
             and (c.document == kind or (c.document == "cross" and kind in c.compare))
-            and all(d in present for d in (c.compare or [c.document]))
+            and (
+                all(d in present for d in c.compare)
+                if c.compare
+                else c.document in present
+            )
         ]
         weak = [
             c
@@ -865,7 +884,7 @@ def preprocess(state: AuditState) -> dict:
     """Lớp deterministic: chạy trước mọi LLM call."""
     checklist, s = get_checklist(), get_settings()
     results: list[CriterionResult] = []
-    for kind in ("sad", "lld"):
+    for kind in _TREE_KINDS:
         if doc := state.get(kind):
             results += [
                 check_section(c, doc, kind)

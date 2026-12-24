@@ -1,0 +1,53 @@
+# Mức day-du của kiem_ket_noi.py chạy TRONG cluster: đóng vai BE, gửi một lượt thật qua Ingress (đúng đường BE
+# đi), agent tải tệp / ghi kết quả / callback / clone kho về Pod của Job này. Tốn lời gọi AI thật.
+# Dùng chính image của agent (có sẵn công cụ). Thay SKILL, IMAGE, URL rồi apply, ví dụ:
+#   NAMESPACE=agent-doi-soat-yeu-cau SKILL=doi-soat-yeu-cau IMAGE=ghcr.io/phanlacan12/doi-soat-yeu-cau:1.0.4-v16 \
+#   URL=https://agents.example.vn/doi-soat-yeu-cau/1.0.4 \
+#   envsubst < dong-goi-image/k8s/kiem-tra/job.yaml | kubectl apply -f -
+#   kubectl -n ${NAMESPACE} logs -f job/kiem-tra-${SKILL}
+# Agent phải gọi được IP Pod của Job ở cổng 8099 (NetworkPolicy).
+# Không tốn AI (doc-audit): thêm `--khong-ai, khong-llm` vào command; khi đó không cần Secret kiem-tra-anthropic.
+# Cluster ghim node (k8s-ktht-ai: worker-08 .. 15) thì thêm affinity / tolerations như values của agent.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kiem-tra-${SKILL}
+  namespace: ${NAMESPACE}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kiem-tra-${SKILL}
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: kiem-tra
+          image: ${IMAGE}
+          command: [python, /app/kiem-tra/kiem_ket_noi.py, day-du, --url, "${URL}", --timeout, "1800"]
+          ports:
+            - containerPort: 8099
+          env:
+            - name: KIEM_TRA_PORT
+              value: "8099"
+            - name: POD_IP
+              valueFrom:
+                fieldRef: {fieldPath: status.podIP}
+            - name: A2A_API_KEY
+              valueFrom:
+                secretKeyRef: {name: "${SKILL}-secrets", key: A2A_API_KEY}
+            # llm direct: Job đóng vai BE, gửi khoá này trong directLlm của lệnh (agent không giữ khoá AI).
+            # kubectl -n ${NAMESPACE} create secret generic kiem-tra-anthropic --from-literal=ANTHROPIC_API_KEY=sk-ant-...
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef: {name: kiem-tra-anthropic, key: ANTHROPIC_API_KEY, optional: true}
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}

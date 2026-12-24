@@ -414,6 +414,59 @@ class A2AResultValid(Scorer):
         return out.get("state") == "COMPLETED" and not out.get("schema_errors")
 
 
+@dataclass(frozen=True)
+class VerdictDiff:
+    """Hai bộ verdict {mã tiêu chí: verdict} trên cùng tài liệu: `cu` (đáp án, do
+    bản skill cũ cho), `moi` (câu trả lời của agent)."""
+
+    cu: dict[str, str]
+    moi: dict[str, str]
+
+    def khop(self, codes: frozenset[str] | None = None) -> float:
+        """Tỉ lệ verdict giống nhau trên `codes` hoặc mọi tiêu chí của đáp án."""
+        ids = [c for c in self.cu if codes is None or c in codes]
+        same = sum(self.moi.get(c) == self.cu[c] for c in ids)
+        return same / len(ids) if ids else 1.0
+
+    def flipped(
+        self,
+        codes: frozenset[str],
+        opposite: frozenset[str] = frozenset({"pass", "fail"}),
+    ) -> list[str]:
+        """Tiêu chí trong `codes` bị lật giữa hai verdict của `opposite`
+        (pass <-> fail)."""
+        return [
+            c
+            for c in sorted(codes & set(self.cu))
+            if {self.cu[c], self.moi.get(c)} == opposite
+        ]
+
+
+class BaselineScorer(Scorer):
+    """So `verdicts` trong câu trả lời A2A với đáp án của bản skill cũ.
+
+    Lớp con đặt `diff_cls` (lớp con của VerdictDiff, nếu cần chỉ số riêng) và cài
+    `measure`. Mẫu không có đáp án: None; lượt chạy lỗi không có verdict nào nên
+    khớp 0.
+    """
+
+    diff_cls: ClassVar[type[VerdictDiff]] = VerdictDiff
+
+    def score(self, result: AgentResult, case: EvalCase) -> Any:
+        """Score của `measure`, hoặc None nếu mẫu không có đáp án."""
+        expected = case.expected
+        if isinstance(expected, str):
+            expected = json.loads(expected)
+        if not expected:
+            return None
+        verdicts = (result.output or {}).get("verdicts", {})
+        return self.measure(self.diff_cls(expected, verdicts))
+
+    @abstractmethod
+    def measure(self, so_sanh: Any) -> Score:
+        """Điểm của metric trên một cặp verdict (instance của `diff_cls`)."""
+
+
 class ScorerFactory(metaclass=Singleton):
     """Singleton: dựng scorer từ spec trong config; giữ bảng type -> lớp scorer."""
 

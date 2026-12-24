@@ -1,8 +1,10 @@
-"""Các node của graph: preprocess (deterministic) -> {sad, lld, sizing, cross_doc}_agent -> aggregate.
+"""Các node của graph: preprocess (deterministic) -> {sad, lld, sizing, cross_doc}_agent
+-> aggregate.
 
 Mỗi tiêu chí trong checklist có đúng một CriterionResult:
 - method section_present / sizing: preprocess kết luận bằng code.
-- method llm: agent của tài liệu tương ứng đánh giá theo batch, code kiểm chứng (src/checklist/assess.py).
+- method llm: agent của tài liệu tương ứng đánh giá theo batch, code kiểm chứng
+  (src/checklist/assess.py).
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ import operator
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel
@@ -57,6 +59,10 @@ from src.waivers.models import WaiverFile
 
 log = logging.getLogger(__name__)
 
+# tài liệu dạng văn bản (DocTree) trong state, theo đúng tên khoá của AuditState
+TreeKind = Literal["sad", "lld"]
+_TREE_KINDS: tuple[TreeKind, ...] = ("sad", "lld")
+
 _STATE_KEY = {"sad": "sad", "lld": "lld", "sizing": "sizing_input"}
 
 
@@ -74,19 +80,23 @@ class AuditState(TypedDict, total=False):
     sad: DocTree | None
     lld: DocTree | None
     sizing_input: SizingInput | None
-    # ngoại lệ và đợt chính thức trước của dự án (projects/<id>/); chỉ dùng ở aggregate, không vào prompt
+    # ngoại lệ và đợt chính thức trước của dự án (projects/<id>/); chỉ dùng ở aggregate,
+    # không vào prompt
     waivers: WaiverFile | None
     previous_audit: dict | None
     # deterministic layer
     sizing_result: SizingResult | None
     # reducer operator.add: các nhánh song song cùng append vào đây
     results: Annotated[list[CriterionResult], operator.add]
-    # bản ghi từng lần gọi LLM (prompt, phản hồi thô, token, latency) -> runs/<id>/llm_calls/
+    # bản ghi từng lần gọi LLM (prompt, phản hồi thô, token, latency) ->
+    # runs/<id>/llm_calls/
     llm_calls: Annotated[list[dict], operator.add]
-    # tài liệu dài (index_docs): tóm tắt + sự kiện theo section, section do model phụ chọn cho tiêu chí route yếu
+    # tài liệu dài (index_docs): tóm tắt + sự kiện theo section, section do model phụ
+    # chọn cho tiêu chí route yếu
     doc_notes: dict[str, DocNotes]
     llm_picks: dict[str, dict[str, list[int]]]
-    # dùng lại câu trả lời LLM đã lưu khi (tiêu chí, prompt, model, nội dung đầu vào) không đổi
+    # dùng lại câu trả lời LLM đã lưu khi (tiêu chí, prompt, model, nội dung đầu vào)
+    # không đổi
     use_result_cache: bool
     reused: Annotated[list[str], operator.add]
     figure_stats: dict[
@@ -103,8 +113,20 @@ def provided_docs(state: AuditState) -> set[str]:
     return {d for d, k in _STATE_KEY.items() if state.get(k)}
 
 
+def _doc_tree(state: AuditState, kind: str) -> DocTree | None:
+    """DocTree của SAD/LLD trong state; loại khác (sizing, cross) không có DocTree ->
+    None."""
+    if kind == "sad":
+        return state.get("sad")
+    if kind == "lld":
+        return state.get("lld")
+    return None
+
+
 def _indexes(state: AuditState) -> dict[str, DocIndex]:
-    idx = {k: DocIndex.from_tree(k, state[k]) for k in ("sad", "lld") if state.get(k)}
+    idx: dict[str, DocIndex] = {
+        k: DocIndex.from_tree(k, doc) for k in _TREE_KINDS if (doc := state.get(k))
+    }
     if inp := state.get("sizing_input"):
         idx["sizing"] = DocIndex.from_sizing(inp)
     return idx
@@ -118,11 +140,13 @@ def _invoke_logged(
     schema: type[BaseModel] | None = None,
     role: str = "main",
 ) -> tuple[Any, dict]:
-    """Gọi LLM và trả về (kết quả, bản ghi call). Không raise: lỗi được ghi vào record["error"].
+    """Gọi LLM và trả về (kết quả, bản ghi call). Không raise: lỗi được ghi vào
+    record["error"].
 
-    `user` là chuỗi, hoặc (phần ổn định – tài liệu, phần thay đổi – tiêu chí) để cache được phần tài liệu.
-    `user` cũng có thể là HumanMessage dựng sẵn (VD có ảnh).
-    `role`: main (thẩm định) | aux (model phụ rẻ: đọc lướt, chọn section) | vision (đọc hình).
+    `user` là chuỗi, hoặc (phần ổn định – tài liệu, phần thay đổi – tiêu chí) để cache
+    được phần tài liệu. `user` cũng có thể là HumanMessage dựng sẵn (VD có ảnh).
+    `role`: main (thẩm định) | aux (model phụ rẻ: đọc lướt, chọn section) | vision (đọc
+    hình).
     """
     s = get_settings()
     llm = {"aux": get_aux_llm, "vision": get_vision_llm}.get(role, get_llm)()
@@ -156,11 +180,13 @@ def _invoke_logged(
     t0 = time.perf_counter()
     try:
         if schema is not None:
-            # json_schema = structured outputs (output_config.format). Không dùng function_calling:
-            # nó ép tool_choice, Claude Opus 5.5 / Sonnet 5.5 trả 400.
+            # json_schema = structured outputs (output_config.format). Không dùng
+            # function_calling: nó ép tool_choice, Claude Opus 5.5 / Sonnet 5.5 trả 400.
             out = llm.with_structured_output(
                 schema, include_raw=True, method="json_schema"
             ).invoke(messages)
+            if not isinstance(out, dict):  # include_raw=True: luôn là dict
+                raise TypeError(f"structured output không phải dict: {type(out)}")
             raw, result = out["raw"], out["parsed"]
             if out.get("parsing_error"):
                 rec["error"] = f"parsing_error: {out['parsing_error']}"
@@ -183,7 +209,8 @@ def _invoke_logged(
 
 
 def _user_text(user) -> str:
-    """Nội dung user để ghi log; ảnh thay bằng dòng mô tả (không ghi base64 vào llm_calls)."""
+    """Nội dung user để ghi log; ảnh thay bằng dòng mô tả (không ghi base64 vào
+    llm_calls)."""
     if isinstance(user, str):
         return user
     if isinstance(user, tuple):
@@ -228,7 +255,10 @@ def _assess_batch(
         project_name=state.get("project_name", ""), content=stable
     )
     selected = "".join(
-        f"## Các section được chọn – {k.upper()}\n{routed[k].render_units(sorted(u))}\n\n"
+        (
+            "## Các section được chọn – "
+            f"{k.upper()}\n{routed[k].render_units(sorted(u))}\n\n"
+        )
         for k, u in batch.units.items()
         if k in routed and u
     )
@@ -262,8 +292,9 @@ _LAYOUT: dict[str, list[tuple[str | None, str]]] = {
 
 
 def _routing_index(state: AuditState, kind: str) -> SectionIndex | None:
-    """Index để định tuyến nếu tài liệu vượt max_doc_chars và bật định tuyến; None = gửi nguyên văn."""
-    doc = state.get(kind) if kind in ("sad", "lld") else None
+    """Index để định tuyến nếu tài liệu vượt max_doc_chars và bật định tuyến; None = gửi
+    nguyên văn."""
+    doc = _doc_tree(state, kind)
     s = get_settings()
     if not doc or not s.routing or not doc.render(s.max_doc_chars)[1]:
         return None
@@ -275,37 +306,44 @@ def _doc_part(
 ) -> str:
     if kind == "sizing":
         return _sizing_md(state)
-    if idx is None:
-        return _doc_md(state.get(kind))
-    doc = state[kind]
+    doc = _doc_tree(state, kind)
+    if idx is None or doc is None:
+        return _doc_md(doc)
     s = get_settings()
     notes = (state.get("doc_notes") or {}).get(kind)
     head = f"**Tiêu đề tài liệu:** {doc.title}\n\n" if doc.title else ""
     text = (
-        f"{head}Tài liệu dài ({sum(len(u.text) for u in idx.units):,} ký tự, {idx.n} section): mỗi lượt chỉ đưa "
-        f'các section liên quan tới tiêu chí của lượt đó, ở mục "Các section được chọn – {kind.upper()}" '
-        f"phía dưới. Mục lục đầy đủ:\n\n{idx.toc(s.toc_max_chars, notes.summaries if notes else None)}"
+        f"{head}Tài liệu dài ({sum(len(u.text) for u in idx.units):,} ký tự, "
+        f"{idx.n} section): mỗi lượt chỉ đưa "
+        'các section liên quan tới tiêu chí của lượt đó, ở mục "Các section được '
+        f'chọn – {kind.upper()}" '
+        "phía dưới. Mục lục đầy "
+        f"đủ:\n\n{idx.toc(s.toc_max_chars, notes.summaries if notes else None)}"
     )
     if agent == "cross" and notes and notes.facts:
         text += (
-            f"\n\n### Bảng sự kiện {kind.upper()} (trích tự động từ toàn bộ tài liệu; trích dẫn đã kiểm chứng "
-            f"nguyên văn, có thể dùng làm evidence)\n{notes.fact_sheet(s.facts_max_chars)}"
+            f"\n\n### Bảng sự kiện {kind.upper()} (trích tự động từ toàn bộ tài "
+            "liệu; trích dẫn đã kiểm chứng "
+            "nguyên văn, có thể dùng làm "
+            f"evidence)\n{notes.fact_sheet(s.facts_max_chars)}"
         )
     return text
 
 
 def _run_reviewer(state: AuditState, agent: str) -> dict:
-    """Đánh giá các tiêu chí method=llm của `agent` theo batch, mỗi batch một lời gọi LLM.
+    """Đánh giá các tiêu chí method=llm của `agent` theo batch, mỗi batch một lời gọi
+    LLM.
 
-    Tài liệu vừa giới hạn: gửi nguyên văn, chung cho mọi batch. Tài liệu dài: mỗi batch chỉ nhận các section được
-    định tuyến cho tiêu chí của nó (src/retrieval/router.py), phần chung chỉ còn mục lục.
-    Có prompt cache: batch đầu chạy trước để ghi phần chung vào cache, các batch còn lại chạy song song và đọc cache
-    (gọi song song ngay từ đầu thì không batch nào kịp đọc cache)."""
+    Tài liệu vừa giới hạn: gửi nguyên văn, chung cho mọi batch. Tài liệu dài: mỗi batch
+    chỉ nhận các section được định tuyến cho tiêu chí của nó (src/retrieval/router.py),
+    phần chung chỉ còn mục lục. Có prompt cache: batch đầu chạy trước để ghi phần chung
+    vào cache, các batch còn lại chạy song song và đọc cache (gọi song song ngay từ đầu
+    thì không batch nào kịp đọc cache)."""
     present = provided_docs(state)
     criteria = [
         c
         for c in get_checklist().for_document(agent, method="llm")
-        if all(d in present for d in (c.compare or [agent]))
+        if (all(d in present for d in c.compare) if c.compare else agent in present)
     ]
     if not criteria:
         return {}
@@ -337,7 +375,8 @@ def _run_reviewer(state: AuditState, agent: str) -> dict:
             for k, idx in routed.items()
         }
 
-    # dùng lại câu trả lời đã lưu: chỉ gọi LLM cho tiêu chí có đầu vào/tiêu chí/prompt/model thay đổi
+    # dùng lại câu trả lời đã lưu: chỉ gọi LLM cho tiêu chí có đầu vào/tiêu
+    # chí/prompt/model thay đổi
     store = _ResultStore(state, agent, routed, routes)
     cached = store.lookup(criteria)
     results = (
@@ -378,9 +417,9 @@ def _run_reviewer(state: AuditState, agent: str) -> dict:
     for res, rec in outs:
         results.update({r.criterion_id: r for r in res})
         store.save(rec, rechecked=False)
-    if (
-        routed
-    ):  # kiểm chứng lại: MISSING nhưng có từ khoá ở section chưa được đọc -> cho đọc các section đó
+    # kiểm chứng lại: MISSING nhưng có từ khoá ở section chưa được đọc -> cho đọc các
+    # section đó
+    if routed:
         read = {
             k: {c.id: b.units.get(k, set()) for b in batches for c in b.criteria}
             for k in routed
@@ -418,11 +457,13 @@ def _run_reviewer(state: AuditState, agent: str) -> dict:
 
 
 class _ResultStore:
-    """Câu trả lời thô của LLM (Assessment) theo khoá (tiêu chí, prompt, model, nội dung tiêu chí đó được đọc).
+    """Câu trả lời thô của LLM (Assessment) theo khoá (tiêu chí, prompt, model, nội dung
+    tiêu chí đó được đọc).
 
-    Lưu câu trả lời thô chứ không lưu kết quả cuối: khi dùng lại vẫn chạy kiểm chứng trích dẫn/từ khoá trên tài
-    liệu hiện tại. Nội dung trong khoá: tài liệu gửi nguyên văn -> cả tài liệu; tài liệu định tuyến -> các section
-    của route tiêu chí đó (sửa section khác không làm mất kết quả)."""
+    Lưu câu trả lời thô chứ không lưu kết quả cuối: khi dùng lại vẫn chạy kiểm chứng
+    trích dẫn/từ khoá trên tài liệu hiện tại. Nội dung trong khoá: tài liệu gửi nguyên
+    văn -> cả tài liệu; tài liệu định tuyến -> các section của route tiêu chí đó (sửa
+    section khác không làm mất kết quả)."""
 
     def __init__(
         self,
@@ -528,8 +569,9 @@ def _recheck_batches(
     size: int,
     max_chars: int,
 ) -> list[Batch]:
-    """Tiêu chí bị hạ vì "MISSING nhưng tài liệu có từ khoá": lấy các section có điểm mà lượt đầu chưa đưa vào
-    prompt (`read`: section đã có trong batch của tiêu chí, gồm cả section của tiêu chí khác cùng batch).
+    """Tiêu chí bị hạ vì "MISSING nhưng tài liệu có từ khoá": lấy các section có điểm mà
+    lượt đầu chưa đưa vào prompt (`read`: section đã có trong batch của tiêu chí, gồm cả
+    section của tiêu chí khác cùng batch).
     """
     s = get_settings()
     todo: list[Criterion] = []
@@ -572,20 +614,23 @@ def _doc_md(doc: DocTree | None) -> str:
 
 
 def input_warnings(state: AuditState) -> dict[str, list[str]]:
-    """Tài liệu -> các vấn đề làm thiếu nội dung đầu vào (parser đọc không đủ, bị cắt vì quá dài).
+    """Tài liệu -> các vấn đề làm thiếu nội dung đầu vào (parser đọc không đủ, bị cắt vì
+    quá dài).
 
-    Tài liệu có cảnh báo thì không tin được kết luận "không đề cập" (MISSING) trên tài liệu đó.
+    Tài liệu có cảnh báo thì không tin được kết luận "không đề cập" (MISSING) trên tài
+    liệu đó.
     """
     out: dict[str, list[str]] = {}
     max_chars = get_settings().max_doc_chars
-    for kind in ("sad", "lld"):
+    for kind in _TREE_KINDS:
         if not (doc := state.get(kind)):
             continue
         warns = list(doc.parse_report.warnings) if doc.parse_report else []
         _, omitted = doc.render(max_chars) if state.get("use_llm") else ("", [])
         if omitted and not get_settings().routing:
             warns.append(
-                f"Tài liệu vượt giới hạn {max_chars:,} ký tự: {len(omitted)} section không được đưa cho "
+                f"Tài liệu vượt giới hạn {max_chars:,} ký tự: {len(omitted)} "
+                "section không được đưa cho "
                 f"LLM đọc (từ '{omitted[0]}')."
             )
         if warns:
@@ -596,15 +641,17 @@ def input_warnings(state: AuditState) -> dict[str, list[str]]:
 def input_notes(state: AuditState) -> dict[str, list[str]]:
     s = get_settings()
     out: dict[str, list[str]] = {}
-    for k in ("sad", "lld"):
+    for k in _TREE_KINDS:
         if not (doc := state.get(k)):
             continue
         notes = list(doc.parse_report.notes) if doc.parse_report else []
         notes += _figure_notes(state, k, doc)
         if state.get("use_llm") and s.routing and doc.render(s.max_doc_chars)[1]:
             notes.append(
-                f"Tài liệu vượt {s.max_doc_chars:,} ký tự nên được định tuyến: mỗi tiêu chí chỉ đọc các "
-                "section liên quan và mục lục (danh sách section từng lượt: llm_calls/*.json, trường "
+                f"Tài liệu vượt {s.max_doc_chars:,} ký tự nên được định tuyến: "
+                "mỗi tiêu chí chỉ đọc các "
+                "section liên quan và mục lục (danh sách section từng lượt: "
+                "llm_calls/*.json, trường "
                 "`sections`)."
             )
             if dn := (state.get("doc_notes") or {}).get(k):
@@ -612,8 +659,10 @@ def input_notes(state: AuditState) -> dict[str, list[str]]:
                     [v for v in (state.get("llm_picks") or {}).get(k, {}).values() if v]
                 )
                 notes.append(
-                    f"Đọc lướt bằng {aux_model()}: {dn.read_sections} section đọc mới, {dn.cached_sections} "
-                    f"dùng lại; {len(dn.facts)} sự kiện ({dn.unverified_facts} bị bỏ vì trích dẫn không "
+                    f"Đọc lướt bằng {aux_model()}: {dn.read_sections} section đọc "
+                    f"mới, {dn.cached_sections} "
+                    f"dùng lại; {len(dn.facts)} sự kiện ({dn.unverified_facts} bị "
+                    "bỏ vì trích dẫn không "
                     f"khớp); {n_picks} tiêu chí được model phụ chọn thêm section."
                 )
         if notes:
@@ -631,7 +680,10 @@ def _figure_notes(state: AuditState, kind: str, doc: DocTree) -> list[str]:
     out = []
     if st := (state.get("figure_stats") or {}).get(kind):
         out.append(
-            f"Đọc hình bằng {vision_model()}: {st['described']} hình đọc mới, {st['cached']} dùng lại"
+            (
+                f"Đọc hình bằng {vision_model()}: {st['described']} hình đọc mới, "
+                f"{st['cached']} dùng lại"
+            )
             + (f", {st['failed']} lỗi" if st["failed"] else "")
             + ". Bằng chứng lấy từ hình có cờ "
             "`evidence_from_figure`: cần đối chiếu hình gốc."
@@ -639,7 +691,10 @@ def _figure_notes(state: AuditState, kind: str, doc: DocTree) -> list[str]:
     converted: dict[str, int] = {}
     for f in doc.figures:
         if f.source_type:
-            label = f"{f.source_type.split('/')[-1].replace('x-', '').upper()} bằng {f.converted_by}"
+            label = (
+                f"{f.source_type.split('/')[-1].replace('x-', '').upper()} bằng "
+                f"{f.converted_by}"
+            )
             converted[label] = converted.get(label, 0) + 1
     if converted:
         out.append(
@@ -682,7 +737,8 @@ def _figure_notes(state: AuditState, kind: str, doc: DocTree) -> list[str]:
 def _distrust_missing(
     results: list[CriterionResult], warnings: dict[str, list[str]]
 ) -> list[CriterionResult]:
-    """MISSING trên tài liệu có đầu vào không đầy đủ -> NEEDS_REVIEW: có thể nội dung nằm ở phần không đọc được."""
+    """MISSING trên tài liệu có đầu vào không đầy đủ -> NEEDS_REVIEW: có thể nội dung
+    nằm ở phần không đọc được."""
     if not warnings:
         return results
     checklist = get_checklist()
@@ -693,7 +749,8 @@ def _distrust_missing(
         bad = [d for d in docs if d in warnings]
         if r.status == Status.MISSING and bad:
             note = (
-                f"[Kiểm chứng] Đầu vào {', '.join(d.upper() for d in bad)} không đầy đủ (xem cảnh báo dữ liệu "
+                f"[Kiểm chứng] Đầu vào {', '.join(d.upper() for d in bad)} không "
+                "đầy đủ (xem cảnh báo dữ liệu "
                 "đầu vào) nên không kết luận được là tài liệu không đề cập."
             )
             r = r.model_copy(
@@ -725,9 +782,11 @@ def _sizing_md(state: AuditState) -> str:
 
 
 def read_figures(state: AuditState) -> dict:
-    """Đọc hình trong SAD/LLD bằng model vision, chèn mô tả vào text section (cache theo hash ảnh).
+    """Đọc hình trong SAD/LLD bằng model vision, chèn mô tả vào text section (cache theo
+    hash ảnh).
 
-    Chạy đầu tiên để mọi bước sau (kiểm tra section, định tuyến, đọc lướt, thẩm định) đều thấy nội dung sơ đồ.
+    Chạy đầu tiên để mọi bước sau (kiểm tra section, định tuyến, đọc lướt, thẩm định)
+    đều thấy nội dung sơ đồ.
     """
     s = get_settings()
     if not (state.get("use_llm") and s.figures) or s.llm_provider == "claude_cli":
@@ -737,7 +796,7 @@ def read_figures(state: AuditState) -> dict:
     def invoke(name, system, user, schema):
         return _invoke_logged(state, name, system, user, schema, role="vision")
 
-    for kind in ("sad", "lld"):
+    for kind in _TREE_KINDS:
         doc = state.get(kind)
         if not doc or not any(f.status == "pending" for f in doc.figures):
             continue
@@ -757,8 +816,9 @@ def read_figures(state: AuditState) -> dict:
 
 
 def index_docs(state: AuditState) -> dict:
-    """Tài liệu dài sẽ được định tuyến: đọc lướt bằng model phụ (tóm tắt + sự kiện, cache theo section) và chọn
-    section qua mục lục cho tiêu chí mà code định tuyến yếu. Tài liệu vừa giới hạn: không làm gì.
+    """Tài liệu dài sẽ được định tuyến: đọc lướt bằng model phụ (tóm tắt + sự kiện,
+    cache theo section) và chọn section qua mục lục cho tiêu chí mà code định tuyến yếu.
+    Tài liệu vừa giới hạn: không làm gì.
     """
     s = get_settings()
     if not (state.get("use_llm") and s.routing):
@@ -771,10 +831,10 @@ def index_docs(state: AuditState) -> dict:
     def invoke(name, system, user, schema):
         return _invoke_logged(state, name, system, user, schema, role="aux")
 
-    for kind in ("sad", "lld"):
+    for kind in _TREE_KINDS:
         if (idx := _routing_index(state, kind)) is None:
             continue
-        doc_index = DocIndex.from_tree(kind, state[kind])
+        doc_index = DocIndex.from_tree(kind, idx.tree)
         notes[kind], recs = build_notes(
             kind,
             idx,
@@ -793,7 +853,11 @@ def index_docs(state: AuditState) -> dict:
             for c in get_checklist().criteria
             if c.method == "llm"
             and (c.document == kind or (c.document == "cross" and kind in c.compare))
-            and all(d in present for d in (c.compare or [c.document]))
+            and (
+                all(d in present for d in c.compare)
+                if c.compare
+                else c.document in present
+            )
         ]
         weak = [
             c
@@ -819,7 +883,7 @@ def preprocess(state: AuditState) -> dict:
     """Lớp deterministic: chạy trước mọi LLM call."""
     checklist, s = get_checklist(), get_settings()
     results: list[CriterionResult] = []
-    for kind in ("sad", "lld"):
+    for kind in _TREE_KINDS:
         if doc := state.get(kind):
             results += [
                 check_section(c, doc, kind)
@@ -860,7 +924,8 @@ def cross_doc_agent(state: AuditState) -> dict:
 
 
 def aggregate(state: AuditState) -> dict:
-    """Fan-in: sắp kết quả theo thứ tự checklist, áp ngoại lệ của dự án, tính verdict, viết tóm tắt."""
+    """Fan-in: sắp kết quả theo thứ tự checklist, áp ngoại lệ của dự án, tính verdict,
+    viết tóm tắt."""
     order = get_checklist().order()
     results = sorted(
         state.get("results", []), key=lambda r: order.get(r.criterion_id, len(order))
@@ -930,33 +995,50 @@ def _usage(calls: list[dict]) -> LLMUsage:
 def default_summary(r: AuditReport) -> str:
     st, sev = r.count_by_status(), r.count_defects_by_severity()
     text = (
-        f"Kết luận: {r.verdict}. Đã đánh giá {len(r.results)} tiêu chí: {st['PASS']} đạt, "
-        f"{st['FAIL']} không đạt, {st['MISSING']} thiếu, {st['NEEDS_REVIEW']} cần người thẩm định xem, "
-        f"{st['NA']} không áp dụng. Tiêu chí không đạt theo mức độ: critical={sev['critical']}, "
+        f"Kết luận: {r.verdict}. Đã đánh giá {len(r.results)} tiêu chí: "
+        f"{st['PASS']} đạt, "
+        f"{st['FAIL']} không đạt, {st['MISSING']} thiếu, {st['NEEDS_REVIEW']} cần "
+        "người thẩm định xem, "
+        f"{st['NA']} không áp dụng. Tiêu chí không đạt theo mức độ: "
+        f"critical={sev['critical']}, "
         f"high={sev['high']}, medium={sev['medium']}, low={sev['low']}."
     )
     if r.score and r.score.overall.score is not None:
-        text += f" Điểm tuân thủ (tham khảo) {r.score.overall.score:.0%}, độ phủ {r.score.overall.coverage:.0%}."
+        text += (
+            f" Điểm tuân thủ (tham khảo) {r.score.overall.score:.0%}, độ phủ "
+            f"{r.score.overall.coverage:.0%}."
+        )
     if r.review and r.review.finalized_by:
         text += (
-            f" Đã chốt sau duyệt bởi {r.review.finalized_by}: {len(r.review.overridden)} kết luận được sửa, "
+            f" Đã chốt sau duyệt bởi {r.review.finalized_by}: "
+            f"{len(r.review.overridden)} kết luận được sửa, "
             f"{len(r.review.confirmed)} được xác nhận."
         )
     if r.input_warnings:
         text += (
-            f" Dữ liệu đầu vào không đầy đủ ({', '.join(k.upper() for k in r.input_warnings)}): các tiêu chí "
+            " Dữ liệu đầu vào không đầy đủ "
+            f"({', '.join(k.upper() for k in r.input_warnings)}): các tiêu chí "
             "MISSING trên tài liệu đó đã chuyển sang cần người thẩm định xem."
         )
     if waived := r.waived():
-        text += f" {len(waived)} tiêu chí không đạt đang được ngoại lệ chấp nhận có điều kiện."
+        text += (
+            f" {len(waived)} tiêu chí không đạt đang được ngoại lệ chấp nhận có "
+            "điều kiện."
+        )
     if r.not_assessed:
-        text += f" Chưa đánh giá {len(r.not_assessed)} tiêu chí (không dùng LLM hoặc thiếu tài liệu)."
+        text += (
+            f" Chưa đánh giá {len(r.not_assessed)} tiêu chí (không dùng LLM hoặc "
+            "thiếu tài liệu)."
+        )
     return text
 
 
 def _summarize(state: AuditState, r: AuditReport) -> tuple[str, dict]:
     lines = [
-        f"- [{x.severity.value}] {x.criterion_id} ({x.status.value}): {x.title} – {x.observed}"
+        (
+            f"- [{x.severity.value}] {x.criterion_id} ({x.status.value}): "
+            f"{x.title} – {x.observed}"
+        )
         for x in r.defects()
         if x.severity.value in ("critical", "high", "medium")
     ]
@@ -966,25 +1048,34 @@ def _summarize(state: AuditState, r: AuditReport) -> tuple[str, dict]:
         for x in r.waived()
     ]
     fu = r.follow_up
-    user = f"Kết luận: {r.verdict}\nSố lượng theo trạng thái: {r.count_by_status()}\n" f"Tiêu chí không đạt chính:\n" + "\n".join(
-        lines[:40]
-    ) + (
-        f"\nCần người thẩm định xem: {', '.join(review)}" if review else ""
-    ) + (
-        "\nĐang được ngoại lệ chấp nhận có điều kiện:\n" + "\n".join(waived)
-        if waived
-        else ""
-    ) + (
-        f"\nNgoại lệ quá hạn: {', '.join(w.criterion_id for w in fu.by_disposition('waiver_expired'))}"
-        if fu and fu.by_disposition("waiver_expired")
-        else ""
-    ) + (
-        f"\nHồi quy so với kỳ trước: {', '.join(fu.regressions)}"
-        if fu and fu.regressions
-        else ""
-    ) + "".join(
-        f"\nCảnh báo đầu vào {k.upper()}: {' '.join(v)}"
-        for k, v in r.input_warnings.items()
+    head = (
+        f"Kết luận: {r.verdict}\nSố lượng theo trạng thái: {r.count_by_status()}\n"
+        "Tiêu chí không đạt chính:\n"
+    )
+    user = (
+        head
+        + "\n".join(lines[:40])
+        + (f"\nCần người thẩm định xem: {', '.join(review)}" if review else "")
+        + (
+            "\nĐang được ngoại lệ chấp nhận có điều kiện:\n" + "\n".join(waived)
+            if waived
+            else ""
+        )
+        + (
+            "\nNgoại lệ quá hạn: "
+            + ", ".join(w.criterion_id for w in fu.by_disposition("waiver_expired"))
+            if fu and fu.by_disposition("waiver_expired")
+            else ""
+        )
+        + (
+            f"\nHồi quy so với kỳ trước: {', '.join(fu.regressions)}"
+            if fu and fu.regressions
+            else ""
+        )
+        + "".join(
+            f"\nCảnh báo đầu vào {k.upper()}: {' '.join(v)}"
+            for k, v in r.input_warnings.items()
+        )
     )
     text, rec = _invoke_logged(state, "summary", prompts.SUMMARY_AGENT, user)
     return (text if isinstance(text, str) and text else default_summary(r)), rec

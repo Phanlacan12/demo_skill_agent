@@ -1,0 +1,12 @@
+# Không gian tạm của doi-soat (kho mã clone về + graph của graphify), xoá sau mỗi lượt.
+# Ổ ĐĨA (không tmpfs / RAM): kho có thể > 10 GB. Agent từ chối lượt mới (-32005) khi trống < MIN_FREE_GB (8, phải nhỏ hơn dung lượng PVC).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: work
+spec:
+  accessModes: [ReadWriteOnce]
+  # storageClassName: standard        # đặt theo cluster
+  resources:
+    requests:
+      storage: 20Gi

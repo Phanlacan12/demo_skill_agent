@@ -1,8 +1,10 @@
-"""Kiểm chứng bằng chứng: trích dẫn của LLM phải có nguyên văn trong tài liệu, vị trí do code xác định.
+"""Kiểm chứng bằng chứng: trích dẫn của LLM phải có nguyên văn trong tài liệu, vị trí do
+code xác định.
 
-So khớp sau khi chuẩn hoá (bỏ dấu, lowercase, gộp khoảng trắng, bỏ ký tự định dạng markdown như | * `),
-nên khác biệt về dấu câu định dạng/xuống dòng không làm hỏng việc khớp, nhưng diễn giải lại hay sửa chữ thì không khớp.
-Cho phép "..." trong trích dẫn để nối các đoạn liên tiếp CÙNG một section, theo đúng thứ tự.
+So khớp sau khi chuẩn hoá (bỏ dấu, lowercase, gộp khoảng trắng, bỏ ký tự định dạng
+markdown như | * `), nên khác biệt về dấu câu định dạng/xuống dòng không làm hỏng việc
+khớp, nhưng diễn giải lại hay sửa chữ thì không khớp. Cho phép "..." trong trích dẫn để
+nối các đoạn liên tiếp CÙNG một section, theo đúng thứ tự.
 """
 
 from __future__ import annotations
@@ -27,7 +29,8 @@ def canon(text: str) -> str:
 
 
 def keyword_in(keyword: str, canon_text: str) -> bool:
-    """Từ khoá ngắn (<= 3 ký tự: dr, api, rto...) phải khớp nguyên từ để tránh match nhầm ("dr" trong "address")."""
+    """Từ khoá ngắn (<= 3 ký tự: dr, api, rto...) phải khớp nguyên từ để tránh match
+    nhầm ("dr" trong "address")."""
     k = canon(keyword)
     if not k:
         return False
@@ -66,8 +69,9 @@ class DocIndex:
 
     @classmethod
     def from_tree(cls, document: str, tree: DocTree) -> DocIndex:
-        """Mỗi section một đoạn; khối mô tả hình (FIGURE_BLOCK) tách thành đoạn riêng, vị trí
-        "<section> › Hình n (mô tả tự động)" -> bằng chứng lấy từ hình luôn lộ rõ là do máy đọc.
+        """Mỗi section một đoạn; khối mô tả hình (FIGURE_BLOCK) tách thành đoạn riêng,
+        vị trí "<section> › Hình n (mô tả tự động)" -> bằng chứng lấy từ hình luôn lộ rõ
+        là do máy đọc.
         """
         passages = [("(tiêu đề tài liệu)", tree.title)]
         for path, title, text in [
@@ -83,7 +87,8 @@ class DocIndex:
 
     @classmethod
     def from_sizing(cls, inp: SizingInput) -> DocIndex:
-        """Mỗi dòng bảng là một đoạn (vị trí Sheet!rowN, khớp SizingParam.location); thêm cả bảng làm đoạn dự phòng."""
+        """Mỗi dòng bảng là một đoạn (vị trí Sheet!rowN, khớp SizingParam.location);
+        thêm cả bảng làm đoạn dự phòng."""
         row_passages, table_passages = [], []
         for md in inp.raw_tables_md:
             lines = md.splitlines()
@@ -97,7 +102,8 @@ class DocIndex:
         return cls("sizing", row_passages + table_passages)
 
     def locate(self, quote: str) -> str | None:
-        """Vị trí đầu tiên chứa trích dẫn (theo thứ tự đoạn), hoặc None nếu không có nguyên văn trong tài liệu."""
+        """Vị trí đầu tiên chứa trích dẫn (theo thứ tự đoạn), hoặc None nếu không có
+        nguyên văn trong tài liệu."""
         fragments = [canon(p) for p in _ELLIPSIS.split(quote)]
         fragments = [f for f in fragments if f]
         if sum(len(f) for f in fragments) < MIN_QUOTE_CHARS:

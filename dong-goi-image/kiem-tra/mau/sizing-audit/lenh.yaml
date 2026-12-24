@@ -1,0 +1,7 @@
+# Lệnh mẫu của mức day-du cho sizing-audit: bộ SAD + LLD + sizing BỊA (như smoke khi deploy qua gateway).
+# Không mang directLlm: agent dùng Claude CLI của image (ANTHROPIC_API_KEY). Gọi AI thật.
+inputs:
+  sad: [sad.docx]
+  lld: [lld.docx]
+  sizing: [sizing.xlsx]
+options: {ma-du-an: VNPT-Mau, ky: 2026-H2}

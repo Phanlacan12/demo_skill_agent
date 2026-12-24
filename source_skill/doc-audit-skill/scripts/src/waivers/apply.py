@@ -1,27 +1,34 @@
 """Áp ngoại lệ của dự án lên kết quả checklist và so với kỳ thẩm định chính thức trước.
 
-Chạy SAU khi agent và code đã chấm (bước aggregate). Không đổi `status` gốc, chỉ gán `disposition`:
+Chạy SAU khi agent và code đã chấm (bước aggregate). Không đổi `status` gốc, chỉ gán
+`disposition` (ngoại lệ active; kết quả kỳ này -> disposition: ảnh hưởng verdict):
 
-| Ngoại lệ (active)                 | Kết quả kỳ này | disposition      | Ảnh hưởng verdict                    |
-|-----------------------------------|----------------|------------------|--------------------------------------|
-| conditional_pass, còn hạn         | FAIL/MISSING   | waived           | Không chặn; verdict tối đa PWC       |
-| not_applicable                    | FAIL/MISSING/NEEDS_REVIEW | na_by_decision | Không tính lỗi / không cần xem |
-| bất kỳ, đã quá `expires`          | FAIL/MISSING   | waiver_expired   | Tính lỗi bình thường                 |
-| bất kỳ, tiêu chí đổi nội dung     | FAIL/MISSING   | waiver_stale     | Tính lỗi; hội đồng xác nhận lại      |
-| conditional_pass                  | PASS           | resolved         | Đề xuất đóng (người đóng bằng CLI)   |
-| bất kỳ                            | NEEDS_REVIEW   | (không)          | Giữ NEEDS_REVIEW, hiện kèm ngoại lệ  |
+- conditional_pass, còn hạn; FAIL/MISSING -> waived: không chặn; verdict tối đa PWC
+- not_applicable; FAIL/MISSING/NEEDS_REVIEW -> na_by_decision: không tính lỗi / không
+  cần xem
+- bất kỳ, đã quá `expires`; FAIL/MISSING -> waiver_expired: tính lỗi bình thường
+- bất kỳ, tiêu chí đổi nội dung; FAIL/MISSING -> waiver_stale: tính lỗi; hội đồng xác
+  nhận lại
+- conditional_pass; PASS -> resolved: đề xuất đóng (người đóng bằng CLI)
+- bất kỳ; NEEDS_REVIEW -> (không): giữ NEEDS_REVIEW, hiện kèm ngoại lệ
 """
 
 from __future__ import annotations
 
 from src.checklist.models import Checklist
-from src.schemas.audit import CriterionResult, FollowUp, Status, WaiverRef
+from src.schemas.audit import (
+    CriterionResult,
+    Disposition,
+    FollowUp,
+    Status,
+    WaiverRef,
+)
 from src.waivers.models import Waiver, WaiverFile, period_key
 
 
 def _disposition(
     w: Waiver, r: CriterionResult, stale: bool, expired: bool
-) -> str | None:
+) -> Disposition | None:
     if r.status == Status.PASS:
         return "resolved" if w.type == "conditional_pass" else None
     if r.status == Status.NA:
@@ -55,19 +62,20 @@ def apply_waivers(
 
     for w in waivers.waivers:
         if w.status != "active" or period_key(w.approved_in) > period_key(period):
-            continue  # đã đóng/thu hồi, hoặc duyệt cho kỳ sau (chạy lại kỳ cũ không bị ảnh hưởng)
+            # đã đóng/thu hồi, hoặc duyệt cho kỳ sau (chạy lại kỳ cũ không bị ảnh hưởng)
+            continue
         c = checklist.get(w.criterion_id)
-        r = by_id.get(w.criterion_id)
+        res = by_id.get(w.criterion_id)
         disposition = None
-        if r is not None:
+        if res is not None:
             disposition = _disposition(
                 w,
-                r,
+                res,
                 stale=c is None or c.content_hash != w.current_hash,
                 expired=w.expired_at(period),
             )
-            r.waiver_id = w.id
-            r.disposition = disposition
+            res.waiver_id = w.id
+            res.disposition = disposition
         follow.waivers.append(
             WaiverRef(
                 waiver_id=w.id,
@@ -75,9 +83,9 @@ def apply_waivers(
                 type=w.type,
                 title=c.title if c else "(tiêu chí không còn trong checklist)",
                 severity=c.severity if c else None,
-                result_status=r.status.value if r else "NOT_ASSESSED",
+                result_status=res.status.value if res else "NOT_ASSESSED",
                 disposition=(
-                    disposition if r else ("waiver_stale" if c is None else None)
+                    disposition if res else ("waiver_stale" if c is None else None)
                 ),
                 reason=w.reason,
                 conditions=w.conditions,
@@ -112,7 +120,8 @@ def audit_log_entry(report) -> dict:
         "code_version": report.code_version,
         "input_files": report.input_files,
         "statuses": {r.criterion_id: r.status.value for r in report.results},
-        # kết luận của agent ở các tiêu chí bị người thẩm định sửa -> đo tỷ lệ sửa theo tiêu chí
+        # kết luận của agent ở các tiêu chí bị người thẩm định sửa -> đo tỷ lệ sửa theo
+        # tiêu chí
         "overrides": {
             r.criterion_id: {
                 "agent": r.agent_status.value,

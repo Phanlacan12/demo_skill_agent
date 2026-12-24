@@ -24,8 +24,10 @@ from pathlib import Path
 from src.config import RUNS_DIR
 from src.review.finalize import BLOCKING, FinalizeBlocked, finalize
 from src.review.models import ReviewDecision, ReviewEvidence
-from src.schemas.audit import AuditReport, Status
+from src.schemas.audit import AuditReport, SourceDoc, Status
 from src.waivers.models import PROJECTS_DIR, ProjectStore
+
+_SOURCE_DOCS: dict[str, SourceDoc] = {"sad": "sad", "lld": "lld", "sizing": "sizing"}
 
 
 def _run_dir(a: argparse.Namespace) -> Path:
@@ -45,8 +47,13 @@ def _evidence(raw: str) -> ReviewEvidence:
         raise SystemExit(
             f"--evidence '{raw}' phải dạng 'tài liệu|vị trí|trích dẫn' (trích dẫn có thể bỏ)"
         )
+    document = _SOURCE_DOCS.get(parts[0].strip())
+    if document is None:
+        raise SystemExit(
+            f"--evidence '{raw}': tài liệu phải là một trong {', '.join(_SOURCE_DOCS)}"
+        )
     return ReviewEvidence(
-        document=parts[0].strip(),
+        document=document,
         location=parts[1].strip(),
         quote=parts[2].strip() if len(parts) > 2 else "",
     )
@@ -96,12 +103,12 @@ def cmd_todo(store: ProjectStore, a: argparse.Namespace) -> str:
         d.criterion_id
         for d in rf.decisions
         if (
-            r := next(
+            res := next(
                 (x for x in report.results if x.criterion_id == d.criterion_id), None
             )
         )
         is None
-        or r.status.value != d.agent_status
+        or res.status.value != d.agent_status
     ]
     if stale:
         lines.append(
@@ -137,7 +144,12 @@ def cmd_decide(store: ProjectStore, a: argparse.Namespace) -> str:
 
 def cmd_finalize(store: ProjectStore, a: argparse.Namespace) -> str:
     report = finalize(a.project, a.period, _run_dir(a), a.by, a.projects_dir)
-    rv, sc = report.review, report.score.overall
+    rv, score = report.review, report.score
+    if rv is None or score is None:  # finalize() luôn gán review và score
+        raise RuntimeError(
+            f"finalize() chưa gán review/score cho {a.project} {a.period}"
+        )
+    sc = score.overall
     return (
         f"Đã chốt {a.project} {a.period}: {report.verdict} · điểm {sc.score or 0:.0%} (độ phủ {sc.coverage or 0:.0%})"
         f" · sửa {len(rv.overridden)}, xác nhận {len(rv.confirmed)}, còn cần xem {len(rv.pending)}"

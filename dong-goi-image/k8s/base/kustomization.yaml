@@ -1,0 +1,7 @@
+# Khung chung của một agent A2A (dong-goi-image): Deployment 1 replica + Service. Mỗi agent một overlay
+# (../overlays/<skill>) đặt tiền tố tên, image, Secret, ConfigMap.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+  - service.yaml

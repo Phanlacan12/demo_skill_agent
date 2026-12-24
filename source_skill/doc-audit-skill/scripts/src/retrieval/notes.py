@@ -1,13 +1,15 @@
-"""Đọc lướt tài liệu dài bằng model phụ (rẻ): tóm tắt 1 dòng cho mỗi section + sự kiện có trích dẫn nguyên văn.
+"""Đọc lướt tài liệu dài bằng model phụ (rẻ): tóm tắt 1 dòng cho mỗi section + sự kiện
+có trích dẫn nguyên văn.
 
 Dùng cho:
-- định tuyến dự phòng: model phụ chọn section qua mục lục có tóm tắt (src/retrieval/llm_router.py);
-- đối chiếu chéo: agent cross nhận "bảng sự kiện" (công nghệ, CSDL, thành phần, NFR...) của tài liệu dài thay vì
-  chỉ thấy vài section được định tuyến.
+- định tuyến dự phòng: model phụ chọn section qua mục lục có tóm tắt
+  (src/retrieval/llm_router.py);
+- đối chiếu chéo: agent cross nhận "bảng sự kiện" (công nghệ, CSDL, thành phần, NFR...)
+  của tài liệu dài thay vì chỉ thấy vài section được định tuyến.
 
-Cache theo nội dung TỪNG section (đường dẫn + nội dung + model + prompt): tài liệu sửa vài section thì lần chạy sau
-chỉ đọc lại các section đó. Trích dẫn của sự kiện được code kiểm chứng như evidence; sự kiện không khớp nguyên văn
-bị bỏ.
+Cache theo nội dung TỪNG section (đường dẫn + nội dung + model + prompt): tài liệu sửa
+vài section thì lần chạy sau chỉ đọc lại các section đó. Trích dẫn của sự kiện được code
+kiểm chứng như evidence; sự kiện không khớp nguyên văn bị bỏ.
 """
 
 from __future__ import annotations
@@ -44,7 +46,8 @@ CATEGORY_ORDER: tuple[str, ...] = (
     "security",
     "other",
 )
-# hàm gọi LLM do nodes cung cấp: (tên lượt gọi, system, user, schema) -> (kết quả | None, bản ghi call)
+# hàm gọi LLM do nodes cung cấp: (tên lượt gọi, system, user, schema) -> (kết quả |
+# None, bản ghi call)
 Invoke = Callable[[str, str, str, type[BaseModel]], tuple[Any, dict]]
 
 
@@ -57,7 +60,8 @@ class FactDraft(BaseModel):
         description="Giá trị/khẳng định, VD 'PostgreSQL 15', '99.95%', '3 node'"
     )
     quote: str = Field(
-        description="Trích NGUYÊN VĂN đoạn ngắn trong section chứa sự kiện, tối đa 200 ký tự"
+        description="Trích NGUYÊN VĂN đoạn ngắn trong section chứa sự kiện, "
+        "tối đa 200 ký tự"
     )
 
 
@@ -89,7 +93,8 @@ class DocNotes(BaseModel):
     read_sections: int = 0
 
     def fact_sheet(self, max_chars: int) -> str:
-        """Bảng sự kiện theo nhóm; quá dài thì cắt từ nhóm ít quan trọng (cuối CATEGORY_ORDER)."""
+        """Bảng sự kiện theo nhóm; quá dài thì cắt từ nhóm ít quan trọng (cuối
+        CATEGORY_ORDER)."""
         lines: list[str] = []
         used = 0
         for cat in CATEGORY_ORDER:
@@ -212,6 +217,7 @@ def _chunk_prompt(index: SectionIndex, ids: list[int], chunk_chars: int) -> str:
         )
         parts.append(f"[{i}] {u.path}\n{text or '(chỉ có tiêu đề)'}")
     return (
-        "Đọc các section dưới đây và trả về `results`: mỗi section một phần tử, đúng `section_id` trong ngoặc "
+        "Đọc các section dưới đây và trả về `results`: mỗi section một phần tử, "
+        "đúng `section_id` trong ngoặc "
         "vuông.\n\n" + "\n\n".join(parts)
     )

@@ -1,4 +1,5 @@
-"""Tiêu chí do code kết luận (method: section_present, sizing). Chạy trước mọi LLM call, không phụ thuộc LLM."""
+"""Tiêu chí do code kết luận (method: section_present, sizing). Chạy trước mọi LLM call,
+không phụ thuộc LLM."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from src.schemas.audit import (
     CriterionResult,
     Evidence,
     SizingResult,
+    SourceDoc,
     Status,
 )
 from src.validators.sizing_calc import REQUIRED_INPUTS
@@ -43,7 +45,7 @@ _METRIC_INPUTS = {
 # ---------------------------------------------------------------- section_present
 
 
-def check_section(c: Criterion, tree: DocTree, kind: str) -> CriterionResult:
+def check_section(c: Criterion, tree: DocTree, kind: SourceDoc) -> CriterionResult:
     matched = [
         s
         for s in tree.iter_sections()
@@ -55,7 +57,10 @@ def check_section(c: Criterion, tree: DocTree, kind: str) -> CriterionResult:
             Status.MISSING,
             method="deterministic",
             observed="Không có section tương ứng.",
-            reason=f"Không tiêu đề section nào chứa từ khoá: {', '.join(c.section_keywords)}.",
+            reason=(
+                "Không tiêu đề section nào chứa từ khoá: "
+                f"{', '.join(c.section_keywords)}."
+            ),
         )
     best = max(matched, key=_content_len)
     ev = [
@@ -193,7 +198,8 @@ def _deviation(c, inp, res, th) -> CriterionResult:
             "Tài liệu không khai báo giá trị để đối chiếu.",
         )
     observed = (
-        f"Khai báo {_fmt(chk.declared, chk.unit)}, tính lại {_fmt(chk.computed, chk.unit)} "
+        f"Khai báo {_fmt(chk.declared, chk.unit)}, tính lại "
+        f"{_fmt(chk.computed, chk.unit)} "
         f"(lệch {chk.deviation:+.0%})."
     )
     if chk.status == "fail":
@@ -203,7 +209,8 @@ def _deviation(c, inp, res, th) -> CriterionResult:
             inp,
             keys,
             observed,
-            f"Thấp hơn giá trị tính lại quá {th.deviation_tolerance:.0%}. Công thức: {chk.formula}",
+            f"Thấp hơn giá trị tính lại quá {th.deviation_tolerance:.0%}. Công "
+            f"thức: {chk.formula}",
         )
     return _r(
         c,
@@ -211,7 +218,8 @@ def _deviation(c, inp, res, th) -> CriterionResult:
         inp,
         keys,
         observed,
-        f"Không thấp hơn giá trị tính lại quá {th.deviation_tolerance:.0%}. Công thức: {chk.formula}",
+        f"Không thấp hơn giá trị tính lại quá {th.deviation_tolerance:.0%}. Công "
+        f"thức: {chk.formula}",
     )
 
 

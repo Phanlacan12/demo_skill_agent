@@ -138,16 +138,18 @@ class FakeGenaiDatasets:
     """mlflow.genai.datasets giả: search / create / add_dataset_to_experiments."""
 
     def __init__(self):
-        """Chưa có dataset nào."""
-        self.store, self.added = {}, []
+        """Chưa có dataset nào; `tags`: tag đã đặt lên run (mlflow.set_tags)."""
+        self.store, self.added, self.tags = {}, [], {}
+        self.created_tags = {}
 
-    def search_datasets(self, filter_string=None, max_results=None, **_):
+    def search_datasets(self, filter_string=None, **_):
         """Tìm theo `name = '...'`."""
         name = filter_string.split("'")[1]
         return [self.store[name]] if name in self.store else []
 
     def create_dataset(self, name, experiment_id, tags=None):
-        """Tạo dataset gắn với experiment."""
+        """Tạo dataset gắn với experiment (ghi lại tag của dataset)."""
+        self.created_tags[name] = tags
         self.store[name] = FakeEvalDataset(name, [experiment_id])
         return self.store[name]
 
@@ -163,13 +165,12 @@ def genai(monkeypatch):
 
     import mlflow.genai.datasets as gd
 
-    fake, tags = FakeGenaiDatasets(), {}
+    fake = FakeGenaiDatasets()
     for name in ("search_datasets", "create_dataset", "add_dataset_to_experiments"):
         monkeypatch.setattr(gd, name, getattr(fake, name))
     run = SimpleNamespace(info=SimpleNamespace(experiment_id="7"))
     monkeypatch.setattr(mlflow, "active_run", lambda: run)
-    monkeypatch.setattr(mlflow, "set_tags", tags.update)
-    fake.tags = tags
+    monkeypatch.setattr(mlflow, "set_tags", fake.tags.update)
     return fake
 
 
@@ -198,12 +199,13 @@ def test_goldset_records_multi_columns(cfg, tmp_path):
             "expected_field": {"don_vi": "label", "do_khan": "khan"},
         }
     )
-    (rec,) = RunRecipe.goldset_records(multi)
-    assert rec == {
-        "inputs": {"a": "x", "b": "y"},
-        "expectations": {"don_vi": "L"},
-        "tags": {"nhom": "n"},
-    }
+    assert RunRecipe.goldset_records(multi) == [
+        {
+            "inputs": {"a": "x", "b": "y"},
+            "expectations": {"don_vi": "L"},
+            "tags": {"nhom": "n"},
+        }
+    ]
 
 
 def test_register_eval_dataset_creates_once(cfg, genai):
@@ -239,7 +241,8 @@ def test_register_eval_dataset_needs_active_run(cfg, monkeypatch):
     assert RunRecipe().register_eval_dataset(cfg) is None
 
 
-def test_log_dataset_links_eval_dataset(cfg, calls, genai, monkeypatch):
+@pytest.mark.usefixtures("genai")
+def test_log_dataset_links_eval_dataset(cfg, calls, monkeypatch):
     """Đăng ký được: run log cả bảng pandas (Model training) lẫn evaluation dataset."""
     linked = []
     monkeypatch.setattr(RunRecipe, "link_eval_dataset", staticmethod(linked.append))

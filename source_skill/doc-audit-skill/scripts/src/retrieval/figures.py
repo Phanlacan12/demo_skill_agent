@@ -1,11 +1,14 @@
-"""Đọc hình (sơ đồ C4, deployment, tuần tự, ERD...) bằng model vision -> mô tả có cấu trúc chèn vào text section.
+"""Đọc hình (sơ đồ C4, deployment, tuần tự, ERD...) bằng model vision -> mô tả có cấu
+trúc chèn vào text section.
 
-Mô tả thay vào chỗ giữ "[Hình n – nội dung hình chưa được đọc]" mà parser đặt đúng vị trí hình, nên các bước sau
-(định tuyến, đọc lướt, thẩm định, kiểm chứng trích dẫn) dùng nội dung sơ đồ như chữ thường. Khối mô tả có dấu
-"[HÌNH n – mô tả tự động …] … [/HÌNH n]": DocIndex coi mỗi khối là một đoạn riêng với vị trí
-"<section> › Hình n (mô tả tự động)", nên bằng chứng lấy từ hình luôn lộ rõ là do máy đọc.
+Mô tả thay vào chỗ giữ "[Hình n – nội dung hình chưa được đọc]" mà parser đặt đúng vị
+trí hình, nên các bước sau (định tuyến, đọc lướt, thẩm định, kiểm chứng trích dẫn) dùng
+nội dung sơ đồ như chữ thường. Khối mô tả có dấu "[HÌNH n – mô tả tự động …] … [/HÌNH
+n]": DocIndex coi mỗi khối là một đoạn riêng với vị trí "<section> › Hình n (mô tả tự
+động)", nên bằng chứng lấy từ hình luôn lộ rõ là do máy đọc.
 
-Cache theo hash ảnh + model + prompt: hình không đổi thì không đọc lại, kể cả khi chuyển sang tài liệu khác.
+Cache theo hash ảnh + model + prompt: hình không đổi thì không đọc lại, kể cả khi chuyển
+sang tài liệu khác.
 """
 
 from __future__ import annotations
@@ -56,8 +59,8 @@ class Element(BaseModel):
     name: str
     type: str = Field(
         default="",
-        description="person | software_system | external_system | container | component "
-        "| database | queue | node | other",
+        description="person | software_system | external_system | container | "
+        "component | database | queue | node | other",
     )
     technology: str = ""
     description: str = ""
@@ -88,7 +91,10 @@ class FigureDescription(BaseModel):
 
 
 def render(fig: Figure, d: FigureDescription) -> str:
-    head = f"[HÌNH {fig.number} – mô tả tự động từ hình, cần đối chiếu hình gốc] {KIND_LABEL.get(d.kind, 'Hình')}"
+    head = (
+        f"[HÌNH {fig.number} – mô tả tự động từ hình, cần đối chiếu hình gốc] "
+        f"{KIND_LABEL.get(d.kind, 'Hình')}"
+    )
     if d.title:
         head += f": {d.title}"
     lines = [head]
@@ -183,7 +189,8 @@ def describe_figures(
                 {
                     "type": "image_url",
                     "image_url": {
-                        "url": f"data:{fig.content_type};base64,{base64.b64encode(blob).decode()}"
+                        "url": f"data:{fig.content_type};base64,"
+                        f"{base64.b64encode(blob).decode()}"
                     },
                 },
                 {
@@ -217,7 +224,8 @@ def _convert(
     converter: Converter | None,
     stats: dict,
 ) -> list[tuple[Figure, str]]:
-    """Chuyển ảnh EMF/WMF/TIFF/BMP cần đọc sang PNG (cache theo hash ảnh gốc). Không chuyển được -> skipped."""
+    """Chuyển ảnh EMF/WMF/TIFF/BMP cần đọc sang PNG (cache theo hash ảnh gốc). Không
+    chuyển được -> skipped."""
     need = [f for f, _ in todo if f.content_type in CONVERTIBLE]
     if not need:
         return todo

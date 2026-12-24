@@ -1,4 +1,5 @@
-"""Cache JSON trên đĩa theo khoá nội dung (hash). Ghi nguyên tử để các luồng song song không đọc file dở."""
+"""Cache JSON trên đĩa theo khoá nội dung (hash). Ghi nguyên tử để các luồng song song
+không đọc file dở."""
 
 from __future__ import annotations
 

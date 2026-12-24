@@ -1,0 +1,21 @@
+# Context của dong-goi-image/Dockerfile là gốc repo: mặc định loại hết, chỉ cho vào đúng những gì image cần.
+# Không bao giờ vào image: .env, token.txt, *.pem, dữ liệu khách hàng, source_skill, examples/.
+*
+!setup.py
+!MANIFEST.in
+!README.md
+!requirements.txt
+!requirements-api.txt
+!requirements-deploy.txt
+!requirements-dev.txt
+!skillops
+!dong-goi-image/chay_agent.py
+!dong-goi-image/kiem-tra
+!dong-goi-image/agents
+!dong-goi-image/requirements
+!dong-goi-image/build
+**/__pycache__
+**/*.pyc
+**/*.pem
+**/.env
+**/.llm_cache

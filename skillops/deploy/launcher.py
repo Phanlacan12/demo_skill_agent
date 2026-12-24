@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import BinaryIO
 
+from skillops.a2a.workspace import pid_alive
 from skillops.deploy.project import ProjectConfig
 from skillops.deploy.runtime import DeployRuntime
 from skillops.utils import ConfigSingleton, LogManager
@@ -136,13 +137,7 @@ class ProcessLauncher(metaclass=ConfigSingleton):
             return False
         if pid in self._children:
             return self._children[pid].poll() is None
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        return True
+        return pid_alive(pid)
 
     @staticmethod
     def is_our_api(pid: int, port: int) -> bool:

@@ -1,17 +1,22 @@
-# Vendored from platform-full/gateway/src/arllmgw/envelope.py (single-file, keep identical) — phong bì directLlm.credential.
-"""credentialEnvelope (alg "RSA-OAEP-256+A256GCM") — seal / open. Self-contained: depends only on `cryptography` and
-the standard library, so the platform can vendor (copy) this single file to produce envelopes.
+# Vendored from platform-full/gateway/src/arllmgw/envelope.py (single-file, keep
+# identical) — phong bì directLlm.credential.
+"""credentialEnvelope (alg "RSA-OAEP-256+A256GCM") — seal / open. Self-contained:
+depends only on `cryptography` and the standard library, so the platform can vendor
+(copy) this single file to produce envelopes.
 
 Layout (all binary, concatenated, then base64url WITHOUT padding → `ciphertext`):
 
-    wrapped_cek  k bytes   RSA-OAEP(SHA-256, MGF1-SHA-256, no label) of a fresh 32-byte AES key (k = modulus bytes,
-                           384 for RSA-3072, 512 for RSA-4096)
+    wrapped_cek  k bytes   RSA-OAEP(SHA-256, MGF1-SHA-256, no label) of a fresh 32-byte
+                           AES key (k = modulus bytes, 384 for RSA-3072, 512 for
+                           RSA-4096)
     iv           12 bytes  random GCM nonce
     body         n bytes   AES-256-GCM ciphertext of the secret (UTF-8)
     tag          16 bytes  GCM tag
 
-GCM additional authenticated data (AAD) = ASCII "RSA-OAEP-256+A256GCM:" + keyId (binds the envelope to its keyId).
-The JSON object sent to the gateway: {"keyId": <keyId>, "alg": "RSA-OAEP-256+A256GCM", "ciphertext": <base64url>}.
+GCM additional authenticated data (AAD) = ASCII "RSA-OAEP-256+A256GCM:" + keyId (binds
+the envelope to its keyId).
+The JSON object sent to the gateway: {"keyId": <keyId>, "alg": "RSA-OAEP-256+A256GCM",
+"ciphertext": <base64url>}.
 RSA keys: at least 2048 bits accepted; 3072 bits recommended (keygen default)."""
 
 from __future__ import annotations
@@ -34,7 +39,8 @@ _OAEP = padding.OAEP(
 
 
 class EnvelopeError(Exception):
-    """Envelope cannot be opened. The message never contains key material or plaintext."""
+    """Envelope cannot be opened. The message never contains key material or
+    plaintext."""
 
 
 def b64url_encode(data: bytes) -> str:
@@ -64,7 +70,8 @@ def load_private_key(pem: bytes, password: bytes | None = None) -> rsa.RSAPrivat
 
 
 def seal(secret: bytes, public_key_pem: bytes, key_id: str) -> dict[str, str]:
-    """Encrypt `secret` for the gateway key `key_id`; returns the credentialEnvelope object."""
+    """Encrypt `secret` for the gateway key `key_id`; returns the credentialEnvelope
+    object."""
     if not key_id or len(key_id) > 64:
         raise ValueError("keyId must be 1-64 characters")
     pub = load_public_key(public_key_pem)
@@ -121,7 +128,8 @@ def generate_keypair(bits: int = 3072) -> tuple[bytes, bytes]:
 
 
 def public_jwk(public_key_pem: bytes, key_id: str | None = None) -> dict[str, str]:
-    """Public key as a JWK (kty RSA, n, e[, kid]) — the shape the contract's EncryptTo uses."""
+    """Public key as a JWK (kty RSA, n, e[, kid]) — the shape the contract's EncryptTo
+    uses."""
     nums = load_public_key(public_key_pem).public_numbers()
 
     def b(i: int) -> str:

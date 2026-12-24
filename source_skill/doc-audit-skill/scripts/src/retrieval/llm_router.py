@@ -1,5 +1,6 @@
-"""Định tuyến dự phòng: model phụ chọn section qua mục lục có tóm tắt cho các tiêu chí mà code định tuyến yếu
-(không section nào chứa từ khoá của tiêu chí). Một lời gọi cho mỗi tài liệu, kết quả cache theo nội dung.
+"""Định tuyến dự phòng: model phụ chọn section qua mục lục có tóm tắt cho các tiêu chí
+mà code định tuyến yếu (không section nào chứa từ khoá của tiêu chí). Một lời gọi cho
+mỗi tài liệu, kết quả cache theo nội dung.
 """
 
 from __future__ import annotations
@@ -52,7 +53,8 @@ def llm_route(
     toc_chars: int,
     prompt_hash: str = "",
 ) -> tuple[dict[str, list[int]], list[dict]]:
-    """-> (mã tiêu chí -> section được chọn, bản ghi call). Section id không hợp lệ bị bỏ."""
+    """-> (mã tiêu chí -> section được chọn, bản ghi call). Section id không hợp lệ bị
+    bỏ."""
     if not criteria:
         return {}, []
     toc = toc_with_summaries(index, notes, toc_chars)
@@ -66,7 +68,8 @@ def llm_route(
     if (hit := cache.get(key)) is not None:
         return {k: v for k, v in hit.items()}, []
     user = (
-        f"## Mục lục tài liệu {kind.upper()} ([id] tiêu đề — tóm tắt)\n{toc}\n\n## Tiêu chí\n{crit}\n\n"
+        f"## Mục lục tài liệu {kind.upper()} ([id] tiêu đề — tóm "
+        f"tắt)\n{toc}\n\n## Tiêu chí\n{crit}\n\n"
         "Trả về `results`: mỗi tiêu chí một phần tử."
     )
     out, rec = invoke(f"router#{kind}", system, user, PickList)

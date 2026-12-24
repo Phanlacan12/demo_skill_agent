@@ -1,0 +1,34 @@
+# Project một agent cho image sizing-audit (dong-goi-image): chỉ agent A2A, không gateway / MLflow / Redis lúc chạy.
+# Skill thẩm định sizing hạ tầng (37 tiêu chí: Sizing 18 + đối chiếu 8 được chấm; SAD 10, LLD 1 là căn cứ), lấy từ
+# repo sizing_skill_agent (trước mang tên doc-audit), đăng ký trên MLflow với tên sizing-audit.
+# Khối a2a giữ giới hạn / khoá / llm như doc-audit trong trien-khai/tham-dinh.yaml của skill.
+# mlflow chỉ dùng khi xuat_skill.py kéo bản skill trên máy dev; trong container skill đọc từ bundle (chay_agent.py).
+
+project: image-sizing-audit
+
+mlflow:
+  tracking_uri: ${MLFLOW_TRACKING_URI:-http://localhost:5001}
+
+gateway:
+  # địa chỉ gốc BE gọi, card trỏ <PUBLIC_URL>/sizing-audit/0.1.0/a2a như khi qua gateway
+  public_url: ${PUBLIC_URL:-}
+
+skills:
+  sizing-audit:
+    alias: prod
+    a2a:
+      agent_code: sizing-audit   # khớp agentCode trong a2a/agent-card.yaml của skill (integration.code SIZAUDIT)
+      agent_version: 0.1.0       # đổi khai báo card -> tăng, BE đăng ký phiên bản mới
+      max_active_tasks: 2
+      api_keys: ["${A2A_API_KEY:-}", "${A2A_API_KEY_OLD:-}"]   # X-API-Key (>= 32 ký tự), 2 khoá khi xoay
+      private_key_file: ${A2A_PRIVATE_KEY_FILE:-/run/secrets/a2a/agent-llm.pem}
+      max_output_tokens: 16000
+      # direct (mặc định): BE gửi API key trong directLlm.credential của từng lệnh (mã hoá bằng khoá công khai
+      # trong card, agent mở bằng agent-llm.pem); providerType claude_cli -> `claude -p` chỉ nhận ANTHROPIC_API_KEY
+      # của lệnh, anthropic_api -> gọi thẳng Messages API. agent: model đã eval, ANTHROPIC_API_KEY của Pod.
+      llm: ${A2A_LLM_MODE:-direct}
+
+log:
+  level: ${LOG_LEVEL:-INFO}
+  format: ${LOG_FORMAT:-json}
+  dir: /tmp/logs

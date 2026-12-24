@@ -4,6 +4,8 @@ SkillRegistry (MLflow), Evaluator, các tiến trình API (launcher + HTTP) và 
 """
 
 import copy
+import json
+import sys
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,10 +15,63 @@ import yaml
 
 from skillops.a2a.card import AgentCard
 from skillops.a2a.envelope import DirectKey, generate_keypair
+from skillops.a2a.schema import ContractSchema
 from skillops.config import SkillConfig
 from skillops.evaluation import EvalOutcome
 
 DECLARATION = Path(__file__).parent / "data" / "a2a" / "agent-card.yaml"
+SAMPLE_CARD = (
+    Path(__file__).resolve().parents[1]
+    / "template_a2a/agent-urd-sample/agent-card.yaml"
+)
+
+
+def key_paths(node, at=""):
+    """Mọi đường dẫn khoá trong một tài liệu YAML."""
+    if isinstance(node, list):
+        return {p for value in node for p in key_paths(value, f"{at}[]")}
+    if not isinstance(node, dict):
+        return set()
+    found = {f"{at}/{key}" for key in node}
+    return found.union(*(key_paths(v, f"{at}/{k}") for k, v in node.items()))
+
+
+def card_gaps(declaration: dict) -> set[str]:
+    """Đường dẫn khoá có trong card của agent mẫu (template_a2a) mà khai báo thiếu."""
+    sample = yaml.safe_load(SAMPLE_CARD.read_text(encoding="utf-8"))
+    return key_paths(sample) - key_paths(declaration)
+
+
+def finish(platform, task_id: str, command_id: str, timeout: float = 60):
+    """Chờ lượt kết thúc: (callback cuối, items theo mã); result nếu có phải đúng
+    schema ResultDocument."""
+    final = platform.wait_final(task_id, timeout)
+    result = platform.read_json(f"{command_id}/result")
+    if result is not None:
+        assert ContractSchema().errors("ResultDocument", result) == []
+    return final, {i["criterionCode"]: i for i in (result or {}).get("items", [])}
+
+
+class FakeCli:
+    """Lệnh `claude` giả trong thư mục `state`: script ghi mỗi lời gọi vào
+    call_<n>.json và trả câu trả lời thứ n của replies.json."""
+
+    def __init__(self, state: Path, script: str):
+        """Ghi `script` (mã Python, sau shebang) thành state/claude, cho chạy được."""
+        self.state = state
+        exe = state / "claude"
+        exe.write_text(f"#!{sys.executable}\n" + script, encoding="utf-8")
+        exe.chmod(0o755)
+        self.path = str(exe)
+
+    def reply(self, *replies):
+        """Các câu trả lời lần lượt cho từng lời gọi."""
+        (self.state / "replies.json").write_text(json.dumps(replies), encoding="utf-8")
+
+    def calls(self):
+        """Các lời gọi đã ghi, theo thứ tự."""
+        files = sorted(self.state.glob("call_*.json"), key=lambda p: int(p.stem[5:]))
+        return [json.loads(p.read_text()) for p in files]
 
 
 @cache

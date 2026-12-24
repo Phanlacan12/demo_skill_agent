@@ -25,7 +25,8 @@ PRODUCT_TYPES = ("Mới", "Nâng cấp")
 
 
 def _has_drawing(para) -> bool:
-    """Ảnh DrawingML (w:drawing) và ảnh/đối tượng nhúng kiểu cũ VML/OLE (w:pict, w:object, v:imagedata)."""
+    """Ảnh DrawingML (w:drawing) và ảnh/đối tượng nhúng kiểu cũ VML/OLE (w:pict,
+    w:object, v:imagedata)."""
     xml = para._element.xml
     return any(
         tag in xml
@@ -41,7 +42,8 @@ def _has_drawing(para) -> bool:
 
 
 def _first_heading1(paragraphs: list) -> int | None:
-    """Index paragraph Heading 1 đầu tiên — mọi thứ trước nó là front matter (bìa, bảng ký, lịch sử, mục lục)."""
+    """Index paragraph Heading 1 đầu tiên — mọi thứ trước nó là front matter (bìa, bảng
+    ký, lịch sử, mục lục)."""
     for p in paragraphs:
         if p["text"] and p["style"] == "Heading 1":
             return p["index"]
@@ -92,7 +94,8 @@ def _auto_numbers(doc) -> dict:
             if start is not None:
                 starts[(num_id, int(over.get(qn("w:ilvl"))))] = int(start)
 
-    labels, counters, seen = {}, {}, set()
+    labels, seen = {}, set()
+    counters: dict[str, dict[int, int]] = {}
     for p in doc.element.body.iter(qn("w:p")):
         ppr = p.find(qn("w:pPr"))
         num_pr = ppr.find(qn("w:numPr")) if ppr is not None else None
@@ -231,18 +234,23 @@ def main():
         )
         loaded[label] = {"file": str(path), "raw": out_file.name}
         print(
-            f"{label}: {raw['total_paragraphs']} paragraphs, {raw['total_tables']} tables, "
+            f"{label}: {raw['total_paragraphs']} paragraphs, "
+            f"{raw['total_tables']} tables, "
             f"{raw['total_images']} images → {out_file.name}"
         )
 
     if "SRS" not in loaded:
         print(
-            "WARNING: thiếu SRS → các rule đối chiếu SRS (A03, A04, A06, A08, A16, C04, F03, F06) không được 'Đạt'"
+            "WARNING: thiếu SRS → các rule đối chiếu SRS (A03, A04, A06, A08, "
+            "A16, C04, F03, F06) không được 'Đạt'"
         )
     print(
         "NOTE: nhóm G (chiến lược)"
         + (", E11, E13, E14 (URD bản trước, PRD)" if args.type == "Nâng cấp" else "")
-        + " cần tài liệu ngoài phạm vi skill → agent chấm phần có trong URD, còn lại 'Cần người kiểm tra'"
+        + (
+            " cần tài liệu ngoài phạm vi skill → agent chấm phần có trong URD, "
+            "còn lại 'Cần người kiểm tra'"
+        )
     )
 
     manifest = {

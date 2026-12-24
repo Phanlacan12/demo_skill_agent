@@ -1,10 +1,13 @@
 """Định danh phiên bản prompt để so sánh kết quả giữa các lần sửa prompt.
 
-- prompt_version: hash của TẤT CẢ template trong prompts.py + toàn bộ checklist (knowledge_base/checklists/*.yaml).
-  Sửa bất kỳ chữ nào trong prompt hoặc checklist -> version đổi.
-- agent_hashes: hash riêng cho prompt thực tế của từng agent (template + COMMON_RULES + DOC_TEMPLATE + TASK_TEMPLATE
-  + CRITERION_TEMPLATE + checklist agent đó dùng) -> biết chính xác agent nào bị ảnh hưởng bởi một thay đổi.
-- checklist_version: hash riêng của các file checklist (đổi tiêu chí mà không đổi prompt vẫn nhận ra).
+- prompt_version: hash của TẤT CẢ template trong prompts.py + toàn bộ checklist
+  (knowledge_base/checklists/*.yaml). Sửa bất kỳ chữ nào trong prompt hoặc checklist ->
+  version đổi.
+- agent_hashes: hash riêng cho prompt thực tế của từng agent (template + COMMON_RULES
+  + DOC_TEMPLATE + TASK_TEMPLATE + CRITERION_TEMPLATE + checklist agent đó dùng) -> biết
+  chính xác agent nào bị ảnh hưởng bởi một thay đổi.
+- checklist_version: hash riêng của các file checklist (đổi tiêu chí mà không đổi prompt
+  vẫn nhận ra).
 - code_version: git sha, vì sửa validators/parser cũng làm thay đổi kết quả.
 """
 
@@ -54,7 +57,8 @@ def prompt_manifest() -> dict:
 
 
 def git_version() -> str | None:
-    """Bản đóng gói skill không có git: dùng scripts/VERSION (phiên bản + commit của repo nguồn)."""
+    """Bản đóng gói skill không có git: dùng scripts/VERSION (phiên bản + commit của
+    repo nguồn)."""
     version_file = ROOT_DIR / "VERSION"
     if version_file.exists():
         return version_file.read_text(encoding="utf-8").strip()

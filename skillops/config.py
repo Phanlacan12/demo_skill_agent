@@ -204,6 +204,32 @@ A2A_LLM_MODES = ("direct", "agent")
 
 
 @dataclass(frozen=True)
+class WorkspaceConfig:
+    """Không gian tạm trên đĩa riêng cho mỗi tiến trình (skillops/a2a/workspace.py).
+
+    Trong file project là ba khoá phẳng của `skills.<tên>.a2a`: `workspace`
+    (enabled), `work_dir`, `min_free_gb`; xem A2AConfig.
+    """
+
+    enabled: bool = False
+    work_dir: str = ""
+    min_free_gb: float = 0
+
+    @property
+    def active(self) -> bool:
+        """Bật khi `workspace: true` hoặc có `work_dir`."""
+        return bool(self.enabled or self.work_dir)
+
+
+# khoá phẳng của mục a2a trong YAML -> trường của WorkspaceConfig
+WORKSPACE_KEYS = {
+    "workspace": "enabled",
+    "work_dir": "work_dir",
+    "min_free_gb": "min_free_gb",
+}
+
+
+@dataclass(frozen=True)
 class A2AConfig:
     """Agent A2A mà BE thấy (mục `skills.<tên>.a2a` của file project).
 
@@ -237,14 +263,12 @@ class A2AConfig:
     max_output_tokens: int = 8192
     llm: str = "direct"
     public_url: str = ""
-    workspace: bool = False
-    work_dir: str = ""
-    min_free_gb: float = 0
+    workspace: WorkspaceConfig = WorkspaceConfig()
 
     @property
     def uses_workspace(self) -> bool:
         """Không gian tạm riêng của tiến trình có được bật không."""
-        return bool(self.workspace or self.work_dir)
+        return self.workspace.active
 
     @classmethod
     def dev(cls, skill: str) -> A2AConfig:
@@ -598,14 +622,20 @@ class ConfigLoader(metaclass=Singleton):
 
     def build_a2a(self, data: Any, name: str = "a2a") -> A2AConfig:
         """Dựng A2AConfig từ một mục YAML; kiểm khuôn agent_version, khoá."""
+        data = dict(data) if isinstance(data, Mapping) else data
+        ws = {
+            field: data.pop(key)
+            for key, field in WORKSPACE_KEYS.items()
+            if isinstance(data, dict) and key in data
+        }
         a2a = self.section(A2AConfig, data, name)
-        self.cast_fields(
-            a2a, max_active_tasks=int, max_output_tokens=int, min_free_gb=float
-        )
-        if "workspace" in a2a and isinstance(a2a["workspace"], str):
-            a2a["workspace"] = a2a["workspace"].strip().lower() in ("1", "true", "yes")
-        if "work_dir" in a2a:
-            a2a["work_dir"] = str(a2a["work_dir"] or "")
+        self.cast_fields(a2a, max_active_tasks=int, max_output_tokens=int)
+        self.cast_fields(ws, min_free_gb=float)
+        if isinstance(ws.get("enabled"), str):
+            ws["enabled"] = ws["enabled"].strip().lower() in ("1", "true", "yes")
+        if "work_dir" in ws:
+            ws["work_dir"] = str(ws["work_dir"] or "")
+        a2a["workspace"] = WorkspaceConfig(**ws)
         for key in ("api_keys", "smoke_commands"):
             raw = a2a.get(key) or ()
             if isinstance(raw, str) or not all(isinstance(v, str) for v in raw):

@@ -22,7 +22,7 @@ nằm trong tag của version).
           api_keys: ["${A2A_KEY}", "${A2A_KEY_OLD:-}"]
           private_key_file: ${AGENT_LLM_PRIVATE_KEY_FILE}
           smoke_commands: [smoke/lenh-1.yaml]
-          llm: direct                   # direct: directLlm của lệnh | agent: model của agent
+          llm: direct          # direct: directLlm của lệnh | agent: model của agent
     log: {level: INFO, format: text, dir: logs}   # dir: log từng tiến trình agent
 
     skillops --project van-thu.yaml deploy --skill doi-soat-yeu-cau

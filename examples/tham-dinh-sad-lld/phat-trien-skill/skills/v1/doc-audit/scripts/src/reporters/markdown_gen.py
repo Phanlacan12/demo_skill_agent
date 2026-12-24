@@ -206,7 +206,8 @@ def _human_review(r: AuditReport) -> list[str]:
             "|---|---|---|---|---|---|---|",
         ]
         out += [
-            f"| `{x.criterion_id}` | {_cell(x.title)} | {STATUS_LABEL[x.agent_status.value]} "
+            f"| `{x.criterion_id}` | {_cell(x.title)} "
+            f"| {STATUS_LABEL[x.agent_status.value] if x.agent_status else '-'} "
             f"| {STATUS_LABEL[x.status.value]} | {_cell(x.review_note)} "
             f"| {_evidence(x.evidence[:1])} | {_cell(x.reviewed_by)} |"
             for x in items

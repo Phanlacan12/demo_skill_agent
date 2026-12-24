@@ -1,4 +1,5 @@
-"""Giao tiếp A2A 1.0 (dự thảo mục 2): A1 Agent Card, A2–A4 JSON-RPC (SendMessage, GetTask, CancelTask), callback.
+"""Giao tiếp A2A 1.0 (dự thảo mục 2): A1 Agent Card, A2–A4 JSON-RPC (SendMessage,
+GetTask, CancelTask), callback.
 Dịch giữa giao thức và use case; không chứa nghiệp vụ."""
 
 from __future__ import annotations
@@ -53,10 +54,11 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-# ── A1: Agent Card (agent-card.yaml) ────────────────────────────────────────────────────────────────────────────
+# ── A1: Agent Card (agent-card.yaml) ──────────────────────────────────────────────────
 @dataclass(frozen=True)
 class AgentCard:
-    """Card A2A nạp từ YAML; `params` của extension Agent Review là khai báo agent (AgentReviewExtension). Mã / phiên bản agent lấy từ đây."""
+    """Card A2A nạp từ YAML; `params` của extension Agent Review là khai báo agent
+    (AgentReviewExtension). Mã / phiên bản agent lấy từ đây."""
 
     raw: dict[str, Any]
 
@@ -84,17 +86,18 @@ class AgentCard:
         cli: bool = False,
         cli_login: bool = False,
     ) -> AgentCard:
-        """Điền khoá công khai cho llmAccess.direct (từ khoá bí mật của agent). Không có khoá → chỉ còn chế độ gateway.
-        Không có Claude CLI → bỏ claude_cli khỏi providerTypes; không có đăng nhập CLI riêng → bỏ selfCredential.
+        """Điền khoá công khai cho llmAccess.direct (từ khoá bí mật của agent). Không có
+        khoá → chỉ còn chế độ gateway.
+        Không có Claude CLI → bỏ claude_cli khỏi providerTypes; không có đăng nhập CLI
+        riêng → bỏ selfCredential.
         """
         card = json.loads(json.dumps(self.raw))
         ext = next(e for e in card["capabilities"]["extensions"] if e["uri"] == EXT)
         access = ext["params"].get("llmAccess")
         if access is None:
             return AgentCard(card)
-        if (
-            "direct" not in access["modes"]
-        ):  # card chỉ gateway / none (vd agent-card-gateway.yaml): không có khoá để điền
+        # card chỉ gateway / none (vd agent-card-gateway.yaml): không có khoá để điền
+        if "direct" not in access["modes"]:
             return AgentCard(card)
         if public_jwk:
             d = access["direct"]
@@ -113,7 +116,8 @@ class AgentCard:
         else:
             if "gateway" not in access["modes"] and "none" not in access["modes"]:
                 raise RuntimeError(
-                    "Card chỉ khai direct (không dùng LLM gateway): cần AGENT_LLM_PRIVATE_KEY_FILE để mở "
+                    "Card chỉ khai direct (không dùng LLM gateway): "
+                    "cần AGENT_LLM_PRIVATE_KEY_FILE để mở "
                     "khoá API nền tảng giao"
                 )
             access["modes"] = [m for m in access["modes"] if m != "direct"]
@@ -149,7 +153,7 @@ class AgentCard:
         return card
 
 
-# ── task A2A ────────────────────────────────────────────────────────────────────────────────────────────────────────
+# ── task A2A ──────────────────────────────────────────────────────────────────────────
 class Task:
     def __init__(self, cmd: RunCommand, notifier: PushNotifier):
         self.id, self.context_id = str(uuid.uuid4()), str(uuid.uuid4())
@@ -187,15 +191,17 @@ class Task:
         total: int | None = None,
         usage: dict[str, Any] | None = None,
     ) -> None:
-        """Callback đang chạy; usage (1.3.0) = usage cộng dồn tới lúc gửi — giữ lại để gửi kèm mọi callback sau."""
+        """Callback đang chạy; usage (1.3.0) = usage cộng dồn tới lúc gửi — giữ lại để
+        gửi kèm mọi callback sau."""
         p: dict[str, Any] = {"milestone": milestone, "stepLabel": label[:200]}
         if total:
             p.update(done=done or 0, total=total)
         if usage is not None:
             self.usage = usage
-        self.transition(
-            State.WORKING, progress=p, **({"usage": self.usage} if self.usage else {})
-        )
+        if self.usage:
+            self.transition(State.WORKING, progress=p, usage=self.usage)
+        else:
+            self.transition(State.WORKING, progress=p)
 
     def cancel(self) -> None:
         self.canceled = True
@@ -203,7 +209,8 @@ class Task:
 
 
 class TaskRegistry:
-    """Task trong bộ nhớ, an toàn luồng; một messageId chỉ tạo một task (gửi lặp → task cũ)."""
+    """Task trong bộ nhớ, an toàn luồng; một messageId chỉ tạo một task (gửi lặp → task
+    cũ)."""
 
     def __init__(self, max_active: int):
         self.max_active = max_active
@@ -243,7 +250,7 @@ def run_task(task: Task, review: ReviewUrd) -> None:
         )
 
 
-# ── A2–A4: JSON-RPC ─────────────────────────────────────────────────────────────────────────────────────────────────
+# ── A2–A4: JSON-RPC ───────────────────────────────────────────────────────────────────
 def _ok(rid: Any, result: dict[str, Any]) -> JSONResponse:
     return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": result})
 

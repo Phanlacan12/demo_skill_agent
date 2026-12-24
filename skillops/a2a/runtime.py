@@ -141,7 +141,6 @@ class RunContext:
     def __init__(self, task: Task, env: RunEnv, skill_dir: Path, work: Path) -> None:
         """task: task A2A; env: hạ tầng của executor; work: thư mục tạm của lượt."""
         self.task = task
-        self.cmd: RunCommand = task.cmd
         self.env = env
         self.skill_dir = skill_dir
         self.work = work
@@ -157,6 +156,11 @@ class RunContext:
         self._llm: Any = None
 
     # ---------- đầu vào ----------
+    @property
+    def cmd(self) -> RunCommand:
+        """Lệnh ar.run.v1 của task."""
+        return self.task.cmd
+
     @property
     def options(self) -> dict[str, Any]:
         """Tuỳ chọn của lệnh, bù mặc định theo `declaration.options` của card."""

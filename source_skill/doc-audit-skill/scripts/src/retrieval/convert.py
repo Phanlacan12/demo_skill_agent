@@ -1,11 +1,14 @@
-"""Chuyển ảnh mà model vision không nhận (EMF/WMF – thường dán từ Visio, TIFF, BMP) sang PNG.
+"""Chuyển ảnh mà model vision không nhận (EMF/WMF – thường dán từ Visio, TIFF, BMP) sang
+PNG.
 
 Thứ tự thử:
-1. LibreOffice (`soffice --headless --convert-to png`) – đọc được EMF/WMF vector. Ảnh vector được xuất với chiều
-   rộng `width_px` (giữ tỷ lệ theo khung trong header EMF/WMF) để chữ nhỏ trên sơ đồ còn đọc được.
+1. LibreOffice (`soffice --headless --convert-to png`) – đọc được EMF/WMF vector. Ảnh
+   vector được xuất với chiều rộng `width_px` (giữ tỷ lệ theo khung trong header
+   EMF/WMF) để chữ nhỏ trên sơ đồ còn đọc được.
 2. Inkscape (`inkscape --export-type=png`).
-3. Không có công cụ nào: trích ảnh bitmap nhúng trong EMF (EMR_STRETCHDIBITS) bằng Python thuần. Chỉ được với EMF
-   bọc một ảnh chụp; sơ đồ vẽ vector (Visio) cần LibreOffice/Inkscape.
+3. Không có công cụ nào: trích ảnh bitmap nhúng trong EMF (EMR_STRETCHDIBITS) bằng
+   Python thuần. Chỉ được với EMF bọc một ảnh chụp; sơ đồ vẽ vector (Visio) cần
+   LibreOffice/Inkscape.
 
 PNG đã chuyển được cache theo hash ảnh gốc (cache_dir/converted/), không chuyển lại.
 """
@@ -93,7 +96,10 @@ def convert_to_png(
         return png, ""
     if conv.kind == "builtin":
         return None, (
-            f"{ext[1:].upper()} vẽ vector, cần LibreOffice hoặc Inkscape để chuyển sang PNG"
+            (
+                f"{ext[1:].upper()} vẽ vector, cần LibreOffice hoặc Inkscape để "
+                "chuyển sang PNG"
+            )
             if ext in (".emf", ".wmf")
             else f"{ext[1:].upper()} cần LibreOffice hoặc Inkscape"
         )
@@ -108,7 +114,8 @@ def _external(
         out_dir.mkdir()
         src.write_bytes(blob)
         if conv.kind == "libreoffice":
-            # profile riêng: không đụng (và không bị khoá bởi) LibreOffice đang mở của người dùng
+            # profile riêng: không đụng (và không bị khoá bởi) LibreOffice đang mở của
+            # người dùng
             base = [
                 conv.path,
                 f"-env:UserInstallation=file://{Path(tmp) / 'profile'}",
@@ -149,7 +156,8 @@ def _external(
 
 
 def target_size(blob: bytes, ext: str, width_px: int) -> tuple[int, int] | None:
-    """Kích thước xuất giữ tỷ lệ khung của ảnh vector; None nếu không đọc được header."""
+    """Kích thước xuất giữ tỷ lệ khung của ảnh vector; None nếu không đọc được
+    header."""
     try:
         if (
             ext == ".emf"
@@ -175,13 +183,14 @@ def target_size(blob: bytes, ext: str, width_px: int) -> tuple[int, int] | None:
     return width_px, max(1, round(width_px * h / w))
 
 
-# ---------------------------------------------------------------- EMF -> bitmap nhúng (không cần công cụ ngoài)
+# ---------------------------------------- EMF -> bitmap nhúng (không cần công cụ ngoài)
 
 EMR_EOF, EMR_STRETCHDIBITS = 14, 81
 
 
 def emf_embedded_bitmap(blob: bytes, min_pixels: int = 10_000) -> bytes | None:
-    """Ảnh bitmap lớn nhất nhúng trong EMF (EMR_STRETCHDIBITS, 24/32 bit không nén) -> PNG."""
+    """Ảnh bitmap lớn nhất nhúng trong EMF (EMR_STRETCHDIBITS, 24/32 bit không nén) ->
+    PNG."""
     best: tuple[int, bytes] | None = None
     pos = 0
     while pos + 8 <= len(blob):

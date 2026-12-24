@@ -1,4 +1,5 @@
-"""Chạy agent thật qua HTTP: server giả đóng vai S3 (URL ký sẵn) + webhook của nền tảng; kiểm theo hợp đồng A2A (agent-review/nguon/hop-dong/agent-a2a/v1)."""
+"""Chạy agent thật qua HTTP: server giả đóng vai S3 (URL ký sẵn) + webhook của nền tảng;
+kiểm theo hợp đồng A2A (agent-review/nguon/hop-dong/agent-a2a/v1)."""
 
 from __future__ import annotations
 
@@ -7,9 +8,7 @@ import io
 import json
 import os
 import socket
-import sys
 import tarfile
-import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,7 +18,10 @@ from typing import ClassVar
 import httpx
 import pytest
 import uvicorn
+from cryptography.hazmat.primitives import serialization
 from jsonschema import Draft202012Validator
+from moi_truong_agent import nap_app
+from urd_agent.llm_envelope import load_private_key
 
 CONTRACT = Path(
     os.environ.get(
@@ -30,41 +32,19 @@ CONTRACT = Path(
 )
 BUNDLE = json.loads((CONTRACT / "a2a.schema.json").read_text())
 RUN_TOKEN = "r" * 43
-KEY = "khoa-thu-32-ky-tu-xxxxxxxxxxxxxxxx"
-os.environ["AR_API_KEY"] = KEY
+# môi trường agent đặt trong moi_truong_agent.py (trước khi import app)
+agent = nap_app()
+KEY = os.environ["AR_API_KEY"]
 DIRECT_API_KEY = "sk-ant-thu-khong-duoc-lo-ra-ngoai"
-_PRIV, _PUB = __import__("urd_agent.llm_envelope", fromlist=["x"]).generate_keypair(
-    3072
+_PUB = (
+    load_private_key(Path(os.environ["AGENT_LLM_PRIVATE_KEY_FILE"]).read_bytes())
+    .public_key()
+    .public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
 )
-_KEYFILE = Path(tempfile.mkdtemp(prefix="urd-key-")) / "agent-llm.pem"
-_KEYFILE.write_bytes(_PRIV)
-os.environ["AGENT_LLM_PRIVATE_KEY_FILE"] = str(
-    _KEYFILE
-)  # bật chế độ directLlm (khoá bí mật của agent)
-# Claude CLI giả (1.4.0 direct claude_cli): ghi lại argv / token nhận được, trả JSON như `claude -p --output-format json`
-_CLI_DIR = Path(tempfile.mkdtemp(prefix="urd-cli-"))
-_CLI_LOG = _CLI_DIR / "calls.jsonl"
-_CLI = _CLI_DIR / "claude"
-_CLI.write_text(f"""#!{sys.executable}
-import json, os, sys
-prompt = sys.stdin.read()
-with open({str(_CLI_LOG)!r}, "a") as f:
-    f.write(json.dumps({{"argv": sys.argv[1:], "oauth": os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"),
-                        "apikey": os.environ.get("ANTHROPIC_API_KEY"), "prompt": prompt}}) + "\\n")
-print(json.dumps({{"type": "result", "is_error": False, "session_id": "cli-sess-1", "result": "",
-                  "structured_output": {{"items": []}},
-                  "usage": {{"input_tokens": 7, "output_tokens": 300, "cache_read_input_tokens": 0,
-                            "cache_creation_input_tokens": 5000}},
-                  "modelUsage": {{"claude-sonnet-5-5": {{}}}}, "total_cost_usd": 0.02}}))
-""")
-_CLI.chmod(0o755)
-os.environ["AGENT_CLAUDE_CLI"] = str(_CLI)
-CLI_OWN_TOKEN = "sk-ant-oat-cua-agent-khong-duoc-lo"
-os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = (
-    CLI_OWN_TOKEN  # đăng nhập riêng trong môi trường: agent không được dùng
-)
-
-import app as agent
+_CLI_LOG = Path(os.environ["AGENT_CLAUDE_CLI"]).with_name("calls.jsonl")
+CLI_OWN_TOKEN = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
 
 
 def free_port() -> int:
@@ -107,8 +87,9 @@ class Fake(BaseHTTPRequestHandler):
         self.end_headers()
 
     def llm(self, body):
-        """Gateway giả (llm-gateway/v1, ApiResponse VNPT) hoặc nhà cung cấp giả (Anthropic Messages, direct): kiểm luật,
-        rồi trả lời như một model (toàn văn: mọi tiêu chí; theo mục: một tiêu chí)."""
+        """Gateway giả (llm-gateway/v1, ApiResponse VNPT) hoặc nhà cung cấp giả
+        (Anthropic Messages, direct): kiểm luật, rồi trả lời như một model (toàn văn:
+        mọi tiêu chí; theo mục: một tiêu chí)."""
         direct = self.path.startswith("/direct/")
         if direct:  # gọi thẳng nhà cung cấp: khoá đã mở từ phong bì
             assert (
@@ -694,7 +675,8 @@ def test_bad_key_and_unknown_task(env):
     )  # nền tảng dùng để thử khoá
 
 
-# ── chế độ directLlm: nền tảng giao kết nối AI (khoá mã hoá cho khoá công khai trong card), agent gọi thẳng ──────────
+# ── chế độ directLlm: nền tảng giao kết nối AI (khoá mã hoá cho khoá công khai trong
+# card), agent gọi thẳng ───────────────────────────────────────────────────────────────
 def test_card_declares_claude_cli(env):
     _, api = env
     d = httpx.get(f"{api}/.well-known/agent-card.json").json()["capabilities"][
@@ -707,11 +689,12 @@ def test_card_declares_claude_cli(env):
 
 
 def cli_run(base: str, api: str, cmd: str, token: str = "") -> dict:
-    """directLlm claude_cli: token của kết nối đi trong phong bì; không token = lệnh sai 1.5.0 (thử agent tự báo lỗi)."""
+    """directLlm claude_cli: token của kết nối đi trong phong bì; không token = lệnh sai
+    1.5.0 (thử agent tự báo lỗi)."""
     card = httpx.get(f"{api}/.well-known/agent-card.json").json()
     run = run_body(base, cmd, URD.encode(), with_repo=False)
     run.pop("execution")
-    d = {
+    d: dict[str, str | dict[str, str]] = {
         "providerType": "claude_cli",
         "model": "claude-sonnet-5-5",
         "dataBoundary": "external_masked",
@@ -743,7 +726,8 @@ def cli_run(base: str, api: str, cmd: str, token: str = "") -> dict:
     ("cmd", "token"), [("100000000000000021", "sk-ant-oat-cua-nguoi-chay")]
 )
 def test_direct_claude_cli(env, cmd, token):
-    """1.4.0 / 1.5.0: agent tự chạy Claude CLI (không qua gateway) bằng token của kết nối AI, đi trong phong bì."""
+    """1.4.0 / 1.5.0: agent tự chạy Claude CLI (không qua gateway) bằng token của kết
+    nối AI, đi trong phong bì."""
     base, api = env
     _CLI_LOG.write_text("")
     tid = send(api, base, cli_run(base, api, cmd, token), f"{cmd}-1").json()["result"][
@@ -925,7 +909,8 @@ def test_direct_and_execution_together_rejected(env):
     )
 
 
-# ── 0.6.0: card chỉ khai direct — không dùng LLM gateway; nền tảng giao khoá API + loại LLM + model ─────────────────
+# ── 0.6.0: card chỉ khai direct — không dùng LLM gateway; nền tảng giao khoá API +
+# loại LLM + model ─────────────────────────────────────────────────────────────────────
 def test_v060_card_direct_only(env_direct):
     _, api = env_direct
     c = httpx.get(f"{api}/.well-known/agent-card.json").json()
@@ -954,7 +939,8 @@ def _failed(api: str, base: str, run: dict, cmd: str, strict: bool = True) -> di
 
 
 def test_v060_without_key_agent_reports_error(env_direct):
-    """Lệnh không có directLlm (nền tảng không giao được khoá) → agent tự báo lỗi kèm việc người chạy cần làm."""
+    """Lệnh không có directLlm (nền tảng không giao được khoá) → agent tự báo lỗi kèm
+    việc người chạy cần làm."""
     base, api = env_direct
     cmd = "100000000000000030"
     run = run_body(base, cmd, URD.encode(), with_repo=False)
@@ -995,8 +981,8 @@ def test_v060_rejects_gateway_execution(env_direct):
 
 @pytest.mark.parametrize("provider", ["anthropic_api", "claude_cli"])
 def test_v060_runs_with_platform_key_and_reports_usage(env_direct, provider):
-    """Có khoá API + loại LLM + model từ nền tảng → chấm bình thường, usage byModel (via direct, requestIds) về nền tảng
-    ở khe result và trong callback đang chạy."""
+    """Có khoá API + loại LLM + model từ nền tảng → chấm bình thường, usage byModel (via
+    direct, requestIds) về nền tảng ở khe result và trong callback đang chạy."""
     base, api = env_direct
     cmd = "10000000000000004" + ("0" if provider == "anthropic_api" else "1")
     _CLI_LOG.write_text("")
@@ -1043,10 +1029,12 @@ def test_v060_model_outside_connection_rejected(env_direct):
     )
 
 
-# ── bản card gateway (agent-card-gateway.yaml, agent-urd-sample-gw): cách 1 qua LLM gateway, kho bằng bản chụp ────────
+# ── bản card gateway (agent-card-gateway.yaml, agent-urd-sample-gw): cách 1 qua LLM
+# gateway, kho bằng bản chụp ───────────────────────────────────────────────────────────
 @pytest.fixture(scope="module")
 def env_gw(env):
-    """Agent chạy bằng AGENT_CARD_FILE=agent-card-gateway.yaml — cùng image, cùng bộ mã với card 0.6.0 chỉ direct."""
+    """Agent chạy bằng AGENT_CARD_FILE=agent-card-gateway.yaml — cùng image, cùng bộ mã
+    với card 0.6.0 chỉ direct."""
     srv, api = serve(agent.build(agent.load_card("agent-card-gateway.yaml")))
     yield env[0], api
     srv.should_exit = True
@@ -1115,7 +1103,8 @@ def test_gateway_key_rejected_is_not_retried(env_gw):
 
 
 def test_gateway_card_rejects_direct_llm(env_gw, env_direct):
-    """Card gateway không khai direct: lệnh mang directLlm là lệnh sai → invalid_command (không mở phong bì)."""
+    """Card gateway không khai direct: lệnh mang directLlm là lệnh sai → invalid_command
+    (không mở phong bì)."""
     base, api = env_gw
     cmd = "100000000000000061"
     run = gw_run(base, cmd)

@@ -1,7 +1,8 @@
 """Pydantic models dùng chung cho lớp deterministic, LLM và reporter.
 
-Đơn vị kết quả là `CriterionResult`: mỗi tiêu chí trong checklist (knowledge_base/checklists/*.yaml) có đúng
-một kết quả, gồm trạng thái, bằng chứng trích nguyên văn và vị trí trong tài liệu.
+Đơn vị kết quả là `CriterionResult`: mỗi tiêu chí trong checklist
+(knowledge_base/checklists/*.yaml) có đúng một kết quả, gồm trạng thái, bằng chứng trích
+nguyên văn và vị trí trong tài liệu.
 """
 
 from datetime import datetime
@@ -13,7 +14,8 @@ from pydantic import BaseModel, Field
 DocKind = Literal["sad", "lld", "sizing", "cross"]
 SourceDoc = Literal["sad", "lld", "sizing"]
 Verdict = Literal["PASS", "PASS_WITH_CONDITIONS", "FAIL"]
-# Mô hình C4: context (C1), container (C2), component (C3), code (C4) + deployment và cross_cutting (NFR, bảo mật...)
+# Mô hình C4: context (C1), container (C2), component (C3), code (C4) + deployment và
+# cross_cutting (NFR, bảo mật...)
 C4Level = Literal[
     "context", "container", "component", "code", "deployment", "cross_cutting"
 ]
@@ -25,11 +27,15 @@ C4_LEVELS: tuple[str, ...] = (
     "deployment",
     "cross_cutting",
 )
-# Xử lý theo ngoại lệ của dự án (projects/<id>/waivers.yaml), do code áp sau khi chấm (src/waivers/apply.py):
-# - waived:          lỗi được hội đồng chấp nhận có điều kiện, ngoại lệ còn hạn -> không chặn, verdict tối đa PWC
-# - na_by_decision:  hội đồng quyết định tiêu chí không áp dụng cho dự án -> không tính lỗi
+# Xử lý theo ngoại lệ của dự án (projects/<id>/waivers.yaml), do code áp sau khi chấm
+# (src/waivers/apply.py):
+# - waived:          lỗi được hội đồng chấp nhận có điều kiện, ngoại lệ còn hạn ->
+#                    không chặn, verdict tối đa PWC
+# - na_by_decision:  hội đồng quyết định tiêu chí không áp dụng cho dự án -> không tính
+#                    lỗi
 # - waiver_expired:  có ngoại lệ nhưng đã quá hạn -> tính lỗi bình thường
-# - waiver_stale:    tiêu chí đã đổi nội dung sau khi duyệt ngoại lệ -> tính lỗi, cần hội đồng xác nhận lại
+# - waiver_stale:    tiêu chí đã đổi nội dung sau khi duyệt ngoại lệ -> tính lỗi, cần
+#                    hội đồng xác nhận lại
 # - resolved:        có ngoại lệ còn hạn nhưng kỳ này đã PASS -> đề xuất đóng ngoại lệ
 Disposition = Literal[
     "waived", "na_by_decision", "waiver_expired", "waiver_stale", "resolved"
@@ -49,17 +55,20 @@ class Severity(str, Enum):
 
 class Status(str, Enum):
     PASS = "PASS"  # đạt pass_when, có bằng chứng đã kiểm chứng
-    FAIL = "FAIL"  # có đề cập nhưng sai/thiếu so với pass_when, có bằng chứng đã kiểm chứng
+    # có đề cập nhưng sai/thiếu so với pass_when, có bằng chứng đã kiểm chứng
+    FAIL = "FAIL"
     MISSING = "MISSING"  # tài liệu không đề cập
     NA = "NA"  # không áp dụng (thoả na_when)
-    NEEDS_REVIEW = "NEEDS_REVIEW"  # không đủ căn cứ / bằng chứng không kiểm chứng được -> người thẩm định xem
+    # không đủ căn cứ / bằng chứng không kiểm chứng được -> người thẩm định xem
+    NEEDS_REVIEW = "NEEDS_REVIEW"
 
     @property
     def is_defect(self) -> bool:
         return self in (Status.FAIL, Status.MISSING)
 
 
-# Cờ gắn vào kết quả khi code hạ trạng thái hoặc phát hiện bất thường (xem src/checklist/assess.py)
+# Cờ gắn vào kết quả khi code hạ trạng thái hoặc phát hiện bất thường (xem
+# src/checklist/assess.py)
 FLAG_EVIDENCE_UNVERIFIED = (
     "evidence_unverified"  # LLM trích dẫn không khớp nguyên văn tài liệu
 )
@@ -74,7 +83,8 @@ FLAG_NOT_ANSWERED = "not_answered"  # LLM không trả kết quả cho tiêu ch�
 FLAG_AGENT_ERROR = "agent_error"  # lời gọi LLM lỗi
 FLAG_SECTION_THIN = "section_thin"  # section có nhưng gần như trống
 FLAG_LLM_SKIPPED = "llm_skipped"  # chạy --no-llm
-FLAG_EVIDENCE_FROM_FIGURE = "evidence_from_figure"  # bằng chứng lấy từ mô tả hình do máy đọc -> đối chiếu hình gốc
+# bằng chứng lấy từ mô tả hình do máy đọc -> đối chiếu hình gốc
+FLAG_EVIDENCE_FROM_FIGURE = "evidence_from_figure"
 FLAG_INPUT_INCOMPLETE = (
     "input_incomplete"  # MISSING nhưng tài liệu đọc không đủ (parser sót / bị cắt)
 )
@@ -110,7 +120,8 @@ class CriterionResult(BaseModel):
     disposition: Disposition | None = None
     waiver_id: str | None = None
     previous_status: str | None = (
-        None  # trạng thái ở kỳ thẩm định chính thức trước (projects/<id>/audit_log.jsonl)
+        # trạng thái ở kỳ thẩm định chính thức trước (projects/<id>/audit_log.jsonl)
+        None
     )
     weight: float = (
         1.0  # trọng số cho điểm tuân thủ (checklist), không ảnh hưởng verdict
@@ -131,16 +142,19 @@ class CriterionResult(BaseModel):
         )
 
 
-# ---------------------------------------------------------------- structured output của LLM
+# ------------------------------------------------------------ structured output của LLM
 
 
 class EvidenceDraft(BaseModel):
     document: SourceDoc | None = Field(
         default=None,
-        description="Tài liệu chứa trích dẫn; bắt buộc với tiêu chí đối chiếu nhiều tài liệu",
+        description=(
+            "Tài liệu chứa trích dẫn; bắt buộc với tiêu chí đối chiếu nhiều tài liệu"
+        ),
     )
     quote: str = Field(
-        description="Trích NGUYÊN VĂN một đoạn liên tục trong tài liệu, tối đa 300 ký tự"
+        description="Trích NGUYÊN VĂN một đoạn liên tục trong tài liệu, "
+        "tối đa 300 ký tự"
     )
 
 
@@ -209,7 +223,8 @@ class WaiverRef(BaseModel):
 
 
 class FollowUp(BaseModel):
-    """Theo dõi giữa các kỳ: ngoại lệ và thay đổi so với kỳ thẩm định chính thức trước."""
+    """Theo dõi giữa các kỳ: ngoại lệ và thay đổi so với kỳ thẩm định chính thức
+    trước."""
 
     previous_period: str | None = None
     waivers: list[WaiverRef] = Field(default_factory=list)
@@ -227,7 +242,9 @@ class ScoreItem(BaseModel):
         None  # trọng số PASS / trọng số tiêu chí đã kết luận (PASS/FAIL/MISSING), 0..1
     )
     coverage: float | None = (
-        None  # trọng số đã kết luận / trọng số mọi tiêu chí áp dụng được (gồm cần xem, chưa đánh giá)
+        # trọng số đã kết luận / trọng số mọi tiêu chí áp dụng được (gồm cần xem, chưa
+        # đánh giá)
+        None
     )
     passed_weight: float = 0.0
     decided_weight: float = 0.0
@@ -235,7 +252,8 @@ class ScoreItem(BaseModel):
 
 
 class ComplianceScore(BaseModel):
-    """Điểm tuân thủ có trọng số: để theo dõi giữa các kỳ/dự án, KHÔNG quyết định verdict."""
+    """Điểm tuân thủ có trọng số: để theo dõi giữa các kỳ/dự án, KHÔNG quyết định
+    verdict."""
 
     overall: ScoreItem
     by_document: dict[str, ScoreItem] = Field(default_factory=dict)
@@ -285,8 +303,9 @@ class AuditReport(BaseModel):
     )
     llm_usage: LLMUsage | None = None
     input_files: dict[str, str] = Field(default_factory=dict)
-    # tài liệu -> vấn đề làm thiếu nội dung đầu vào (parser đọc không đủ, bị cắt vì dài); MISSING trên tài liệu đó
-    # đã được chuyển NEEDS_REVIEW. input_notes: thông tin thêm (hình không đọc được, mục lục bị bỏ).
+    # tài liệu -> vấn đề làm thiếu nội dung đầu vào (parser đọc không đủ, bị cắt vì
+    # dài); MISSING trên tài liệu đó đã được chuyển NEEDS_REVIEW. input_notes: thông tin
+    # thêm (hình không đọc được, mục lục bị bỏ).
     input_warnings: dict[str, list[str]] = Field(default_factory=dict)
     input_notes: dict[str, list[str]] = Field(default_factory=dict)
     reused_results: list[str] = Field(
@@ -300,13 +319,15 @@ class AuditReport(BaseModel):
     )  # tiêu chí chưa đánh giá (--no-llm / thiếu tài liệu)
     sizing: SizingResult | None = None
     official: bool = (
-        False  # True: đã chốt (finalize) sau duyệt và ghi vào projects/<id>/audit_log.jsonl
+        # True: đã chốt (finalize) sau duyệt và ghi vào projects/<id>/audit_log.jsonl
+        False
     )
     follow_up: FollowUp | None = None
     score: ComplianceScore | None = None
     review: ReviewSummary | None = None
     agent_summary: str | None = (
-        None  # tóm tắt agent viết trước khi người thẩm định duyệt (giữ lại khi finalize)
+        # tóm tắt agent viết trước khi người thẩm định duyệt (giữ lại khi finalize)
+        None
     )
 
     def defects(self) -> list[CriterionResult]:
@@ -339,8 +360,9 @@ class AuditReport(BaseModel):
     @staticmethod
     def compute_verdict(results: list[CriterionResult]) -> Verdict:
         """Chỉ tính lỗi còn hiệu lực (ngoại lệ còn hạn không chặn):
-        critical FAIL/MISSING -> FAIL; high FAIL/MISSING, critical/high chưa kết luận được, hoặc có lỗi đang
-        được miễn có điều kiện -> PASS_WITH_CONDITIONS; còn lại -> PASS."""
+        critical FAIL/MISSING -> FAIL; high FAIL/MISSING, critical/high chưa kết luận
+        được, hoặc có lỗi đang được miễn có điều kiện -> PASS_WITH_CONDITIONS; còn lại
+        -> PASS."""
         defect = {r.severity for r in results if r.is_open_defect}
         review = {
             r.severity

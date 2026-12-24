@@ -1,10 +1,12 @@
-"""Bước 3: audit_response.json + urd_context.json → 5 file báo cáo (+ checklist Excel đã điền).
+"""Bước 3: audit_response.json + urd_context.json → 5 file báo cáo (+ checklist Excel đã
+điền).
 
 Usage:
     python report.py <output_dir> [--template references/checklist_template.xlsx]
 
 Đọc: <output_dir>/audit_response.json, urd_context.json, manifest.json
-Ghi: <output_dir>/report/<prefix>_result.json, _claims.json, _report.md, _gap_matrix.md, _gap_list.md
+Ghi: <output_dir>/report/<prefix>_result.json, _claims.json, _report.md, _gap_matrix.md,
+_gap_list.md
      <output_dir>/report/<prefix>.xlsx  (nếu có --template)
 """
 
@@ -13,7 +15,6 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
-import sys
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -39,7 +40,8 @@ def _safe(s: str) -> str:
 
 
 def conclude(results: list) -> str:
-    """Quy tắc sheet Tổng hợp: chưa đánh giá → CHƯA HOÀN THÀNH; ≥1 Chính KĐ → KHÔNG ĐẠT; chỉ Phụ KĐ → ĐẠT CÓ ĐIỀU KIỆN."""
+    """Quy tắc sheet Tổng hợp: chưa đánh giá → CHƯA HOÀN THÀNH; ≥1 Chính KĐ → KHÔNG ĐẠT;
+    chỉ Phụ KĐ → ĐẠT CÓ ĐIỀU KIỆN."""
     if any(r["verdict"] not in EXCEL_VERDICTS for r in results):
         return "CHƯA HOÀN THÀNH"
     if any(r["verdict"] == "Không đạt" and r["level"] == "Chính" for r in results):
@@ -59,7 +61,6 @@ def generate(output_dir: Path, template: Path | None = None) -> dict:
         json.loads(mf_path.read_text(encoding="utf-8")) if mf_path.exists() else {}
     )
     rules = json.loads(RULES_FILE.read_text(encoding="utf-8"))["rules"]
-    rule_map = {r["rule_id"]: r for r in rules}
     resp_map = {i["rule_id"]: i for i in response}
 
     report_dir = output_dir / "report"
@@ -111,13 +112,19 @@ def generate(output_dir: Path, template: Path | None = None) -> dict:
     outlook = ""
     if conclusion == "CHƯA HOÀN THÀNH":
         if kd_main:
-            outlook = "Đã có tiêu chí Chính Không đạt: kết luận cuối sẽ là KHÔNG ĐẠT dù các mục cần kiểm tra được xác nhận thế nào."
+            outlook = (
+                "Đã có tiêu chí Chính Không đạt: kết luận cuối sẽ là KHÔNG ĐẠT dù "
+                "các mục cần kiểm tra được xác nhận thế nào."
+            )
         elif kd_minor:
-            outlook = "Kết luận cuối tốt nhất là ĐẠT CÓ ĐIỀU KIỆN (đã có tiêu chí Phụ Không đạt)."
+            outlook = (
+                "Kết luận cuối tốt nhất là ĐẠT CÓ ĐIỀU KIỆN (đã có tiêu chí Phụ "
+                "Không đạt)."
+            )
     total = len(results)
 
     # ── GAP: Không đạt, Chính trước ──
-    gaps = []
+    gaps: list[dict[str, object]] = []
     for r in sorted(
         (r for r in results if r["verdict"] == "Không đạt"),
         key=lambda r: r["level"] != "Chính",
@@ -213,6 +220,7 @@ def generate(output_dir: Path, template: Path | None = None) -> dict:
     )
 
     # 3. report.md
+    docs_loaded = [d for d in ctx.get("docs_available", []) if d != "URD"]
     L = [
         "# Báo cáo Thẩm định URD",
         "",
@@ -222,19 +230,23 @@ def generate(output_dir: Path, template: Path | None = None) -> dict:
         f"| Phiên bản | {_cell(version) or '-'} |",
         f"| Loại SPDV | {ctx.get('product_type', '-')} |",
         f"| File URD | `{urd_file}` |",
-        f"| Tài liệu đối chiếu đã nạp | {', '.join(d for d in ctx.get('docs_available', []) if d != 'URD') or 'Không có'} |",
-        "| Ngoài phạm vi skill | Tài liệu chiến lược, PRD, URD bản trước: người thẩm định tự đối chiếu các tiêu chí liên quan |",
+        f"| Tài liệu đối chiếu đã nạp | {', '.join(docs_loaded) or 'Không có'} |",
+        "| Ngoài phạm vi skill | Tài liệu chiến lược, PRD, URD bản trước: người "
+        "thẩm định tự đối chiếu các tiêu chí liên quan |",
         f"| Ngày | {now} |",
         f"| **Kết luận gợi ý** | **{conclusion}** |",
         *([f"| Triển vọng | {outlook} |"] if outlook else []),
         "",
-        "> Kết luận do agent đề xuất theo quy tắc của checklist; người thẩm định ghi ý kiến kết luận cuối cùng.",
+        "> Kết luận do agent đề xuất theo quy tắc của checklist; người thẩm định "
+        "ghi ý kiến kết luận cuối cùng.",
         "",
         "## Tổng hợp",
         "",
-        "| Số tiêu chí | Đạt | Không đạt | KĐ – Chính | KĐ – Phụ | N/A | Cần người kiểm tra | Tỷ lệ đạt |",
+        "| Số tiêu chí | Đạt | Không đạt | KĐ – Chính | KĐ – Phụ | N/A | Cần "
+        "người kiểm tra | Tỷ lệ đạt |",
         "|---|---|---|---|---|---|---|---|",
-        f"| {total} | {summary['Đạt']} | {summary['Không đạt']} | {kd_main} | {kd_minor} | "
+        f"| {total} | {summary['Đạt']} | {summary['Không đạt']} | {kd_main} | "
+        f"{kd_minor} | "
         f"{summary['N/A']} | {summary['Cần người kiểm tra']} | {pass_rate} |",
         "",
         "Tỷ lệ đạt = Đạt / (Đạt + Không đạt), không tính N/A.",
@@ -248,7 +260,10 @@ def generate(output_dir: Path, template: Path | None = None) -> dict:
             "|---|---|---|---|---|",
         ]
         L += [
-            f"| {g['gap_id']} | {g['rule_id']} | {g['level']} | {_cell(g['evidence'], 60)} | {_cell(g['fix_request'], 120)} |"
+            (
+                f"| {g['gap_id']} | {g['rule_id']} | {g['level']} | "
+                f"{_cell(g['evidence'], 60)} | {_cell(g['fix_request'], 120)} |"
+            )
             for g in gaps
         ]
         L.append("")
@@ -260,7 +275,11 @@ def generate(output_dir: Path, template: Path | None = None) -> dict:
             "|---|---|---|---|",
         ]
         L += [
-            f"| {r['rule_id']} | {r['level']} | {', '.join(r['check_with']) or '-'} | {_cell(r['reason'], 140)} |"
+            (
+                f"| {r['rule_id']} | {r['level']} | "
+                f"{', '.join(r['check_with']) or '-'} | {_cell(r['reason'], 140)} "
+                "|"
+            )
             for r in review
         ]
         L.append("")
@@ -274,7 +293,10 @@ def generate(output_dir: Path, template: Path | None = None) -> dict:
             "|---|---|---|---|---|",
         ]
         L += [
-            f"| {r['rule_id']} | {r['level']} | {r['verdict']} | {_cell(r['evidence'], 50)} | {_cell(r['reason'], 100)} |"
+            (
+                f"| {r['rule_id']} | {r['level']} | {r['verdict']} | "
+                f"{_cell(r['evidence'], 50)} | {_cell(r['reason'], 100)} |"
+            )
             for r in results
             if r["section"] == g["name"]
         ]
@@ -286,11 +308,13 @@ def generate(output_dir: Path, template: Path | None = None) -> dict:
     M = [
         f"# Ma trận kết quả theo {len(groups)} nhóm tiêu chí URD",
         "",
-        "| # | Nhóm | Tổng | Đạt | Không đạt | KĐ – Chính | N/A | Cần người kiểm tra | Kết luận nhóm |",
+        "| # | Nhóm | Tổng | Đạt | Không đạt | KĐ – Chính | N/A | Cần người kiểm "
+        "tra | Kết luận nhóm |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
     M += [
-        f"| {n} | {g['name']} | {g['total']} | {g['Đạt']} | {g['Không đạt']} | {g['kd_main']} | "
+        f"| {n} | {g['name']} | {g['total']} | {g['Đạt']} | {g['Không đạt']} | "
+        f"{g['kd_main']} | "
         f"{g['N/A']} | {g['Cần người kiểm tra']} | {g['group_verdict']} |"
         for n, g in enumerate(groups, 1)
     ]
@@ -305,7 +329,8 @@ def generate(output_dir: Path, template: Path | None = None) -> dict:
         "|---|---|---|---|---|---|---|---|",
     ]
     G += [
-        f"| {g['gap_id']} | {g['rule_id']} | {g['level']} | {_cell(g['description'], 80)} | "
+        f"| {g['gap_id']} | {g['rule_id']} | {g['level']} | "
+        f"{_cell(g['description'], 80)} | "
         f"{_cell(g['fix_request'], 80)} | | | Mở |"
         for g in gaps
     ]
@@ -334,14 +359,17 @@ def generate(output_dir: Path, template: Path | None = None) -> dict:
 
 
 def _srs_section(cov) -> list:
-    """Truy vết URD → SRS: tham khảo cho bước thẩm định SRS (SRS-D03), không tính vào kết quả 59 tiêu chí URD."""
+    """Truy vết URD → SRS: tham khảo cho bước thẩm định SRS (SRS-D03), không tính vào
+    kết quả 59 tiêu chí URD."""
     L = ["## Truy vết URD → SRS (tham khảo)", ""]
     if not isinstance(cov, dict):
         return L + ["Chưa nạp SRS nên chưa lập truy vết.", ""]
     miss, extra = cov.get("urd_not_in_srs") or [], cov.get("srs_not_in_urd") or []
     L += [
-        f"Cách ánh xạ: {cov.get('how') or '-'}. Mã URD được SRS dẫn chiếu: {len(cov.get('srs_ref_ids') or [])}. "
-        f"Yêu cầu URD chưa có trong SRS: {len(miss)}. Dẫn chiếu trong SRS không có trong URD: {len(extra)}.",
+        f"Cách ánh xạ: {cov.get('how') or '-'}. Mã URD được SRS dẫn chiếu: "
+        f"{len(cov.get('srs_ref_ids') or [])}. "
+        f"Yêu cầu URD chưa có trong SRS: {len(miss)}. Dẫn chiếu trong SRS không "
+        f"có trong URD: {len(extra)}.",
         "",
     ]
     if miss:
@@ -360,7 +388,8 @@ def _srs_section(cov) -> list:
 def fill_excel(
     template: Path, dest: Path, results: list, ctx: dict, manifest: dict, now: str
 ) -> Path:
-    """Điền sheet URD (cột G/H/I) và phần thông tin sheet Tổng hợp (sản phẩm, URD, SRS). Sheet SRS, PRD không điền. Giữ nguyên công thức."""
+    """Điền sheet URD (cột G/H/I) và phần thông tin sheet Tổng hợp (sản phẩm, URD, SRS).
+    Sheet SRS, PRD không điền. Giữ nguyên công thức."""
     import openpyxl
 
     shutil.copyfile(template, dest)
@@ -413,8 +442,10 @@ def main():
     )
     s = res["summary"]
     print(
-        f"Kết luận gợi ý: {res['conclusion']} — Đạt {s['Đạt']}, Không đạt {s['Không đạt']}, "
-        f"N/A {s['N/A']}, Cần người kiểm tra {s['Cần người kiểm tra']}, tỷ lệ đạt {res['pass_rate']}"
+        f"Kết luận gợi ý: {res['conclusion']} — Đạt {s['Đạt']}, Không đạt "
+        f"{s['Không đạt']}, "
+        f"N/A {s['N/A']}, Cần người kiểm tra {s['Cần người kiểm tra']}, tỷ lệ đạt "
+        f"{res['pass_rate']}"
     )
     if res["outlook"]:
         print(res["outlook"])

@@ -1,0 +1,9 @@
+apiVersion: v2
+name: agent-a2a
+description: >-
+  Một agent A2A của Agent Review chạy từ image dong-goi-image (skill @prod đóng sẵn, không gateway / MLflow / Redis).
+  Mặc định: doi-soat-yeu-cau@1.0.4 (ghcr.io/phanlacan12/doi-soat-yeu-cau:1.0.4-v16).
+type: application
+version: 0.2.2
+appVersion: "1.0.4-v16"
+keywords: [a2a, agent-review, skillops]

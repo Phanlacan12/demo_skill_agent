@@ -7,15 +7,14 @@ người thẩm định, nên điểm cao nghĩa là "không chênh bản cũ", 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
-from skillops.evaluation import Score, Scorer
+from skillops.evaluation import BaselineScorer, Score, VerdictDiff
 
 HERE = Path(__file__).resolve().parent
 RULES = HERE / "skills/v1/urd-audit/references/urd_checklist_rules.json"
-OPPOSITE = {"pass", "fail"}
+OPPOSITE = frozenset({"pass", "fail"})
 
 
 @cache
@@ -25,27 +24,14 @@ def main_rules() -> frozenset[str]:
     return frozenset(r["rule_id"] for r in rules if r["level"] == "Chính")
 
 
-@dataclass(frozen=True)
-class SoSanh:
-    """Hai bộ verdict trên cùng một tài liệu (cu: bản md, moi: agent)."""
-
-    cu: dict[str, str]
-    moi: dict[str, str]
-
-    def khop(self, codes: frozenset[str] | None = None) -> float:
-        """Tỉ lệ verdict giống nhau (4 lớp) trên `codes` hoặc mọi tiêu chí."""
-        ids = [c for c in self.cu if codes is None or c in codes]
-        same = sum(self.moi.get(c) == self.cu[c] for c in ids)
-        return same / len(ids) if ids else 1.0
+class SoSanh(VerdictDiff):
+    """Hai bộ verdict trên cùng một tài liệu (cu: bản md, moi: agent); `khop` so 4
+    lớp verdict."""
 
     @property
     def lat(self) -> list[str]:
         """Tiêu chí Chính bị lật Đạt <-> Không đạt."""
-        return [
-            c
-            for c in sorted(main_rules() & set(self.cu))
-            if {self.cu[c], self.moi.get(c)} == OPPOSITE
-        ]
+        return self.flipped(main_rules(), OPPOSITE)
 
     @staticmethod
     def ket_luan(verdicts: dict[str, str]) -> str:
@@ -65,25 +51,10 @@ class SoSanh:
         return len(old & new) / len(old | new) if old | new else 1.0
 
 
-class _SoVoiBanCu(Scorer):
-    """Phần chung: dựng SoSanh từ câu trả lời A2A và đáp án."""
-
-    def score(self, result, case):
-        """None nếu mẫu không có đáp án; 0 điểm khớp nếu lượt chạy lỗi."""
-        expected = case.expected
-        if isinstance(expected, str):
-            expected = json.loads(expected)
-        if not expected:
-            return None
-        return self.measure(SoSanh(expected, (result.output or {}).get("verdicts", {})))
-
-    def measure(self, so_sanh: SoSanh) -> Score:
-        """Điểm của metric."""
-        raise NotImplementedError
-
-
-class KhopChinh(_SoVoiBanCu):
+class KhopChinh(BaselineScorer):
     """Tỉ lệ khớp trên các tiêu chí mức Chính."""
+
+    diff_cls = SoSanh
 
     name = "khop_chinh"
 
@@ -92,8 +63,10 @@ class KhopChinh(_SoVoiBanCu):
         return Score(so_sanh.khop(main_rules()))
 
 
-class LatChinh(_SoVoiBanCu):
+class LatChinh(BaselineScorer):
     """Tỉ lệ tiêu chí Chính bị lật Đạt <-> Không đạt (càng thấp càng tốt)."""
+
+    diff_cls = SoSanh
 
     name = "lat_chinh"
 
@@ -103,8 +76,10 @@ class LatChinh(_SoVoiBanCu):
         return Score(len(lat) / len(main_rules()), ", ".join(lat) or "không lật")
 
 
-class CungKetLuan(_SoVoiBanCu):
+class CungKetLuan(BaselineScorer):
     """1 nếu kết luận cuối giống bản md."""
+
+    diff_cls = SoSanh
 
     name = "cung_ket_luan"
 

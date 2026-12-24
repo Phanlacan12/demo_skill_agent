@@ -1,4 +1,5 @@
-"""Chuyển AuditReport (JSON) thành Markdown: bảng tổng hợp, tiêu chí không đạt, checklist chi tiết."""
+"""Chuyển AuditReport (JSON) thành Markdown: bảng tổng hợp, tiêu chí không đạt,
+checklist chi tiết."""
 
 from src.schemas.audit import (
     C4_LEVELS,
@@ -98,7 +99,8 @@ def _header(r: AuditReport) -> list[str]:
         usage = [
             (
                 f"- **LLM usage:** {u.calls} call ({u.failed_calls} lỗi), "
-                f"{u.input_tokens:,} input ({u.cache_read_tokens:,} từ cache) / {u.output_tokens:,} output tokens"
+                f"{u.input_tokens:,} input ({u.cache_read_tokens:,} từ cache) / "
+                f"{u.output_tokens:,} output tokens"
             )
         ]
     return [
@@ -108,14 +110,16 @@ def _header(r: AuditReport) -> list[str]:
         f"- **Thời gian:** {r.generated_at:%Y-%m-%d %H:%M}",
         f"- **Model:** {r.model or 'Không dùng LLM (chỉ kiểm tra bằng code)'}",
         (
-            f"- **Checklist:** `{r.checklist_version or '-'}` · **Prompt:** `{r.prompt_version or '-'}` "
+            f"- **Checklist:** `{r.checklist_version or '-'}` · **Prompt:** "
+            f"`{r.prompt_version or '-'}` "
             f"· **Code:** `{r.code_version or '-'}`"
         ),
         *usage,
         *(
             [
                 (
-                    f"- **Dùng lại kết quả:** {len(r.reused_results)} tiêu chí (tiêu chí, prompt, model và nội dung đầu vào "
+                    f"- **Dùng lại kết quả:** {len(r.reused_results)} tiêu chí "
+                    "(tiêu chí, prompt, model và nội dung đầu vào "
                     "không đổi so với lần chạy trước)"
                 )
             ]
@@ -140,7 +144,8 @@ def _header(r: AuditReport) -> list[str]:
 def _official(r: AuditReport) -> str:
     if r.official and r.review and r.review.finalized_by:
         return (
-            f"ĐÃ CHỐT bởi {r.review.finalized_by} lúc {r.review.finalized_at:%Y-%m-%d %H:%M} "
+            f"ĐÃ CHỐT bởi {r.review.finalized_by} lúc "
+            f"{r.review.finalized_at:%Y-%m-%d %H:%M} "
             "(đã ghi vào sổ thẩm định của dự án)"
         )
     return "Bản agent chấm, CHƯA duyệt/chốt"
@@ -157,15 +162,21 @@ def _score(r: AuditReport) -> list[str]:
     delta = ""
     if sc.previous_overall is not None and sc.overall.score is not None:
         d = sc.overall.score - sc.previous_overall
-        delta = f" ({'+' if d >= 0 else ''}{d:.0%} so với kỳ trước {_pct(sc.previous_overall)})"
+        delta = (
+            f" ({'+' if d >= 0 else ''}{d:.0%} so với kỳ trước "
+            f"{_pct(sc.previous_overall)})"
+        )
     out = [
         "### Điểm tuân thủ có trọng số (tham khảo – KHÔNG quyết định kết luận)",
         "",
-        f"**Tổng: {_pct(sc.overall.score)}**{delta} · độ phủ {_pct(sc.overall.coverage)}",
+        f"**Tổng: {_pct(sc.overall.score)}**{delta} · độ phủ "
+        f"{_pct(sc.overall.coverage)}",
         "",
         (
-            "Điểm = trọng số tiêu chí đạt / trọng số tiêu chí đã kết luận. Độ phủ = phần đã kết luận trên toàn bộ "
-            "tiêu chí áp dụng. Lỗi đang được ngoại lệ chấp nhận vẫn tính là chưa đạt; N/A không tính."
+            "Điểm = trọng số tiêu chí đạt / trọng số tiêu chí đã kết luận. Độ phủ "
+            "= phần đã kết luận trên toàn bộ "
+            "tiêu chí áp dụng. Lỗi đang được ngoại lệ chấp nhận vẫn tính là chưa "
+            "đạt; N/A không tính."
         ),
         "",
         "| Phạm vi | Điểm | Độ phủ | Trọng số đạt / đã kết luận / tổng |",
@@ -179,7 +190,8 @@ def _score(r: AuditReport) -> list[str]:
         if k == lv
     ]
     out += [
-        f"| {label} | {_pct(v.score)} | {_pct(v.coverage)} | {v.passed_weight:g} / {v.decided_weight:g} / "
+        f"| {label} | {_pct(v.score)} | {_pct(v.coverage)} | {v.passed_weight:g} "
+        f"/ {v.decided_weight:g} / "
         f"{v.total_weight:g} |"
         for label, v in rows
     ]
@@ -194,7 +206,8 @@ def _human_review(r: AuditReport) -> list[str]:
         "## Duyệt của người thẩm định",
         "",
         (
-            f"Người duyệt: {', '.join(rv.reviewers) or '-'} · xác nhận {len(rv.confirmed)} "
+            f"Người duyệt: {', '.join(rv.reviewers) or '-'} · xác nhận "
+            f"{len(rv.confirmed)} "
             f"· sửa {len(rv.overridden)} · còn cần xem {len(rv.pending)}"
         ),
         "",
@@ -202,11 +215,13 @@ def _human_review(r: AuditReport) -> list[str]:
     items = [x for x in r.results if x.review_action == "override"]
     if items:
         out += [
-            "| Mã | Tiêu chí | Agent kết luận | Kết luận cuối | Lý do | Bằng chứng của người duyệt | Người duyệt |",
+            "| Mã | Tiêu chí | Agent kết luận | Kết luận cuối | Lý do | Bằng "
+            "chứng của người duyệt | Người duyệt |",
             "|---|---|---|---|---|---|---|",
         ]
         out += [
-            f"| `{x.criterion_id}` | {_cell(x.title)} | {STATUS_LABEL[x.agent_status.value]} "
+            f"| `{x.criterion_id}` | {_cell(x.title)} | "
+            f"{STATUS_LABEL[x.agent_status.value] if x.agent_status else '-'} "
             f"| {STATUS_LABEL[x.status.value]} | {_cell(x.review_note)} "
             f"| {_evidence(x.evidence[:1])} | {_cell(x.reviewed_by)} |"
             for x in items
@@ -214,7 +229,8 @@ def _human_review(r: AuditReport) -> list[str]:
         out.append("")
     if rv.stale:
         out += [
-            f"Quyết định bị bỏ qua vì agent đã chạy lại và ra kết quả khác: {', '.join(rv.stale)}",
+            "Quyết định bị bỏ qua vì agent đã chạy lại và ra kết quả khác: "
+            f"{', '.join(rv.stale)}",
             "",
         ]
     return out
@@ -229,7 +245,8 @@ def _count_row(label: str, counts: dict[str, int]) -> str:
 
 
 def _input_quality(r: AuditReport) -> list[str]:
-    """Cảnh báo dữ liệu đầu vào: đặt ngay sau kết luận vì nó quyết định mức tin cậy của cả báo cáo."""
+    """Cảnh báo dữ liệu đầu vào: đặt ngay sau kết luận vì nó quyết định mức tin cậy của
+    cả báo cáo."""
     if not (r.input_warnings or r.input_notes):
         return []
     out = []
@@ -238,8 +255,10 @@ def _input_quality(r: AuditReport) -> list[str]:
             "## ⚠ Cảnh báo dữ liệu đầu vào",
             "",
             (
-                "Hệ thống không đọc được đầy đủ tài liệu dưới đây. Các tiêu chí kết luận *thiếu* (MISSING) trên "
-                "tài liệu đó đã được chuyển sang **cần người thẩm định xem** (cờ `input_incomplete`)."
+                "Hệ thống không đọc được đầy đủ tài liệu dưới đây. Các tiêu chí "
+                "kết luận *thiếu* (MISSING) trên "
+                "tài liệu đó đã được chuyển sang **cần người thẩm định xem** (cờ "
+                "`input_incomplete`)."
             ),
             "",
         ]
@@ -285,7 +304,8 @@ def _overview(r: AuditReport) -> list[str]:
         *[f"| {SEV_ICON[k]} {k} | {v} |" for k, v in sev.items()],
         *(
             [
-                f"| 🛡 đang được ngoại lệ chấp nhận (không tính ở trên) | {len(r.waived())} |"
+                "| 🛡 đang được ngoại lệ chấp nhận (không tính ở trên) | "
+                f"{len(r.waived())} |"
             ]
             if r.waived()
             else []
@@ -307,7 +327,8 @@ def _defects(r: AuditReport) -> list[str]:
         "|---|---|---|---|---|---|---|",
     ]
     out += [
-        f"| `{x.criterion_id}` | {_sev(x)} | {STATUS_LABEL[x.status.value]} | {_cell(x.title)} "
+        f"| `{x.criterion_id}` | {_sev(x)} | {STATUS_LABEL[x.status.value]} | "
+        f"{_cell(x.title)} "
         f"| {_cell(x.observed)} | {_evidence(x.evidence)} | {_cell(x.recommendation)} |"
         for x in items
     ]
@@ -315,13 +336,18 @@ def _defects(r: AuditReport) -> list[str]:
 
 
 def _waiver_rows(items: list[WaiverRef], with_conditions: bool = True) -> list[str]:
-    head = "| Ngoại lệ | Tiêu chí | Mức độ | Kết quả kỳ này | Lý do | Điều kiện | Hạn | Gia hạn | Duyệt |"
+    head = (
+        "| Ngoại lệ | Tiêu chí | Mức độ | Kết quả kỳ này | Lý do | Điều kiện | "
+        "Hạn | Gia hạn | Duyệt |"
+    )
     rows = [head, "|---|---|---|---|---|---|---|---:|---|"]
     rows += [
         f"| `{w.waiver_id}` | `{w.criterion_id}` {_cell(w.title)} | "
-        f"{SEV_ICON[w.severity.value] + ' ' + w.severity.value if w.severity else '-'} | "
+        f"{SEV_ICON[w.severity.value] + ' ' + w.severity.value if w.severity else '-'} "
+        "| "
         f"{STATUS_LABEL.get(w.result_status, w.result_status)} | {_cell(w.reason)} | "
-        f"{_cell('; '.join(w.conditions)) if with_conditions else '-'} | {w.expires or '-'} | {w.extensions} | "
+        f"{_cell('; '.join(w.conditions)) if with_conditions else '-'} | "
+        f"{w.expires or '-'} | {w.extensions} | "
         f"{_cell(w.approved_by)} ({w.approved_in}) |"
         for w in items
     ]
@@ -347,7 +373,8 @@ def _follow_up(r: AuditReport) -> list[str]:
         (
             "### ⚠ Ngoại lệ cần hội đồng xác nhận lại",
             ("waiver_stale",),
-            "Tiêu chí đã đổi nội dung sau khi duyệt ngoại lệ; lỗi được tính cho tới khi xác nhận lại (CLI reconfirm).",
+            "Tiêu chí đã đổi nội dung sau khi duyệt ngoại lệ; lỗi được tính cho "
+            "tới khi xác nhận lại (CLI reconfirm).",
         ),
         (
             "### ✔ Đã khắc phục – đề xuất đóng ngoại lệ",
@@ -427,7 +454,8 @@ def _sizing(r: AuditReport) -> list[str]:
         "|---|---:|---:|---:|---|---|",
     ]
     out += [
-        f"| {c.metric} ({c.unit}) | {_num(c.declared)} | {_num(c.computed)} | {_num(c.deviation, '+.0%')} "
+        f"| {c.metric} ({c.unit}) | {_num(c.declared)} | {_num(c.computed)} | "
+        f"{_num(c.deviation, '+.0%')} "
         f"| {c.status} | `{c.formula or c.note}` |"
         for c in r.sizing.checks
     ]
@@ -444,11 +472,13 @@ def _detail(r: AuditReport) -> list[str]:
             "",
             f"### {label} ({len(items)})",
             "",
-            "| Mã | C4 | Tiêu chí | Kết quả | Mức độ | Hiện trạng / Lý do | Bằng chứng |",
+            "| Mã | C4 | Tiêu chí | Kết quả | Mức độ | Hiện trạng / Lý do | Bằng "
+            "chứng |",
             "|---|---|---|---|---|---|---|",
         ]
         out += [
-            f"| `{x.criterion_id}` | {C4_LABELS[x.c4_level].split(' · ')[0]} | {_cell(x.title)} "
+            f"| `{x.criterion_id}` | {C4_LABELS[x.c4_level].split(' · ')[0]} | "
+            f"{_cell(x.title)} "
             f"| {_status_cell(x)} | {_sev(x)} | {_cell(_obs_reason(x))} "
             f"| {_evidence(x.evidence)} |"
             for x in items

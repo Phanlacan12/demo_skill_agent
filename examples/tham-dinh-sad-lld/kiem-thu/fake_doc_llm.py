@@ -1,7 +1,7 @@
 """LLM giả cho agent doc-audit: trả AssessmentList hợp lệ cho đúng các tiêu chí trong
 prompt.
 
-`answer(system, prompt)` là phần dùng chung: FakeDocLlm (chat model LangChain, test
+`answer(prompt, structured)` là phần dùng chung: FakeDocLlm (chat model LangChain, test
 trong tiến trình)
 và server Messages API giả (kiem-thu/fake_anthropic_doc.py, test qua gateway) đều gọi
 nó.
@@ -25,6 +25,9 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import RunnableLambda
+
+from skillops.a2a.testing import message_text
+from skillops.claude_cli import one_chunk
 
 IDS = re.compile(r"một phần tử cho mỗi tiêu chí sau: ([A-Z0-9, -]+)\.")
 USAGE = {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}
@@ -78,7 +81,7 @@ def assessments(prompt: str) -> dict[str, Any]:
     return {"results": results}
 
 
-def answer(system: str, prompt: str, structured: bool) -> Any:
+def answer(prompt: str, structured: bool) -> Any:
     """dict theo schema (structured) hoặc văn bản (tóm tắt điều hành)."""
     if structured:
         return assessments(prompt)
@@ -98,6 +101,7 @@ class FakeDocLlm(BaseChatModel):
 
     @property
     def _llm_type(self) -> str:
+        """Tên loại model cho LangChain."""
         return "fake-doc"
 
     def with_structured_output(
@@ -106,7 +110,7 @@ class FakeDocLlm(BaseChatModel):
         """Như ChatAnthropic: câu trả lời JSON -> lớp pydantic của schema."""
 
         def parse(msg: AIMessage) -> Any:
-            parsed = schema.model_validate(json.loads(msg.content))
+            parsed = schema.model_validate(json.loads(message_text(msg.content)))
             return (
                 {"raw": msg, "parsed": parsed, "parsing_error": None}
                 if include_raw
@@ -124,8 +128,10 @@ class FakeDocLlm(BaseChatModel):
             time.sleep(self.delay)
             if self.fail_with is not None:
                 raise self.fail_with
-            text = "\n\n".join(_text(m.content) for m in messages if m.type != "system")
-            out = answer("", text, bool(kwargs.get("structured")))
+            text = "\n\n".join(
+                message_text(m.content) for m in messages if m.type != "system"
+            )
+            out = answer(text, bool(kwargs.get("structured")))
             content = (
                 out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
             )
@@ -139,11 +145,13 @@ class FakeDocLlm(BaseChatModel):
             with self.stats["lock"]:
                 self.stats["active"] -= 1
 
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+        """Không stream thật: một lượt như _generate, trả trong một chunk."""
+        yield from one_chunk(self._generate(messages, stop, run_manager, **kwargs))
 
-def _text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    return "".join(b.get("text", "") for b in content if isinstance(b, dict))
+    def bind_tools(self, tools, *, tool_choice=None, **kwargs):
+        """Model giả không gọi tool (pipeline của skill không dùng tool)."""
+        raise NotImplementedError("model giả không hỗ trợ tool")
 
 
 def fake_llm(delay: float = 0.0, fail_with: Any = None) -> FakeDocLlm:

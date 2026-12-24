@@ -3,10 +3,12 @@
     runs/<kỳ>_<mã>/audit_report.json   kết quả agent/code (không bao giờ bị ghi đè)
   + projects/<mã>/reviews/<kỳ>.yaml    quyết định của người thẩm định
   + projects/<mã>/waivers.yaml         ngoại lệ
-  -> runs/<kỳ>_<mã>/final_report.{json,md}  +  một dòng trong projects/<mã>/audit_log.jsonl
+  -> runs/<kỳ>_<mã>/final_report.{json,md}
+     +  một dòng trong projects/<mã>/audit_log.jsonl
 
-Thứ tự: áp quyết định duyệt (sửa kết luận) -> áp ngoại lệ trên kết luận cuối -> kiểm tra còn tiêu chí
-critical/high NEEDS_REVIEW không (có thì không cho chốt) -> verdict, điểm tuân thủ, ghi sổ.
+Thứ tự: áp quyết định duyệt (sửa kết luận) -> áp ngoại lệ trên kết luận cuối -> kiểm tra
+còn tiêu chí critical/high NEEDS_REVIEW không (có thì không cho chốt) -> verdict, điểm
+tuân thủ, ghi sổ.
 """
 
 from __future__ import annotations
@@ -42,12 +44,16 @@ class FinalizeBlocked(Exception):
         super().__init__(
             "Còn tiêu chí critical/high chưa có kết luận (NEEDS_REVIEW): "
             + ", ".join(criterion_ids)
-            + ". Ghi quyết định bằng `python -m src.review.cli decide ...` rồi chốt lại."
+            + (
+                ". Ghi quyết định bằng `python -m src.review.cli decide ...` rồi "
+                "chốt lại."
+            )
         )
 
 
 def load_indexes(run_dir: Path) -> dict[str, DocIndex]:
-    """Dựng lại chỉ mục tài liệu từ parsed_input.json để kiểm chứng trích dẫn của người thẩm định."""
+    """Dựng lại chỉ mục tài liệu từ parsed_input.json để kiểm chứng trích dẫn của người
+    thẩm định."""
     path = run_dir / "parsed_input.json"
     if not path.exists():
         return {}
@@ -129,11 +135,13 @@ def finalize(
     )
     if (report.project_name, report.period) != (project, period):
         raise ValueError(
-            f"{run_dir} là của {report.project_name} kỳ {report.period}, không phải {project} {period}"
+            f"{run_dir} là của {report.project_name} kỳ {report.period}, không "
+            f"phải {project} {period}"
         )
     if require_llm and report.model is None:
         raise ValueError(
-            "Đợt chốt phải chạy đủ checklist (có LLM); chạy lại src.main không có --no-llm"
+            "Đợt chốt phải chạy đủ checklist (có LLM); chạy lại src.main không có "
+            "--no-llm"
         )
 
     store, checklist = ProjectStore(project, projects_dir), get_checklist()

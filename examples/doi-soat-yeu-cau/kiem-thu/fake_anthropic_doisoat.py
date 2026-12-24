@@ -13,105 +13,22 @@ from __future__ import annotations
 
 import argparse
 import json
-import threading
-import time
-import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from fake_doisoat_llm import answer
 
-
-def _text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    return "".join(b.get("text", "") for b in content if isinstance(b, dict))
+from skillops.a2a.testing import FakeMessagesApi, message_text
 
 
-class FakeAnthropic:
-    """Server HTTP giả; `delay` giây cho mỗi lời gọi."""
+class FakeAnthropic(FakeMessagesApi):
+    """Server HTTP giả của agent đối soát; `delay` giây cho mỗi lời gọi."""
 
-    def __init__(self, port: int = 0, delay: float = 0) -> None:
-        """port 0: cổng ngẫu nhiên."""
-        self.delay = delay
-        self.requests: list[dict[str, Any]] = []
-        self.lock = threading.Lock()
-        self.server = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
-
-    def start(self) -> FakeAnthropic:
-        """Chạy nền."""
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        return self
-
-    def set_delay(self, seconds: float) -> None:
-        """Đổi độ trễ của các lời gọi sau (bộ kiểm hợp đồng cần task đang chạy)."""
-        self.delay = seconds
-
-    def close(self) -> None:
-        """Tắt server."""
-        self.server.shutdown()
-        self.server.server_close()
-
-    def answer(self, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
-        """(mã HTTP, thân) như Messages API."""
-        key = headers.get("x-api-key", "")  # hợp đồng B5: khoá chỉ ở x-api-key
-        with self.lock:
-            self.requests.append(
-                {
-                    "key": key,
-                    "authorization": headers.get("authorization"),
-                    "body": body,
-                }
-            )
-        if not key or key.startswith("sai"):
-            return 401, {
-                "type": "error",
-                "error": {
-                    "type": "authentication_error",
-                    "message": "invalid x-api-key",
-                },
-            }
+    def reply(self, body: dict[str, Any]) -> str:
+        """JSON theo schema của structured output trong lời gọi."""
         fmt = (body.get("output_config") or {}).get("format") or {}
         schema = fmt.get("schema") or {}
-        prompt = "\n\n".join(_text(m["content"]) for m in body["messages"])
-        out = answer(schema, prompt)
-        time.sleep(self.delay)
-        return 200, {
-            "id": f"msg_{uuid.uuid4().hex[:12]}",
-            "type": "message",
-            "role": "assistant",
-            "model": body["model"],
-            "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
-            "stop_reason": "end_turn",
-            "stop_sequence": None,
-            "usage": {"input_tokens": len(prompt) // 4, "output_tokens": 100},
-        }
-
-    def _handler(self) -> type[BaseHTTPRequestHandler]:
-        """Handler gắn với server này."""
-        fake = self
-
-        class Handler(BaseHTTPRequestHandler):
-            """POST /v1/messages."""
-
-            def do_POST(self) -> None:  # noqa: N802 (tên do http.server quy định)
-                """Đọc thân, trả JSON."""
-                size = int(self.headers.get("Content-Length", 0))
-                body = json.loads(self.rfile.read(size))
-                headers = {k.lower(): v for k, v in self.headers.items()}
-                status, data = fake.answer(headers, body)
-                raw = json.dumps(data, ensure_ascii=False).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
-
-            def log_message(self, *args: Any) -> None:
-                """Không in log."""
-
-        return Handler
+        prompt = "\n\n".join(message_text(m["content"]) for m in body["messages"])
+        return json.dumps(answer(schema, prompt), ensure_ascii=False)
 
 
 if __name__ == "__main__":

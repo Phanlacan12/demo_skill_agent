@@ -10,9 +10,9 @@ import threading
 import time
 
 import pytest
-import yaml
 from conftest import ROOT
 from fake_anthropic import item, reply
+from fakes import card_gaps, finish
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -115,11 +115,7 @@ class Harness:
     def run(self, llm, inputs, **options):
         """Chạy trọn một lượt; trả (callback cuối, items theo mã, command id)."""
         _, tid, cid = self.send(llm, inputs, **options)
-        final = self.platform.wait_final(tid, 60)
-        result = self.platform.read_json(f"{cid}/result")
-        if result is not None:
-            assert ContractSchema().errors("ResultDocument", result) == []
-        items = {i["criterionCode"]: i for i in (result or {}).get("items", [])}
+        final, items = finish(self.platform, tid, cid)
         return final, items, cid
 
 
@@ -176,21 +172,8 @@ def test_card_declaration_is_valid():
     """a2a/agent-card.yaml đúng schema AgentCard và đủ mọi trường như agent mẫu."""
     decl = load_declaration(SKILL)
     assert check_declaration(decl) == []
-    sample = yaml.safe_load(
-        (ROOT / "template_a2a/agent-urd-sample/agent-card.yaml").read_text()
-    )
-    missing = paths(sample) - paths(decl)
+    missing = card_gaps(decl)
     assert {m for m in missing if "/inputs[]/repo" not in m} == set()
-
-
-def paths(node, at=""):
-    """Mọi đường dẫn khoá trong một tài liệu YAML."""
-    if isinstance(node, list):
-        return {p for value in node for p in paths(value, f"{at}[]")}
-    if not isinstance(node, dict):
-        return set()
-    found = {f"{at}/{key}" for key in node}
-    return found.union(*(paths(v, f"{at}/{k}") for k, v in node.items()))
 
 
 @pytest.mark.parametrize("place", ["version", "params", "declaration"])

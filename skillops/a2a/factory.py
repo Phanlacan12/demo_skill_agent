@@ -76,11 +76,13 @@ class DeploymentApp:
             return None
         from skillops.a2a.workspace import Workspace
 
+        ws_cfg = a2a.workspace
+
         ws = Workspace(
             self.cfg.skill.name,
-            self.cfg.resolve(a2a.work_dir) if a2a.work_dir else None,
+            self.cfg.resolve(ws_cfg.work_dir) if ws_cfg.work_dir else None,
             self.service.runtime.deployment_id,
-            a2a.min_free_gb,
+            ws_cfg.min_free_gb,
         )
         ws.reap()
         log.info(
@@ -88,7 +90,7 @@ class DeploymentApp:
             "Không gian tạm của tiến trình",
             dir=str(ws.dir),
             free_gb=round(ws.free_bytes() / (1 << 30), 1),
-            min_free_gb=a2a.min_free_gb,
+            min_free_gb=ws_cfg.min_free_gb,
         )
         return ws
 

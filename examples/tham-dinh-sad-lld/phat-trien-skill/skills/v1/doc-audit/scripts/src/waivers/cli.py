@@ -20,10 +20,12 @@ from pathlib import Path
 from src.checklist.models import get_checklist
 from src.waivers.models import (
     PROJECTS_DIR,
+    EventType,
     ProjectStore,
     Waiver,
     WaiverEvent,
     WaiverFile,
+    WaiverStatus,
     period_key,
 )
 
@@ -106,7 +108,10 @@ def cmd_extend(store: ProjectStore, a: argparse.Namespace) -> str:
 
 
 def _set_status(
-    store: ProjectStore, a: argparse.Namespace, status: str, event: str
+    store: ProjectStore,
+    a: argparse.Namespace,
+    status: WaiverStatus,
+    event: EventType,
 ) -> str:
     wf = store.load_waivers()
     w = _active(wf, a.id)
@@ -137,7 +142,7 @@ def cmd_list(store: ProjectStore, a: argparse.Namespace) -> str:
     rows = []
     for w in store.load_waivers().waivers:
         c = get_checklist().get(w.criterion_id)
-        state = w.status
+        state: str = w.status
         if a.period and w.status == "active":
             if c is None or c.content_hash != w.current_hash:
                 state = "active (cần xác nhận lại: tiêu chí đã đổi)"

@@ -1,0 +1,11 @@
+Agent {{ .Values.agent.code }}@{{ .Values.agent.version }} ({{ .Values.image.repository }}:{{ .Values.image.tag }})
+namespace {{ .Release.Namespace }}, 1 replica, llm: {{ .Values.llm.mode }}{{ if eq .Values.llm.mode "direct" }} (API key do BE gửi trong từng lệnh){{ end }}.
+
+Địa chỉ đăng ký với BE (card trỏ <địa chỉ>/a2a):
+  {{ include "agent.url" . }}
+
+Kiểm tra:
+  kubectl -n {{ .Release.Namespace }} get pods,svc,ingress{{ if .Values.workspace.enabled }},pvc{{ end }}
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }} --logs     # kiem_ket_noi nhanh qua Ingress
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agent.fullname" . }} -- \
+    python /app/kiem-tra/kiem_ket_noi.py ra-ngoai --be https://<host BE> [--git https://<git host>]

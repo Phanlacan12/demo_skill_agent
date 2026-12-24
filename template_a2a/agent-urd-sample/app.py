@@ -1,7 +1,9 @@
-"""Gốc ghép (composition root) của agent-urd-sample: đọc môi trường + card + bieu-mau-urd.yaml, nối
-domain → use case → hạ tầng → A2A.   Chạy: uvicorn app:app --port 8080   (AR_API_KEY, AGENT_PUBLIC_URL, LLM_GATEWAY_URL,
-AGENT_LLM_PRIVATE_KEY_FILE — có thì bật chế độ gọi LLM trực tiếp; AGENT_CARD_FILE — card dùng khi chạy:
-agent-card.yaml (mặc định, 0.6.0 chỉ direct) hoặc agent-card-gateway.yaml (agent-urd-sample-gw, chỉ gateway))
+"""Gốc ghép (composition root) của agent-urd-sample: đọc môi trường + card +
+bieu-mau-urd.yaml, nối domain → use case → hạ tầng → A2A.   Chạy: uvicorn app:app --port
+8080   (AR_API_KEY, AGENT_PUBLIC_URL, LLM_GATEWAY_URL, AGENT_LLM_PRIVATE_KEY_FILE — có
+thì bật chế độ gọi LLM trực tiếp; AGENT_CARD_FILE — card dùng khi chạy:
+agent-card.yaml (mặc định, 0.6.0 chỉ direct) hoặc agent-card-gateway.yaml
+(agent-urd-sample-gw, chỉ gateway))
 """
 
 from __future__ import annotations
@@ -38,7 +40,8 @@ DIRECT_KEY = (
 
 
 def load_card(name: str) -> AgentCard:
-    """Card từ tệp YAML cạnh app.py, điền khoá công khai (chế độ direct) theo môi trường lúc chạy."""
+    """Card từ tệp YAML cạnh app.py, điền khoá công khai (chế độ direct) theo môi trường
+    lúc chạy."""
     return AgentCard(load_yaml(name)).with_llm_access(
         DIRECT_KEY.key_id if DIRECT_KEY else "",
         DIRECT_KEY.public_jwk if DIRECT_KEY else None,
@@ -53,7 +56,8 @@ __all__ = ["CARD", "CODE", "EXT", "VERSION", "app", "load_card"]
 
 
 def build(card: AgentCard = CARD) -> FastAPI:
-    """card: mặc định card của phiên bản này (agent-card.yaml); test truyền card khác để thử chế độ gateway."""
+    """card: mặc định card của phiên bản này (agent-card.yaml); test truyền card khác để
+    thử chế độ gateway."""
     settings = Settings(
         public_url=os.environ.get("AGENT_PUBLIC_URL", "http://localhost:8080").rstrip(
             "/"

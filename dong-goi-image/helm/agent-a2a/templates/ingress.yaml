@@ -1,0 +1,41 @@
+{{- if .Values.ingress.enabled }}
+# Mặt tiền BE gọi, thay cho gateway: <host>/<code>/<version>/{.well-known/agent-card.json, health, a2a}.
+# Bỏ tiền tố /<code>/<version> trước khi tới agent (agent phục vụ ở /).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "agent.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    # > maxRequestBytes của card (256 KiB) để agent tự trả 413 đúng hợp đồng; tệp đi qua URL ký sẵn
+    nginx.ingress.kubernetes.io/proxy-body-size: 1m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts: [{{ .Values.ingress.host | quote }}]
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /{{ .Values.agent.code }}/{{ .Values.agent.version | replace "." "\\." }}(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: {{ include "agent.fullname" . }}
+                port:
+                  name: http
+{{- end }}

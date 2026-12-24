@@ -1,0 +1,5 @@
+# Lệnh mẫu của mức day-du cho urd-audit: cặp URD + SRS BỊA (như smoke khi deploy qua gateway). Gọi AI thật.
+inputs:
+  urd: [urd.docx]
+  srs: [srs.docx]
+options: {loai-spdv: moi, san-pham: VNPT Mẫu, phien-ban: 1.0.0}

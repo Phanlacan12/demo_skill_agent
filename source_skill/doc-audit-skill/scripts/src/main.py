@@ -38,7 +38,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument(
         "--project",
         required=True,
-        help="Mã dự án: tên thư mục run và thư mục projects/<mã>/ chứa ngoại lệ, sổ thẩm định",
+        help=(
+            "Mã dự án: tên thư mục run và thư mục projects/<mã>/ chứa ngoại lệ, "
+            "sổ thẩm định"
+        ),
     )
     p.add_argument("--sad", type=Path, help=".docx / .pdf / .md")
     p.add_argument("--lld", type=Path, help=".docx / .pdf / .md")
@@ -55,7 +58,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument(
         "--no-cache",
         action="store_true",
-        help="Không dùng lại câu trả lời LLM đã lưu (vẫn dùng cache đọc lướt tài liệu dài)",
+        help=(
+            "Không dùng lại câu trả lời LLM đã lưu (vẫn dùng cache đọc lướt tài "
+            "liệu dài)"
+        ),
     )
     p.add_argument(
         "--projects-dir",
@@ -79,7 +85,8 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 
 def run(args: argparse.Namespace, track: bool = True) -> AuditReport:
-    """Chạy một lần thẩm định. track=False: không mở MLflow run (dùng khi eval tự quản lý MLflow)."""
+    """Chạy một lần thẩm định. track=False: không mở MLflow run (dùng khi eval tự quản
+    lý MLflow)."""
     from src.agents.graph import (
         build_graph,  # import muộn: --help không cần load langgraph
     )
@@ -230,7 +237,8 @@ def _mlflow_run(run_id: str, args: argparse.Namespace, manifest: dict):
 
 
 def mlflow_version_params(manifest: dict) -> dict:
-    """Params chung cho cả run thẩm định và run eval: model, version prompt/code, ngưỡng sizing."""
+    """Params chung cho cả run thẩm định và run eval: model, version prompt/code, ngưỡng
+    sizing."""
     s = get_settings()
     return {
         "llm_provider": s.llm_provider,
@@ -279,7 +287,8 @@ def main(argv=None) -> int:
     print(f"\nKết luận: {report.verdict} | {report.count_by_status()}")
     print(f"Báo cáo: {args.out / report.run_id / 'audit_report.md'}")
     print(
-        f"Duyệt và chốt: python -m src.review.cli todo --project {args.project} --period {args.period}"
+        f"Duyệt và chốt: python -m src.review.cli todo --project {args.project} "
+        f"--period {args.period}"
     )
     return 0
 

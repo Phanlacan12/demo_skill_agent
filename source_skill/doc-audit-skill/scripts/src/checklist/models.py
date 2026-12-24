@@ -1,4 +1,5 @@
-"""Checklist thẩm định: định nghĩa tiêu chí (đọc từ knowledge_base/checklists/*.yaml) và kiểm tra hợp lệ."""
+"""Checklist thẩm định: định nghĩa tiêu chí (đọc từ knowledge_base/checklists/*.yaml) và
+kiểm tra hợp lệ."""
 
 from __future__ import annotations
 
@@ -32,7 +33,8 @@ SizingMetric = Literal[
     "ram_gb",
     "overprovision",
 ]
-# Trọng số mặc định theo severity, dùng cho điểm tuân thủ (chỉ để theo dõi, KHÔNG quyết định verdict).
+# Trọng số mặc định theo severity, dùng cho điểm tuân thủ (chỉ để theo dõi, KHÔNG quyết
+# định verdict).
 SEVERITY_WEIGHTS: dict[str, float] = {
     "critical": 10.0,
     "high": 5.0,
@@ -74,7 +76,8 @@ class Criterion(BaseModel):
     pass_when: str = ""
     fail_when: str = ""
     na_when: str = ""
-    # từ khoá (không dấu) dùng để: (1) chỉ cho LLM vị trí có nhắc tới, (2) phản kiểm MISSING
+    # từ khoá (không dấu) dùng để: (1) chỉ cho LLM vị trí có nhắc tới, (2) phản kiểm
+    # MISSING
     keywords: list[str] = Field(default_factory=list)
     section_keywords: list[str] = Field(default_factory=list)  # method=section_present
     sizing_metric: SizingMetric | None = None  # method=sizing
@@ -88,7 +91,8 @@ class Criterion(BaseModel):
             raise ValueError(f"{self.id}: mã tiêu chí phải dạng ABC-XYZ-01")
         if not self.id.startswith(_ID_PREFIX[self.document]):
             raise ValueError(
-                f"{self.id}: tiêu chí của {self.document} phải bắt đầu bằng {_ID_PREFIX[self.document]}"
+                f"{self.id}: tiêu chí của {self.document} phải bắt đầu bằng "
+                f"{_ID_PREFIX[self.document]}"
             )
         if self.method == "section_present" and not self.section_keywords:
             raise ValueError(f"{self.id}: method section_present cần section_keywords")
@@ -118,8 +122,9 @@ class Criterion(BaseModel):
 
     @property
     def content_hash(self) -> str:
-        """Hash phần quyết định kết quả PASS/FAIL. Ngoại lệ gắn với hash này: tiêu chí đổi nội dung -> ngoại lệ cũ
-        phải được xác nhận lại. Không tính keywords, look_in, area, recommendation (sửa chúng không đổi chuẩn).
+        """Hash phần quyết định kết quả PASS/FAIL. Ngoại lệ gắn với hash này: tiêu chí
+        đổi nội dung -> ngoại lệ cũ phải được xác nhận lại. Không tính keywords,
+        look_in, area, recommendation (sửa chúng không đổi chuẩn).
         """
         fields = self.model_dump(include=_HASHED_FIELDS, mode="json")
         return hashlib.sha256(

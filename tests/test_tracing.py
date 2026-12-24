@@ -16,10 +16,15 @@ CASE = EvalCase("Báo cáo sự cố", UNIT, ROW)
 
 
 class FakeAgent:
-    """Agent giả: luôn trả đúng đơn vị."""
+    """Agent giả: luôn trả đúng đơn vị; `seen` giữ các văn bản đã nhận."""
+
+    def __init__(self):
+        """Chưa nhận văn bản nào."""
+        self.seen = []
 
     def invoke(self, text):
         """AgentResult tối thiểu."""
+        self.seen.append(text)
         out = {"don_vi": UNIT}
         return SimpleNamespace(
             output=out,
@@ -82,9 +87,11 @@ def test_invoke_creates_root_span(monkeypatch):
 
     monkeypatch.setattr(mlflow, "start_span", start_span)
     tracing = EvalTracing(EvalConfig(dataset="d"))
-    result, trace_id = tracing.invoke(FakeAgent(), CASE)
-    assert trace_id == "tr-9"
-    (root,) = spans
+    agent = FakeAgent()
+    result, trace_id = tracing.invoke(agent, CASE)
+    assert trace_id == "tr-9" and result.output == {"don_vi": UNIT}
+    assert agent.seen == ["Báo cáo sự cố"] and len(spans) == 1
+    root = spans[0]
     assert root.name == "skill_agent" and root.span_type == "AGENT"
     assert root.inputs == {"text": "Báo cáo sự cố"}
     assert root.outputs == {"don_vi": UNIT}
@@ -127,11 +134,12 @@ def test_flush_logs_tags_expectation_feedback(logged):
         ("valid_json_rate", 0.0, "x"),
         ("latency_ms", 12.0, None),
     ]
-    assert tracing.pending == []
+    assert not tracing.pending
     assert row["total_tokens"] == 1230 and row["input_tokens"] == 1200
 
 
-def test_flush_failure_only_warns(logged, monkeypatch):
+@pytest.mark.usefixtures("logged")
+def test_flush_failure_only_warns(monkeypatch):
     """Server lỗi khi ghi assessment: không ném lỗi, eval vẫn hợp lệ."""
     from mlflow.exceptions import MlflowException
 

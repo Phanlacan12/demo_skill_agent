@@ -3,7 +3,7 @@ name: doi-soat-yeu-cau
 description: Đối soát tài liệu yêu cầu với nhau và với mã nguồn - URD ↔ SRS ↔ source code - rồi xuất ma trận truy vết (traceability matrix) dạng Excel có dẫn chứng từng dòng. Dùng skill này bất cứ khi nào người dùng muốn kiểm tra URD, SRS, BRD, đặc tả yêu cầu có khớp nhau không, code có hiện thực đúng/đủ yêu cầu không, tìm yêu cầu bị thiếu, bị lệch, mâu thuẫn, chức năng code làm ngoài tài liệu, hoặc nhắc tới "đối soát", "độ khớp", "truy vết yêu cầu", "ma trận truy vết", "requirements traceability", "gap analysis tài liệu và code", "nghiệm thu theo SRS", kể cả khi họ chỉ có hai trong ba thứ (chỉ URD + SRS, hoặc chỉ SRS + code) và kể cả khi không nhắc tên graphify.
 compatibility: Cần Python 3.10+ với openpyxl, python-docx, pypdf; graphifyy để dựng graph code; Claude Code CLI đã đăng nhập hoặc ANTHROPIC_API_KEY khi chạy tự động.
 metadata:
-  version: "4.0.0"
+  version: "4.1.0"
 ---
 
 # Đối soát URD ↔ SRS ↔ Source code
@@ -281,3 +281,22 @@ Mẫu phần đánh giá đưa vào báo cáo cho người dùng:
 ## Vận hành
 
 Giám sát phần truy vấn graph, xử lý khối lượng lớn, chạy lại sau khi có thay đổi và chạy tự động không cần Claude Code: xem [references/van-hanh.md](references/van-hanh.md).
+
+## Chạy được với mọi model
+
+Khi chạy thành agent A2A, BE chọn model cho từng lượt (Sonnet, Haiku...). Model khác nhau trả lời lệch schema theo những cách khác nhau, nên agent không tin hình dạng câu trả lời (từ 4.1.0):
+
+- **Ép về đúng schema** (`scripts/chuan_hoa_ai.py`): mọi câu trả lời được ép về đúng schema của bước trước khi dùng.
+  - Thiếu trường bắt buộc thì điền giá trị rỗng.
+  - Sai kiểu thì đổi kiểu (`"12"` → `12`, `"a, b"` → `["a", "b"]`).
+  - Enum lệch hoa thường hay thiếu dấu thì đưa về giá trị hợp lệ. Enum lạ thì để rỗng, tức "Chưa chấm"; không bao giờ tự thành "Khớp".
+- **Đổi cách lấy JSON** khi model không hỗ trợ: `json_schema` → tool use → trả lời dạng chữ có JSON.
+- **Chia đôi rồi tách lại** phần SRS mà AI không trả lời được (ví dụ câu trả lời bị cắt ở giới hạn đầu ra), tối đa 2 lần.
+- **Chấm theo nhóm:**
+  - Mã yêu cầu lệch định dạng (`s1`, `S 001`) vẫn khớp.
+  - Không có mã nào khớp mà số kết quả bằng số yêu cầu thì ghép theo thứ tự.
+  - Dẫn chứng sai kiểu thì bị loại.
+  - Nhóm lỗi thì chấm lại **từng yêu cầu**. Chỉ yêu cầu vẫn lỗi mới là "Chưa chấm"; log ghi tệp:dòng nơi lỗi.
+- **Ma trận Excel** đọc trường của yêu cầu theo kiểu an toàn: thiếu `section` không còn làm hỏng lượt ở bước cuối.
+
+Chất lượng kết luận vẫn phụ thuộc model: gate eval chạy với model của agent (Sonnet). Model nhỏ hơn chạy được nhưng nên eval lại trước khi dùng thật.

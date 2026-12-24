@@ -172,17 +172,10 @@ class RunRecipe(metaclass=Singleton):
     def link_eval_dataset(ds: Any) -> None:
         """Ghi evaluation dataset làm input (context eval) của run đang mở."""
         import mlflow
-        from mlflow.entities import DatasetInput, InputTag
-        from mlflow.tracking import MlflowClient
 
-        run = mlflow.active_run()
-        if run is None:
+        if mlflow.active_run() is None:  # log_input tự mở run mới: không muốn vậy
             return
-        dataset_input = DatasetInput(
-            dataset=ds._to_mlflow_entity(),
-            tags=[InputTag(key="mlflow.data.context", value="eval")],
-        )
-        MlflowClient().log_inputs(run_id=run.info.run_id, datasets=[dataset_input])
+        mlflow.log_input(ds, context="eval")  # tag mlflow.data.context = eval
 
     # ---------- evaluation dataset (tab Datasets của experiment, GenAI) ----------
     @staticmethod

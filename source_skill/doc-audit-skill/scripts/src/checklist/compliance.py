@@ -1,15 +1,19 @@
-"""Điểm tuân thủ có trọng số. Chỉ để theo dõi xu hướng giữa các kỳ và so sánh dự án, KHÔNG quyết định verdict:
-điểm cộng dồn có thể che một lỗi critical (92% nhưng không có RTO/RPO vẫn không thể phê duyệt).
+"""Điểm tuân thủ có trọng số. Chỉ để theo dõi xu hướng giữa các kỳ và so sánh dự án,
+KHÔNG quyết định verdict: điểm cộng dồn có thể che một lỗi critical (92% nhưng không có
+RTO/RPO vẫn không thể phê duyệt).
 
 - score    = trọng số PASS / trọng số tiêu chí đã kết luận (PASS, FAIL, MISSING)
-- coverage = trọng số đã kết luận / trọng số mọi tiêu chí áp dụng được (gồm NEEDS_REVIEW và chưa đánh giá)
+- coverage = trọng số đã kết luận / trọng số mọi tiêu chí áp dụng được (gồm NEEDS_REVIEW
+  và chưa đánh giá)
 - Không tính: NA, N/A theo quyết định của hội đồng.
-- Lỗi đang được ngoại lệ chấp nhận có điều kiện VẪN tính là chưa đạt: điểm phản ánh mức tuân thủ thực tế.
+- Lỗi đang được ngoại lệ chấp nhận có điều kiện VẪN tính là chưa đạt: điểm phản ánh mức
+  tuân thủ thực tế.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Literal
 
 from src.checklist.models import Checklist
 from src.schemas.audit import ComplianceScore, CriterionResult, ScoreItem, Status
@@ -56,7 +60,7 @@ def compute_score(
         if c := checklist.get(cid):
             rows.append((c.document, c.c4_level, c.effective_weight, "open"))
 
-    def group(idx: int) -> dict[str, ScoreItem]:
+    def group(idx: Literal[0, 1]) -> dict[str, ScoreItem]:
         keys = dict.fromkeys(row[idx] for row in rows)
         return {
             k: _item((w, kind) for *g, w, kind in rows if g[idx] == k) for k in keys

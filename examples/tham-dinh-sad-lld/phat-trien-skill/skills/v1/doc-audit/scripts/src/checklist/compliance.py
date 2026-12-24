@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Literal
 
 from src.checklist.models import Checklist
 from src.schemas.audit import ComplianceScore, CriterionResult, ScoreItem, Status
@@ -56,7 +57,7 @@ def compute_score(
         if c := checklist.get(cid):
             rows.append((c.document, c.c4_level, c.effective_weight, "open"))
 
-    def group(idx: int) -> dict[str, ScoreItem]:
+    def group(idx: Literal[0, 1]) -> dict[str, ScoreItem]:
         keys = dict.fromkeys(row[idx] for row in rows)
         return {
             k: _item((w, kind) for *g, w, kind in rows if g[idx] == k) for k in keys

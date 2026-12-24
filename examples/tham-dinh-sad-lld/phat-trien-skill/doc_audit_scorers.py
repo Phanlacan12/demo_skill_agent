@@ -8,18 +8,17 @@ người thẩm định, nên điểm cao nghĩa là "không chênh bản gốc"
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
 import yaml
 
-from skillops.evaluation import Score, Scorer
+from skillops.evaluation import BaselineScorer, Score, VerdictDiff
 
 HERE = Path(__file__).resolve().parent
 CHECKLISTS = HERE / "skills/v1/doc-audit/assets/checklists"
 SERIOUS = ("critical", "high")
-OPPOSITE = {"pass", "fail"}
+OPPOSITE = frozenset({"pass", "fail"})
 # trạng thái của doc-audit -> verdict của hợp đồng (khớp scripts/doc_audit_agent.py)
 STATUS_TO_VERDICT = {
     "PASS": "pass",
@@ -61,52 +60,19 @@ def ket_luan(verdicts: dict[str, str]) -> str:
     return "PASS"
 
 
-@dataclass(frozen=True)
-class SoSanh:
+class SoSanh(VerdictDiff):
     """Hai bộ verdict trên cùng một bộ tài liệu (cu: bản gốc, moi: agent)."""
-
-    cu: dict[str, str]
-    moi: dict[str, str]
-
-    def khop(self, codes: frozenset[str] | None = None) -> float:
-        """Tỉ lệ verdict giống nhau trên `codes` hoặc mọi tiêu chí của đáp án."""
-        ids = [c for c in self.cu if codes is None or c in codes]
-        same = sum(self.moi.get(c) == self.cu[c] for c in ids)
-        return same / len(ids) if ids else 1.0
 
     @property
     def lat(self) -> list[str]:
         """Tiêu chí critical / high bị lật pass <-> fail."""
-        return [
-            c
-            for c in sorted(serious() & set(self.cu))
-            if {self.cu[c], self.moi.get(c)} == OPPOSITE
-        ]
+        return self.flipped(serious(), OPPOSITE)
 
 
-class _SoVoiBanGoc(Scorer):
-    """Phần chung: dựng SoSanh từ câu trả lời A2A và đáp án."""
-
-    def score(self, result, case):
-        """None nếu mẫu không có đáp án; lượt chạy lỗi thì không có verdict nào (0 điểm
-        khớp).
-        """
-        expected = case.expected
-        if isinstance(expected, str):
-            import json
-
-            expected = json.loads(expected)
-        if not expected:
-            return None
-        return self.measure(SoSanh(expected, (result.output or {}).get("verdicts", {})))
-
-    def measure(self, so_sanh: SoSanh) -> Score:
-        """Điểm của metric."""
-        raise NotImplementedError
-
-
-class KhopNghiemTrong(_SoVoiBanGoc):
+class KhopNghiemTrong(BaselineScorer):
     """Tỉ lệ khớp trên các tiêu chí critical / high."""
+
+    diff_cls = SoSanh
 
     name = "khop_nghiem_trong"
 
@@ -115,8 +81,10 @@ class KhopNghiemTrong(_SoVoiBanGoc):
         return Score(so_sanh.khop(serious()))
 
 
-class LatNghiemTrong(_SoVoiBanGoc):
+class LatNghiemTrong(BaselineScorer):
     """Tỉ lệ tiêu chí critical / high bị lật pass <-> fail (càng thấp càng tốt)."""
+
+    diff_cls = SoSanh
 
     name = "lat_nghiem_trong"
 
@@ -127,8 +95,10 @@ class LatNghiemTrong(_SoVoiBanGoc):
         return Score(len(lat) / n, ", ".join(lat) or "không lật")
 
 
-class CungKetLuan(_SoVoiBanGoc):
+class CungKetLuan(BaselineScorer):
     """1 nếu kết luận chung (PASS / PASS_WITH_CONDITIONS / FAIL) giống bản gốc."""
+
+    diff_cls = SoSanh
 
     name = "cung_ket_luan"
 

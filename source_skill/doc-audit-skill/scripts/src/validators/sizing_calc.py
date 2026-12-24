@@ -1,7 +1,9 @@
-"""Tính lại TPS, storage, CPU, RAM, headroom bằng code (công thức ghi trong knowledge_base/checklists/sizing.yaml).
+"""Tính lại TPS, storage, CPU, RAM, headroom bằng code (công thức ghi trong
+knowledge_base/checklists/sizing.yaml).
 
 Nguyên tắc: con số do code tính; LLM chỉ diễn giải kết quả, không tự làm phép tính.
-Module này chỉ tính và so sánh; việc quy ra PASS/FAIL theo tiêu chí SIZ-* nằm ở src/checklist/deterministic.py.
+Module này chỉ tính và so sánh; việc quy ra PASS/FAIL theo tiêu chí SIZ-* nằm ở
+src/checklist/deterministic.py.
 """
 
 from src.config import SizingThresholds
@@ -98,7 +100,8 @@ def recalc_sizing(inp: SizingInput, th: SizingThresholds) -> SizingResult:
                 v.get("declared_storage_gb"),
                 storage_gb,
                 th,
-                "avg_tps × 86400 × write_ratio × record_kb × retention × replication / 1024² "
+                "avg_tps × 86400 × write_ratio × record_kb × retention × "
+                "replication / 1024² "
                 f"× (1 + growth)^{th.planning_years}",
             )
         )
@@ -114,7 +117,8 @@ def recalc_sizing(inp: SizingInput, th: SizingThresholds) -> SizingResult:
         )
 
     # --- RAM: kiểm tra nhất quán tổng RAM khai báo với số node × RAM/node ---
-    # (chưa có mô hình RAM theo tải; bổ sung khi có tham số memory/request hoặc working set)
+    # (chưa có mô hình RAM theo tải; bổ sung khi có tham số memory/request hoặc working
+    # set)
     if {"instances", "ram_per_instance_gb"} <= v.keys():
         ram = v["instances"] * v["ram_per_instance_gb"]
         res.computed["ram_gb"] = round(ram, 1)

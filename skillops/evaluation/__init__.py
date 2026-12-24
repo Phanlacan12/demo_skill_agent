@@ -5,6 +5,7 @@ from skillops.evaluation.gate import Bound, Gate
 from skillops.evaluation.recipe import RunRecipe
 from skillops.evaluation.runner import EvalOutcome, EvalTarget, Evaluator, SkillMeta
 from skillops.evaluation.scorers import (
+    BaselineScorer,
     CallableScorer,
     Contains,
     ExactMatch,
@@ -14,10 +15,12 @@ from skillops.evaluation.scorers import (
     Scorer,
     ScorerFactory,
     ValidJson,
+    VerdictDiff,
 )
 from skillops.evaluation.tracing import EvalTracing
 
 __all__ = [
+    "BaselineScorer",
     "Bound",
     "CallableScorer",
     "Contains",
@@ -37,4 +40,5 @@ __all__ = [
     "ScorerFactory",
     "SkillMeta",
     "ValidJson",
+    "VerdictDiff",
 ]

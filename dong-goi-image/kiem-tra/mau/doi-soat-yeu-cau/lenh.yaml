@@ -1,0 +1,7 @@
+# Lệnh mẫu của mức day-du cho doi-soat-yeu-cau: SRS .md + kho mã nhỏ BỊA. Kho được giao như BE thật:
+# cloneUrl + PAT (nền tảng giả phục vụ bằng git http-backend), agent tự clone rồi chạy graphify.
+# Gọi AI thật (~15 lời gọi).
+inputs:
+  srs: [srs.md]
+repositories:
+  ho-so: code

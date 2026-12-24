@@ -349,10 +349,10 @@ class _DocxParser:
         )
         return tree
 
-    # -- styles: styleId -> (name, basedOn, outlineLvl)
+    # -- styles: styleId -> (name, basedOn, outlineLvl); style thiếu w:styleId có khoá None
     def _load_styles(
         self,
-    ) -> tuple[dict[str, tuple[str, str | None, int | None]], str | None]:
+    ) -> tuple[dict[str | None, tuple[str, str | None, int | None]], str | None]:
         styles, default = {}, None
         for st in self.doc.styles.element.iterchildren(_W + "style"):
             if st.get(_W + "type") != "paragraph":
@@ -374,7 +374,7 @@ class _DocxParser:
         return ps.get(W_VAL) if ps is not None else self.default_style
 
     def _style_name(self, sid: str | None) -> str:
-        return self.styles.get(sid, (sid or "",))[0] or ""
+        return self.styles.get(sid, (sid or "", None, None))[0] or ""
 
     def _heading_level(self, p, sid: str | None) -> int | None:
         """Cấp heading: outlineLvl của đoạn > tên/outlineLvl của style (theo chuỗi basedOn). outlineLvl 9 = thân bài."""
@@ -540,14 +540,11 @@ class _DocxParser:
             if doc_pr is not None
             else ""
         )
-        if blip is not None or vml is not None:
+        holder, rid_attr = (blip, "embed") if blip is not None else (vml, "id")
+        if holder is not None:
             images.append(
                 {
-                    "rid": (
-                        blip.get(_R + "embed")
-                        if blip is not None
-                        else vml.get(_R + "id")
-                    ),
+                    "rid": holder.get(_R + rid_attr),
                     "alt": alt,
                     "cx": int(extent.get("cx", 0)) if extent is not None else 0,
                     "cy": int(extent.get("cy", 0)) if extent is not None else 0,

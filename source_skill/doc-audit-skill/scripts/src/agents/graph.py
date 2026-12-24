@@ -1,12 +1,15 @@
 """Luồng LangGraph:
 
-    START -> read_figures -> preprocess -> index_docs ─┬─> sad_agent ───────┐
-                                                       ├─> lld_agent ───────┤
-                                                       ├─> sizing_agent ────┼─> aggregate -> END
-                                                       └─> cross_doc_agent ─┘
+    START -> read_figures -> preprocess -> index_docs
+        ─┬─> sad_agent ───────┐
+         ├─> lld_agent ───────┤
+         ├─> sizing_agent ────┼─> aggregate -> END
+         └─> cross_doc_agent ─┘
 
-read_figures đọc hình (sơ đồ) bằng model vision và chèn mô tả vào text; preprocess chạy validators deterministic; index_docs đọc lướt + chọn section cho tài liệu dài (không làm gì nếu
-tài liệu vừa giới hạn); 4 agent chạy song song (fan-out); aggregate chờ đủ cả 4 (fan-in).
+read_figures đọc hình (sơ đồ) bằng model vision và chèn mô tả vào text; preprocess chạy
+validators deterministic; index_docs đọc lướt + chọn section cho tài liệu dài (không làm
+gì nếu tài liệu vừa giới hạn); 4 agent chạy song song (fan-out); aggregate chờ đủ cả 4
+(fan-in).
 """
 
 from langgraph.graph import END, START, StateGraph

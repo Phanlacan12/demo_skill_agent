@@ -530,10 +530,11 @@ class SkillAgent(BaseAgent):
 
     def __new__(cls, *args: Any, **kwargs: Any) -> "SkillAgent":
         """SkillAgent(...) -> instance của nhánh hợp với config.model."""
+        branch = cls
         if cls is SkillAgent:
             config = kwargs.get("config", args[1] if len(args) > 1 else None)
-            cls = SkillAgent.branch_for((config or AgentConfig()).model)
-        return super().__new__(cls)
+            branch = SkillAgent.branch_for((config or AgentConfig()).model)
+        return super().__new__(branch)
 
     @staticmethod
     def branch_for(model: str) -> type["SkillAgent"]:
@@ -589,9 +590,13 @@ class SkillAgent(BaseAgent):
             return (name if sep else None) or self.spec.model
         return self.config.model
 
-    @abstractmethod
     def create_model(self) -> Any:
-        """Chat model (hoặc tên model LangChain) cho create_deep_agent."""
+        """Chat model (hoặc tên model LangChain) cho create_deep_agent.
+
+        Nhánh con hiện thực; không đánh dấu abstract vì SkillAgent(...) vẫn gọi được
+        (`__new__` trả instance của nhánh).
+        """
+        raise NotImplementedError(f"{type(self).__name__} phải hiện thực create_model")
 
     def build_graph(self, root: Path, model: Any) -> Any:
         """Deepagent trên sandbox gốc `root` (skill chép vào root/skills/)."""

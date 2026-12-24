@@ -1,0 +1,21 @@
+{{- if and .Values.workspace.enabled (not .Values.workspace.persistence.existingClaim) }}
+# Không gian tạm trên ổ đĩa (kho mã clone về có thể > 10 GB). Giữ lại khi helm uninstall để không mất
+# dữ liệu đang dở; xoá tay nếu không cần: kubectl delete pvc <tên>.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "agent.claimName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.workspace.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.workspace.persistence.size }}
+{{- end }}

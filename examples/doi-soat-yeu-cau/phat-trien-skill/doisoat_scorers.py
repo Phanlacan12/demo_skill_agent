@@ -161,7 +161,9 @@ A2A_LABEL = {
 
 
 def a2a_labels(result) -> dict[str, str]:
-    """{criterionCode: nhãn goldset} của lượt A2A; mục không có nhãn (Chưa xét) bị bỏ."""
+    """{criterionCode: nhãn goldset} của lượt A2A; mục không có nhãn (Chưa xét) bị
+    bỏ.
+    """
     doc = (result.output or {}).get("result") or {}
     out = {}
     for item in doc.get("items") or []:
@@ -174,7 +176,9 @@ def a2a_labels(result) -> dict[str, str]:
 
 
 class _A2A(Scorer):
-    """Phần chung: áp `one(dự đoán, gold)` cho từng yêu cầu của đáp án, lấy trung bình."""
+    """Phần chung: áp `one(dự đoán, gold)` cho từng yêu cầu của đáp án, lấy trung
+    bình.
+    """
 
     name = ""
 

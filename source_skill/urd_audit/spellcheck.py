@@ -1,11 +1,12 @@
-"""Bước 0b: Kiểm tra chính tả URD (tiêu chí URD-A14) bằng Hunspell (spylls) + từ điển hunspell-vi và en_US.
+"""Bước 0b: Kiểm tra chính tả URD (tiêu chí URD-A14) bằng Hunspell (spylls) + từ điển
+hunspell-vi và en_US.
 
 Usage:
     python spellcheck.py <output_dir> [--doc urd]
 
 Đọc <output_dir>/raw_<doc>.json (do extract.py sinh), ghi <output_dir>/spellcheck.json.
-Công cụ chỉ đánh dấu từ không có trong từ điển; agent ở bước 2 lọc báo nhầm (tên riêng, thuật ngữ).
-Không bắt được lỗi sai thành một từ có nghĩa (vd "bản mật" thay "bảo mật").
+Công cụ chỉ đánh dấu từ không có trong từ điển; agent ở bước 2 lọc báo nhầm (tên riêng,
+thuật ngữ). Không bắt được lỗi sai thành một từ có nghĩa (vd "bản mật" thay "bảo mật").
 """
 
 from __future__ import annotations
@@ -30,7 +31,8 @@ except ImportError:
 DICT_DIR = Path(__file__).resolve().parent / "references" / "dict"
 WHITELIST_FILE = DICT_DIR / "whitelist.txt"
 TOKEN = re.compile(r"\w[\w.@/:'’\-]*\w|\w")
-# Biểu mẫu: ô mô tả yêu cầu kết thúc bằng "Tham chiếu: US-xx · <endpoint, mã kỹ thuật>" — không kiểm chính tả phần này.
+# Biểu mẫu: ô mô tả yêu cầu kết thúc bằng "Tham chiếu: US-xx · <endpoint, mã kỹ thuật>"
+# — không kiểm chính tả phần này.
 TECH_REF = re.compile(r"Tham chiếu\s*:.*", re.S)
 CONTEXT = 40
 MAX_OCCURRENCES = 5
@@ -54,8 +56,9 @@ def _load_whitelist() -> set[str]:
 
 
 def _glossary_terms(raw: dict) -> set[str]:
-    """Thuật ngữ, viết tắt trong bảng 'Giải thích từ ngữ' — không tính là lỗi chính tả."""
-    terms = set()
+    """Thuật ngữ, viết tắt trong bảng 'Giải thích từ ngữ' — không tính là lỗi chính
+    tả."""
+    terms: set[str] = set()
     for t in raw["tables"]:
         if not t["data"] or not t["data"][0]:
             continue
@@ -68,7 +71,8 @@ def _glossary_terms(raw: dict) -> set[str]:
 
 
 def _segments(raw: dict):
-    """(vị trí, text) theo thứ tự tài liệu: header/footer, đoạn văn, ô bảng. Bỏ dòng mục lục."""
+    """(vị trí, text) theo thứ tự tài liệu: header/footer, đoạn văn, ô bảng. Bỏ dòng mục
+    lục."""
     for hf in raw.get("header_footer", []):
         yield f"[Header/Footer] section {hf['section']}", hf["text"]
 
@@ -82,7 +86,7 @@ def _segments(raw: dict):
             current = "(phần đầu tài liệu)"
         heading_at[p["index"]] = current
 
-    tables_after = {}
+    tables_after: dict[int, list[dict]] = {}
     for t in raw["tables"]:
         tables_after.setdefault(t["after_paragraph"] or 0, []).append(t)
 
@@ -93,7 +97,10 @@ def _segments(raw: dict):
                 prev = None
                 for c, cell in enumerate(row, 1):
                     if cell and cell != prev:  # python-docx lặp text ô gộp
-                        yield f"[Mục {mục}] Bảng {t['table_index']} dòng {r} cột {c}", cell
+                        yield (
+                            f"[Mục {mục}] Bảng {t['table_index']} dòng {r} cột {c}",
+                            cell,
+                        )
                     prev = cell
 
     yield from table_segments(tables_after.get(0, []))
@@ -112,7 +119,7 @@ def check(raw: dict) -> dict:
 
     flagged: "OrderedDict[str, dict]" = OrderedDict()
     abbreviations: dict[str, int] = {}
-    tone = {"kieu_moi": {}, "kieu_cu": {}}
+    tone: dict[str, dict[str, int]] = {"kieu_moi": {}, "kieu_cu": {}}
     stats = {
         "words_checked": 0,
         "skipped_code_or_identifier": 0,
@@ -182,7 +189,10 @@ def check(raw: dict) -> dict:
         item["suggestions"] = list(islice(source.suggest(word), 4))
 
     mixed = bool(tone["kieu_moi"]) and bool(tone["kieu_cu"])
-    top = lambda d: dict(sorted(d.items(), key=lambda kv: -kv[1])[:15])
+
+    def top(d):
+        return dict(sorted(d.items(), key=lambda kv: -kv[1])[:15])
+
     return {
         "stats": {
             **stats,
@@ -192,7 +202,10 @@ def check(raw: dict) -> dict:
         "flagged": words,
         "tone_style": {
             "mixed": mixed,
-            "note": "Kiểu mới: dấu trên nguyên âm chính (hoá, tuỳ); kiểu cũ: hóa, tùy. Một tài liệu nên dùng một kiểu.",
+            "note": (
+                "Kiểu mới: dấu trên nguyên âm chính (hoá, tuỳ); kiểu cũ: hóa, "
+                "tùy. Một tài liệu nên dùng một kiểu."
+            ),
             "kieu_moi_count": sum(tone["kieu_moi"].values()),
             "kieu_cu_count": sum(tone["kieu_cu"].values()),
             "kieu_moi_examples": top(tone["kieu_moi"]),
@@ -224,10 +237,16 @@ def main():
     raw = json.loads(raw_file.read_text(encoding="utf-8"))
 
     result = {
-        "tool": f"spylls {metadata.version('spylls')} + hunspell-vi (vi-DauMoi, vi-DauCu) + en_US (LibreOffice)",
+        "tool": (
+            f"spylls {metadata.version('spylls')} + hunspell-vi (vi-DauMoi, "
+            "vi-DauCu) + en_US (LibreOffice)"
+        ),
         "doc": args.doc.upper(),
         "file_name": raw.get("file_name", ""),
-        "limitation": "Chỉ kiểm từng âm tiết/từ có trong từ điển; không bắt lỗi sai thành từ có nghĩa (vd 'bản mật').",
+        "limitation": (
+            "Chỉ kiểm từng âm tiết/từ có trong từ điển; không bắt lỗi sai thành "
+            "từ có nghĩa (vd 'bản mật')."
+        ),
         **check(raw),
     }
     (out / "spellcheck.json").write_text(
@@ -235,8 +254,11 @@ def main():
     )
     s, ts = result["stats"], result["tone_style"]
     print(
-        f"Spellcheck {result['doc']}: {s['words_checked']} từ đã kiểm, {s['flagged_unique']} từ nghi lỗi "
-        f"({s['flagged_occurrences']} lần), {len(result['abbreviations_not_in_glossary'])} viết tắt ngoài bảng thuật ngữ, "
+        f"Spellcheck {result['doc']}: {s['words_checked']} từ đã kiểm, "
+        f"{s['flagged_unique']} từ nghi lỗi "
+        f"({s['flagged_occurrences']} lần), "
+        f"{len(result['abbreviations_not_in_glossary'])} viết tắt ngoài bảng "
+        "thuật ngữ, "
         f"kiểu bỏ dấu {'LẪN LỘN' if ts['mixed'] else 'thống nhất'} "
         f"(mới {ts['kieu_moi_count']} / cũ {ts['kieu_cu_count']}) → spellcheck.json"
     )

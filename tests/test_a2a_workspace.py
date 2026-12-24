@@ -24,8 +24,8 @@ SKILL = ROOT / "examples/doi-soat-yeu-cau/phat-trien-skill/skills/v4/doi-soat-ye
 
 def dead_pid() -> int:
     """pid của một tiến trình vừa kết thúc."""
-    proc = subprocess.Popen([sys.executable, "-c", "pass"])
-    proc.wait()
+    with subprocess.Popen([sys.executable, "-c", "pass"]) as proc:
+        proc.wait()
     return proc.pid
 
 
@@ -80,7 +80,8 @@ def test_config_is_opt_in(tmp_path):
     assert not A2AConfig().uses_workspace
     load = ConfigLoader().build_a2a
     assert load({"workspace": "true"}).uses_workspace
-    assert load({"work_dir": str(tmp_path), "min_free_gb": "20"}).min_free_gb == 20.0
+    loaded = load({"work_dir": str(tmp_path), "min_free_gb": "20"})
+    assert loaded.workspace.min_free_gb == 20.0
     assert not load({"workspace": "false", "work_dir": ""}).uses_workspace
 
 
@@ -146,6 +147,7 @@ def test_clone_only_wanted_files(tmp_path, remote):
         ["git", "-C", str(target), "cat-file", "-e", jar_blob],
         capture_output=True,
         env={"GIT_NO_LAZY_FETCH": "1", "PATH": "/usr/bin:/bin"},
+        check=False,  # mã thoát là kết quả cần kiểm (blob có hay không)
     )
     assert has_jar.returncode != 0, "nội dung .jar không được có trong kho đã lấy"
 

@@ -3,7 +3,8 @@
     export DOISOAT_A2A_KEY=...        # X-API-Key của project
     # project llm: direct (trien-khai/thu-nghiem.yaml): bộ kiểm hợp đồng đầy đủ, AI giả
     python kiem_gateway.py hop-dong --url http://localhost:8031/doi-soat-yeu-cau/0.0.3
-    # project llm: agent (trien-khai/doi-soat.yaml): một lượt thật, AI là Claude CLI của máy agent
+    # project llm: agent (trien-khai/doi-soat.yaml): một lượt thật,
+    # AI là Claude CLI của máy agent
     python kiem_gateway.py mot-luot --url http://localhost:8030/doi-soat-yeu-cau/1.0.3
 
 hop-dong: skillops.a2a.conformance (A0–A4, ERR, P3, E1, E2, B5) với AI giả
@@ -31,7 +32,9 @@ AGENT_CODE = "doi-soat-yeu-cau"
 
 
 def target(url: str) -> Target:
-    """Target từ địa chỉ `<gateway>/<agentCode>/<agentVersion>` và khoá trong môi trường."""
+    """Target từ địa chỉ `<gateway>/<agentCode>/<agentVersion>` và khoá trong môi
+    trường.
+    """
     key = os.environ.get("DOISOAT_A2A_KEY", "")
     if not key:
         sys.exit("Thiếu DOISOAT_A2A_KEY (X-API-Key của project)")
@@ -85,9 +88,8 @@ def mot_luot(url: str) -> int:
         errors = client.schema.errors("ResultDocument", result)
         print("ResultDocument đúng schema:", not errors, errors[:2])
         for item in result["items"]:
-            print(
-                f"  {item['criterionCode']:6} {item['verdict']:12} {item['reason'][:110]}"
-            )
+            code, verdict = item["criterionCode"], item["verdict"]
+            print(f"  {code:6} {verdict:12} {item['reason'][:110]}")
         print(
             "usage:",
             {k: result["usage"].get(k) for k in ("calls", "failedCalls", "models")},

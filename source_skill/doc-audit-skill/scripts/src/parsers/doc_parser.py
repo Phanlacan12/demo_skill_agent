@@ -1,15 +1,19 @@
-"""Bóc tách .docx / .pdf / .md thành cây section (heading -> nội dung -> section con), kèm báo cáo chất lượng parse.
+"""Bóc tách .docx / .pdf / .md thành cây section (heading -> nội dung -> section con),
+kèm báo cáo chất lượng parse.
 
-.docx được đọc thẳng từ XML (không qua API đoạn văn của python-docx) để không mất chữ nằm trong:
-content control (w:sdt), text box, track changes chưa accept (w:ins), hyperlink/field, bảng lồng trong ô.
-Mục lục (TOC) bị bỏ có chủ đích: nó lặp lại mọi tiêu đề và làm sai việc tìm từ khoá/trích dẫn.
+.docx được đọc thẳng từ XML (không qua API đoạn văn của python-docx) để không mất chữ
+nằm trong: content control (w:sdt), text box, track changes chưa accept (w:ins),
+hyperlink/field, bảng lồng trong ô. Mục lục (TOC) bị bỏ có chủ đích: nó lặp lại mọi tiêu
+đề và làm sai việc tìm từ khoá/trích dẫn.
 
-Hình: ảnh (PNG/JPEG/GIF/WebP) được trích kèm chú thích "Hình n: …" và alt text, để lại chỗ giữ
-"[Hình n – nội dung hình chưa được đọc]" đúng vị trí; model vision đọc sau (src/retrieval/figures.py) và thay chỗ
-giữ bằng mô tả. Chữ trong SmartArt được đọc thẳng từ XML. EMF/WMF (thường dán từ Visio), biểu đồ: chỉ ghi nhận.
+Hình: ảnh (PNG/JPEG/GIF/WebP) được trích kèm chú thích "Hình n: …" và alt text, để lại
+chỗ giữ "[Hình n – nội dung hình chưa được đọc]" đúng vị trí; model vision đọc sau
+(src/retrieval/figures.py) và thay chỗ giữ bằng mô tả. Chữ trong SmartArt được đọc thẳng
+từ XML. EMF/WMF (thường dán từ Visio), biểu đồ: chỉ ghi nhận.
 
-`ParseReport` cho biết parser có đọc đủ không: tỷ lệ chữ trích được so với chữ có trong file, cấu trúc heading,
-số hình (sơ đồ không đọc được). Có cảnh báo -> không tin kết luận "tài liệu không đề cập" (MISSING).
+`ParseReport` cho biết parser có đọc đủ không: tỷ lệ chữ trích được so với chữ có trong
+file, cấu trúc heading, số hình (sơ đồ không đọc được). Có cảnh báo -> không tin kết
+luận "tài liệu không đề cập" (MISSING).
 """
 
 from __future__ import annotations
@@ -59,7 +63,8 @@ FIGURE_FORMATS = {
     "image/gif",
     "image/webp",
 }  # định dạng model vision nhận
-# chuyển được sang PNG trước khi đọc (src/retrieval/convert.py): EMF/WMF (Visio), TIFF, BMP
+# chuyển được sang PNG trước khi đọc (src/retrieval/convert.py): EMF/WMF (Visio),
+# TIFF, BMP
 CONVERTIBLE_FORMATS = {
     "image/x-emf",
     "image/emf",
@@ -81,7 +86,8 @@ FIGURE_BLOCK = re.compile(
 
 
 class Figure(BaseModel):
-    """Một hình trong tài liệu. Nội dung hình (bytes) giữ ngoài model, trong DocTree.figure_blob(sha)."""
+    """Một hình trong tài liệu. Nội dung hình (bytes) giữ ngoài model, trong
+    DocTree.figure_blob(sha)."""
 
     number: int
     section: str  # đường dẫn section chứa hình (lúc parse)
@@ -105,11 +111,13 @@ class Figure(BaseModel):
 
 
 class ParseReport(BaseModel):
-    """Chất lượng parse của một tài liệu. `warnings` là vấn đề làm mất/sai nội dung; `notes` chỉ để biết."""
+    """Chất lượng parse của một tài liệu. `warnings` là vấn đề làm mất/sai nội dung;
+    `notes` chỉ để biết."""
 
     format: str
     source_chars: int | None = (
-        None  # ký tự văn bản trong file gốc (docx: mọi w:t của body); None = không đo được
+        # ký tự văn bản trong file gốc (docx: mọi w:t của body); None = không đo được
+        None
     )
     extracted_chars: int = 0  # ký tự đã đọc được vào cây section
     skipped_chars: int = 0  # ký tự bỏ có chủ đích (mục lục)
@@ -140,7 +148,8 @@ class DocTree(BaseModel):
         return self._blobs.get(sha)
 
     def replace_text(self, old: str, new: str) -> bool:
-        """Thay chuỗi (chỗ giữ của hình) trong text của section chứa nó. -> True nếu tìm thấy."""
+        """Thay chuỗi (chỗ giữ của hình) trong text của section chứa nó. -> True nếu tìm
+        thấy."""
         for s in [self.root, *self.iter_sections()]:
             if old in s.text:
                 s.text = s.text.replace(old, new)
@@ -163,8 +172,9 @@ class DocTree(BaseModel):
     def render(self, max_chars: int | None = None) -> tuple[str, list[str]]:
         """-> (markdown, path các section bị lược vì vượt max_chars).
 
-        Cắt theo ranh giới section, không cắt giữa chừng (trừ section đầu tiên vượt ngân sách), và cuối nội dung
-        liệt kê các section bị lược để LLM biết chúng tồn tại mà không kết luận "không đề cập".
+        Cắt theo ranh giới section, không cắt giữa chừng (trừ section đầu tiên vượt ngân
+        sách), và cuối nội dung liệt kê các section bị lược để LLM biết chúng tồn tại mà
+        không kết luận "không đề cập".
         """
         parts: list[tuple[str, str]] = []
         if self.root.text:
@@ -201,7 +211,10 @@ class DocTree(BaseModel):
                 else ""
             )
             md += (
-                "\n\n## [ĐÃ LƯỢC BỚT] Các section sau vượt giới hạn độ dài và KHÔNG có trong nội dung trên\n"
+                (
+                    "\n\n## [ĐÃ LƯỢC BỚT] Các section sau vượt giới hạn độ dài và "
+                    "KHÔNG có trong nội dung trên\n"
+                )
                 + "\n".join(f"- {p}" for p in listed)
                 + more
             )
@@ -288,12 +301,14 @@ _WRAPPERS = (W_SDT_CONTENT, W_CUSTOM_XML)  # phần tử chỉ bọc nội dung,
 
 
 def _inner(el):
-    """Nội dung bên trong một phần tử bọc (sdt -> sdtContent; customXml -> chính nó); None nếu rỗng."""
+    """Nội dung bên trong một phần tử bọc (sdt -> sdtContent; customXml -> chính nó);
+    None nếu rỗng."""
     return el.find(W_SDT_CONTENT) if el.tag == W_SDT else el
 
 
 def _wt_chars(el) -> int:
-    """Số ký tự w:t trong el, không tính bản sao trong mc:Fallback (Word lưu text box 2 lần: Choice + Fallback)."""
+    """Số ký tự w:t trong el, không tính bản sao trong mc:Fallback (Word lưu text box 2
+    lần: Choice + Fallback)."""
     total = sum(len(t.text or "") for t in el.iter(W_T))
     dup = sum(len(t.text or "") for fb in el.iter(MC_FALLBACK) for t in fb.iter(W_T))
     return total - dup
@@ -349,10 +364,11 @@ class _DocxParser:
         )
         return tree
 
-    # -- styles: styleId -> (name, basedOn, outlineLvl)
+    # -- styles: styleId -> (name, basedOn, outlineLvl); style thiếu w:styleId có khoá
+    # None
     def _load_styles(
         self,
-    ) -> tuple[dict[str, tuple[str, str | None, int | None]], str | None]:
+    ) -> tuple[dict[str | None, tuple[str, str | None, int | None]], str | None]:
         styles, default = {}, None
         for st in self.doc.styles.element.iterchildren(_W + "style"):
             if st.get(_W + "type") != "paragraph":
@@ -374,10 +390,11 @@ class _DocxParser:
         return ps.get(W_VAL) if ps is not None else self.default_style
 
     def _style_name(self, sid: str | None) -> str:
-        return self.styles.get(sid, (sid or "",))[0] or ""
+        return self.styles.get(sid, (sid or "", None, None))[0] or ""
 
     def _heading_level(self, p, sid: str | None) -> int | None:
-        """Cấp heading: outlineLvl của đoạn > tên/outlineLvl của style (theo chuỗi basedOn). outlineLvl 9 = thân bài."""
+        """Cấp heading: outlineLvl của đoạn > tên/outlineLvl của style (theo chuỗi
+        basedOn). outlineLvl 9 = thân bài."""
         own = p.find(f"{W_PPR}/{W_OUTLINE}")
         if own is not None:
             lvl = int(own.get(W_VAL))
@@ -434,7 +451,8 @@ class _DocxParser:
             self._blocks(box, in_box=True)
 
     def _captions(self, text: str, style: str, figs: list[Figure]) -> None:
-        """Ghép chú thích "Hình n: ..." với hình liền trước (chú thích dưới) hoặc liền sau (chú thích trên)."""
+        """Ghép chú thích "Hình n: ..." với hình liền trước (chú thích dưới) hoặc liền
+        sau (chú thích trên)."""
         is_caption = bool(text.strip()) and (
             "caption" in style or bool(_CAPTION.match(text))
         )
@@ -457,7 +475,8 @@ class _DocxParser:
         self.prev_caption = text.strip() if is_caption else ""
 
     def _read(self, p) -> tuple[str, list, list[Figure]]:
-        """Đọc một đoạn và cộng dồn thống kê -> (text, các text box trong đoạn, các hình trong đoạn)."""
+        """Đọc một đoạn và cộng dồn thống kê -> (text, các text box trong đoạn, các hình
+        trong đoạn)."""
         text, chars, boxes, images = self._inline(p)
         self.extracted += chars
         figs = [self._figure(info) for info in images]
@@ -522,7 +541,8 @@ class _DocxParser:
         )
 
     def _graphic(self, el, images: list[dict], parts: list[str]) -> bool:
-        """w:drawing / w:pict / w:object không phải text box: ảnh, SmartArt hoặc đồ hoạ khác. -> True nếu đã xử lý."""
+        """w:drawing / w:pict / w:object không phải text box: ảnh, SmartArt hoặc đồ hoạ
+        khác. -> True nếu đã xử lý."""
         if next(el.iter(W_TXBX), None) is not None:
             return False
         blip = next((b for b in el.iter(A_BLIP) if b.get(_R + "embed")), None)
@@ -540,14 +560,11 @@ class _DocxParser:
             if doc_pr is not None
             else ""
         )
-        if blip is not None or vml is not None:
+        holder, rid_attr = (blip, "embed") if blip is not None else (vml, "id")
+        if holder is not None:
             images.append(
                 {
-                    "rid": (
-                        blip.get(_R + "embed")
-                        if blip is not None
-                        else vml.get(_R + "id")
-                    ),
+                    "rid": holder.get(_R + rid_attr),
                     "alt": alt,
                     "cx": int(extent.get("cx", 0)) if extent is not None else 0,
                     "cy": int(extent.get("cy", 0)) if extent is not None else 0,
@@ -562,7 +579,8 @@ class _DocxParser:
         return True
 
     def _inline(self, p) -> tuple[str, int, list, list[dict]]:
-        """Chữ của một đoạn theo thứ tự -> (text, số ký tự w:t, các txbxContent, thông tin các ảnh)."""
+        """Chữ của một đoạn theo thứ tự -> (text, số ký tự w:t, các txbxContent, thông
+        tin các ảnh)."""
         parts: list[str] = []
         boxes: list = []
         images: list[dict] = []
@@ -579,7 +597,8 @@ class _DocxParser:
                 elif tag in (W_BR, W_CR):
                     parts.append("\n")
                 elif tag in (W_DEL, W_MOVE_FROM, MC_FALLBACK, W_PPR):
-                    continue  # chữ đã xoá (track changes), bản sao fallback, thuộc tính đoạn
+                    # chữ đã xoá (track changes), bản sao fallback, thuộc tính đoạn
+                    continue
                 elif tag == W_TXBX:
                     boxes.append(ch)
                 elif tag in (W_DRAWING, W_PICT, W_OBJECT):
@@ -681,7 +700,8 @@ def _parse_pdf(path: Path) -> DocTree:
 
 
 def _finish_report(tree: DocTree) -> None:
-    """Điền thống kê cấu trúc và cảnh báo vào tree.parse_report (dùng chung cho mọi định dạng)."""
+    """Điền thống kê cấu trúc và cảnh báo vào tree.parse_report (dùng chung cho mọi định
+    dạng)."""
     r = tree.parse_report or ParseReport(format="?")
     sections = list(tree.iter_sections())
     r.headings = len(sections)
@@ -705,18 +725,21 @@ def _add_warnings(r: ParseReport, sections: list[Section], total: int) -> None:
     if r.coverage is not None and r.coverage < MIN_COVERAGE:
         lost = (r.source_chars or 0) - r.extracted_chars - r.skipped_chars
         r.warnings.append(
-            f"Parser chỉ đọc được {r.coverage:.1%} chữ trong file (thiếu ~{lost:,} ký tự)."
+            f"Parser chỉ đọc được {r.coverage:.1%} chữ trong file (thiếu "
+            f"~{lost:,} ký tự)."
         )
     if r.pages_without_text:
         pages = ", ".join(map(str, r.pages_without_text[:20])) + (
             "…" if len(r.pages_without_text) > 20 else ""
         )
         r.warnings.append(
-            f"{len(r.pages_without_text)} trang PDF không có chữ (có thể là bản scan): trang {pages}."
+            f"{len(r.pages_without_text)} trang PDF không có chữ (có thể là bản "
+            f"scan): trang {pages}."
         )
     if not sections and total > FLAT_DOC_MIN_CHARS:
         r.warnings.append(
-            "Không nhận diện được heading nào: vị trí bằng chứng và kiểm tra section bắt buộc "
+            "Không nhận diện được heading nào: vị trí bằng chứng và kiểm tra "
+            "section bắt buộc "
             "không dùng được (style heading tuỳ biến hoặc PDF không đánh số mục)."
         )
     elif (
@@ -724,7 +747,8 @@ def _add_warnings(r: ParseReport, sections: list[Section], total: int) -> None:
         and r.largest_section_share > LARGEST_SECTION_SHARE
     ):
         r.warnings.append(
-            f"Section '{r.largest_section}' chiếm {r.largest_section_share:.0%} nội dung: có thể nhiều heading "
+            f"Section '{r.largest_section}' chiếm {r.largest_section_share:.0%} "
+            "nội dung: có thể nhiều heading "
             "không được nhận diện."
         )
     if r.images:
@@ -739,7 +763,8 @@ def _add_warnings(r: ParseReport, sections: list[Section], total: int) -> None:
         r.notes.append(f"{r.smartart} SmartArt: đã lấy chữ trong hình.")
     if r.other_graphics:
         r.notes.append(
-            f"{r.other_graphics} biểu đồ/đồ hoạ khác (chart, shape) không đọc được nội dung."
+            f"{r.other_graphics} biểu đồ/đồ hoạ khác (chart, shape) không đọc "
+            "được nội dung."
         )
     if r.skipped_chars:
         r.notes.append(f"Bỏ qua mục lục ({r.skipped_chars:,} ký tự).")

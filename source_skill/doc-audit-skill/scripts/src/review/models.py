@@ -1,9 +1,12 @@
-"""Quyết định của người thẩm định cho từng tiêu chí, lưu ở projects/<mã>/reviews/<kỳ>.yaml (commit vào git).
+"""Quyết định của người thẩm định cho từng tiêu chí, lưu ở
+projects/<mã>/reviews/<kỳ>.yaml (commit vào git).
 
 Khác với ngoại lệ (waiver):
-- review override: agent/code kết luận SAI sự thật -> người thẩm định sửa kết luận (VD agent nói MISSING nhưng
-  tài liệu có ở mục 4.2). Kết quả cuối thay đổi; kết luận gốc của agent vẫn được giữ để đo độ chính xác.
-- waiver: kết luận ĐÚNG (lỗi có thật) nhưng hội đồng chấp nhận có điều kiện / quyết định không áp dụng.
+- review override: agent/code kết luận SAI sự thật -> người thẩm định sửa kết luận (VD
+  agent nói MISSING nhưng tài liệu có ở mục 4.2). Kết quả cuối thay đổi; kết luận gốc
+  của agent vẫn được giữ để đo độ chính xác.
+- waiver: kết luận ĐÚNG (lỗi có thật) nhưng hội đồng chấp nhận có điều kiện / quyết định
+  không áp dụng.
 """
 
 from __future__ import annotations
@@ -48,17 +51,20 @@ class ReviewDecision(BaseModel):
                 raise ValueError(f"{self.criterion_id}: override cần status mới")
             if self.status == self.agent_status:
                 raise ValueError(
-                    f"{self.criterion_id}: status mới trùng kết luận của agent; dùng confirm"
+                    f"{self.criterion_id}: status mới trùng kết luận của agent; "
+                    "dùng confirm"
                 )
             if not self.reason.strip():
                 raise ValueError(f"{self.criterion_id}: override cần lý do")
             if self.status in ("PASS", "FAIL") and not self.evidence:
                 raise ValueError(
-                    f"{self.criterion_id}: override thành {self.status} cần bằng chứng (vị trí)"
+                    f"{self.criterion_id}: override thành {self.status} cần bằng "
+                    "chứng (vị trí)"
                 )
         elif self.agent_status == "NEEDS_REVIEW":
             raise ValueError(
-                f"{self.criterion_id}: kết quả NEEDS_REVIEW phải override thành trạng thái cụ thể"
+                f"{self.criterion_id}: kết quả NEEDS_REVIEW phải override thành "
+                "trạng thái cụ thể"
             )
         return self
 

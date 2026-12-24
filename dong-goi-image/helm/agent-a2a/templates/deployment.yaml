@@ -1,0 +1,139 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "agent.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+spec:
+  # ĐÚNG 1, không đưa ra values: task (messageId lặp, GetTask, CancelTask) giữ trong bộ nhớ của tiến
+  # trình; không có gateway ghi nhớ task ở Pod nào, 2 replica thì GetTask rơi sang Pod khác -> -32001.
+  replicas: 1
+  # Recreate: Pod cũ tắt hẳn (preStop chờ hết task) rồi Pod mới mới lên; PVC ReadWriteOnce cũng cần vậy
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "agent.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "agent.selectorLabels" . | nindent 8 }}
+      annotations:
+        # đổi cấu hình / khoá thì Pod tự khởi động lại
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if .Values.secrets.create }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.hostAliases }}
+      hostAliases:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: {{ include "agent.fullname" . }}-config
+            - secretRef:
+                name: {{ include "agent.secretName" . }}
+          env:
+            - name: A2A_PRIVATE_KEY_FILE
+              value: /run/secrets/a2a/agent-llm.pem
+            - name: DEPLOYMENT_ID
+              value: {{ printf "%s-%s" .Release.Name .Values.image.tag | quote }}
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - python
+                  - -c
+                  - |
+                    import json, time, urllib.request
+                    for _ in range(3500):
+                        try:
+                            h = json.load(urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=2))
+                        except Exception:
+                            break
+                        if not (h.get("tasks") or {}).get("active"):
+                            break
+                        time.sleep(1)
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: llm-key, mountPath: /run/secrets/a2a, readOnly: true}
+            - {name: home, mountPath: /home/agent}
+            - {name: tmp, mountPath: /tmp}
+            - {name: work, mountPath: /work}
+      volumes:
+        - name: llm-key
+          secret:
+            secretName: {{ include "agent.secretName" . }}
+            items:
+              - {key: agent-llm.pem, path: agent-llm.pem}
+            defaultMode: 0440
+        - name: home
+          emptyDir: {sizeLimit: 1Gi}
+        - name: tmp
+          emptyDir: {sizeLimit: 10Gi}
+        - name: work
+          {{- if .Values.workspace.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "agent.claimName" . }}
+          {{- else }}
+          emptyDir: {sizeLimit: 1Gi}
+          {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

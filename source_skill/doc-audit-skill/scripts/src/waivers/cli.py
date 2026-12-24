@@ -1,14 +1,21 @@
-"""Quản lý ngoại lệ của dự án. Mọi thay đổi đều ghi thêm một sự kiện vào history của ngoại lệ.
+"""Quản lý ngoại lệ của dự án. Mọi thay đổi đều ghi thêm một sự kiện vào history của
+ngoại lệ.
 
-    python -m src.waivers.cli add --project ProjectX --criterion SAD-HA-02 --period 2026-H1 --expires 2027-H1 \\
-        --reason "Chưa có ngân sách DC2" --condition "Triển khai DC2 trước 2027-H1" --approved-by "Hội đồng KT"
-    python -m src.waivers.cli add --project ProjectX --criterion SAD-SEC-05 --type not_applicable --period 2026-H1 \\
+    python -m src.waivers.cli add --project ProjectX --criterion SAD-HA-02 \\
+        --period 2026-H1 --expires 2027-H1 --reason "Chưa có ngân sách DC2" \\
+        --condition "Triển khai DC2 trước 2027-H1" --approved-by "Hội đồng KT"
+    python -m src.waivers.cli add --project ProjectX --criterion SAD-SEC-05 \\
+        --type not_applicable --period 2026-H1 \\
         --reason "Hệ thống chỉ dùng nội bộ" --approved-by "Hội đồng KT"
-    python -m src.waivers.cli extend    --project ProjectX --id W-2026H1-001 --expires 2027-H2 --period 2027-H1 --by ... --note ...
-    python -m src.waivers.cli close     --project ProjectX --id W-2026H1-001 --period 2027-H1 --by ... --note "Đã có DC2"
-    python -m src.waivers.cli revoke    --project ProjectX --id W-2026H1-001 --period 2026-H2 --by ... --note ...
-    python -m src.waivers.cli reconfirm --project ProjectX --id W-2026H1-001 --period 2026-H2 --by ... --note ...
-    python -m src.waivers.cli list      --project ProjectX [--period 2026-H2]
+    python -m src.waivers.cli extend --project ProjectX --id W-2026H1-001 \\
+        --expires 2027-H2 --period 2027-H1 --by ... --note ...
+    python -m src.waivers.cli close --project ProjectX --id W-2026H1-001 \\
+        --period 2027-H1 --by ... --note "Đã có DC2"
+    python -m src.waivers.cli revoke --project ProjectX --id W-2026H1-001 \\
+        --period 2026-H2 --by ... --note ...
+    python -m src.waivers.cli reconfirm --project ProjectX --id W-2026H1-001 \\
+        --period 2026-H2 --by ... --note ...
+    python -m src.waivers.cli list --project ProjectX [--period 2026-H2]
 """
 
 from __future__ import annotations
@@ -20,10 +27,12 @@ from pathlib import Path
 from src.checklist.models import get_checklist
 from src.waivers.models import (
     PROJECTS_DIR,
+    EventType,
     ProjectStore,
     Waiver,
     WaiverEvent,
     WaiverFile,
+    WaiverStatus,
     period_key,
 )
 
@@ -63,7 +72,8 @@ def cmd_add(store: ProjectStore, a: argparse.Namespace) -> str:
     c = _criterion(a.criterion)
     if any(w.criterion_id == c.id and w.status == "active" for w in wf.waivers):
         raise SystemExit(
-            f"{c.id} đã có ngoại lệ active; dùng extend/reconfirm hoặc đóng ngoại lệ cũ trước"
+            f"{c.id} đã có ngoại lệ active; dùng extend/reconfirm hoặc đóng ngoại "
+            "lệ cũ trước"
         )
     w = Waiver(
         id=a.id or _next_id(wf, a.period),
@@ -106,7 +116,10 @@ def cmd_extend(store: ProjectStore, a: argparse.Namespace) -> str:
 
 
 def _set_status(
-    store: ProjectStore, a: argparse.Namespace, status: str, event: str
+    store: ProjectStore,
+    a: argparse.Namespace,
+    status: WaiverStatus,
+    event: EventType,
 ) -> str:
     wf = store.load_waivers()
     w = _active(wf, a.id)
@@ -117,7 +130,8 @@ def _set_status(
 
 
 def cmd_reconfirm(store: ProjectStore, a: argparse.Namespace) -> str:
-    """Tiêu chí đã đổi nội dung: hội đồng xác nhận ngoại lệ vẫn đúng với phiên bản mới."""
+    """Tiêu chí đã đổi nội dung: hội đồng xác nhận ngoại lệ vẫn đúng với phiên bản
+    mới."""
     wf = store.load_waivers()
     w = _active(wf, a.id)
     w.history.append(
@@ -137,7 +151,7 @@ def cmd_list(store: ProjectStore, a: argparse.Namespace) -> str:
     rows = []
     for w in store.load_waivers().waivers:
         c = get_checklist().get(w.criterion_id)
-        state = w.status
+        state: str = w.status
         if a.period and w.status == "active":
             if c is None or c.content_hash != w.current_hash:
                 state = "active (cần xác nhận lại: tiêu chí đã đổi)"

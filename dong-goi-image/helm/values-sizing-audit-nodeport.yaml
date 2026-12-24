@@ -1,0 +1,33 @@
+# sizing-audit (0.1.0) trên cluster k8s-ktht-ai, mở thẳng bằng IP:cổng (NodePort):
+#   BE gọi http://10.171.132.139:30831/sizing-audit/0.1.0/  (card trỏ .../a2a)
+#   helm upgrade --install sizing-audit dong-goi-image/helm/agent-a2a \
+#     -f dong-goi-image/helm/values-sizing-audit.yaml -f dong-goi-image/helm/values-sizing-audit-nodeport.yaml \
+#     -n agent-sizing-audit --create-namespace \
+#     --set secrets.a2aApiKey=$DOC_A2A_KEY --set-file secrets.agentLlmPem=examples/tham-dinh-sad-lld/trien-khai/agent-llm.pem
+#   (dùng chung X-API-Key và pem với doc-audit: card cùng keyId)
+publicUrl: http://10.171.132.139:30831
+service:
+  type: NodePort
+  nodePort: 30831
+ingress:
+  enabled: false
+# BE gửi URL tệp / khe kết quả / webhook theo http://agent-review.ktht-ai.local: DNS của cluster không có
+# tên này, trỏ thẳng vào Ingress của BE trên node
+hostAliases:
+  - ip: 10.171.132.139
+    hostnames: [agent-review.ktht-ai.local]
+# Chỉ chạy trên worker-08 .. worker-15 (như doi-soat-yeu-cau)
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [worker-08, worker-09, worker-10, worker-11, worker-12, worker-13, worker-14, worker-15]
+# worker-13 .. 15 có taint workload.vnpt.vn/elasticsearch=true:NoSchedule
+tolerations:
+  - key: workload.vnpt.vn/elasticsearch
+    operator: Equal
+    value: "true"
+    effect: NoSchedule

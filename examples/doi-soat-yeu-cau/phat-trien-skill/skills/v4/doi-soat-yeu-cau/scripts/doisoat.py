@@ -881,12 +881,16 @@ def write_report(
     C = {r["srs_id"]: r for r in (code or {}).get("rows", [])}
     need = lambda st, ok=True: "Có" if (st != ST_OK or not ok) else ""
     ev_text = lambda r: "\n".join(
-        f"{e['file']}:{e['line_start']}-{e['line_end']}" for e in r["evidence"]
+        f"{e.get('file', '')}:{e.get('line_start', '')}-{e.get('line_end', '')}"
+        for e in r.get("evidence") or []
+        if isinstance(e, dict)
     )
     q = lambda it: (
         it.get("quote", "") + ("" if it.get("quote_ok", True) else "  [chưa xác minh]")
     )
-    name = lambda it: (f"({it['ref']}) " if it.get("ref") else "") + it["title"]
+    name = lambda it: (f"({it['ref']}) " if it.get("ref") else "") + str(
+        it.get("title") or ""
+    )
     mod = mod_of
 
     # Dữ liệu sắp theo phân hệ rồi theo mã, để mọi sheet đều gom theo phân hệ
@@ -1009,13 +1013,13 @@ def write_report(
                     mod(u),
                     u["id"],
                     name(u),
-                    u["description"],
-                    u["section"],
+                    u.get("description", ""),
+                    u.get("section", ""),
                     q(u),
                     r["status"],
                     ", ".join(r["srs_ids"]),
                     "\n".join(name(S[i]) for i in r["srs_ids"]),
-                    r["note"],
+                    r.get("note", ""),
                     need(r["status"], u.get("quote_ok", True)),
                     "",
                 ]
@@ -1033,7 +1037,7 @@ def write_report(
                     ST_EXTRA,
                     sid,
                     name(s),
-                    "SRS có nhưng URD không nêu: " + s["description"],
+                    "SRS có nhưng URD không nêu: " + s.get("description", ""),
                     "Có",
                     "",
                 ]
@@ -1072,14 +1076,14 @@ def write_report(
                     mod(s),
                     s["id"],
                     name(s),
-                    s["description"],
-                    s["section"],
+                    s.get("description", ""),
+                    s.get("section", ""),
                     ", ".join(s.get("keywords", [])),
                     r["status"],
                     ev_text(r),
                     ("Có" if mv.get(r["srs_id"]) else ""),
-                    r["note"],
-                    need(r["status"], r["evidence_ok"]),
+                    r.get("note", ""),
+                    need(r["status"], r.get("evidence_ok", False)),
                     "",
                 ]
             )

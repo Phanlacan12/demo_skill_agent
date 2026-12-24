@@ -1,4 +1,5 @@
-"""Use case "Kiểm URD theo biểu mẫu": điều phối các bước trên lệnh ar.run.v1, chỉ nói chuyện qua cổng (Protocol).
+"""Use case "Kiểm URD theo biểu mẫu": điều phối các bước trên lệnh ar.run.v1, chỉ nói
+chuyện qua cổng (Protocol).
 Không biết HTTP, git hay A2A — các cổng do lớp hạ tầng hiện thực, ghép ở app.py."""
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ from urd_agent.domain import (
 log = logging.getLogger(__name__)
 
 
-# ── cổng ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# ── cổng ──────────────────────────────────────────────────────────────────────────────
 class ObjectIO(Protocol):
     def get(self, ref: dict[str, Any]) -> bytes: ...
     def put(self, url: str, data: bytes, media: str) -> None: ...
@@ -52,8 +53,9 @@ class RepoFetcher(Protocol):
 
 
 class Llm(Protocol):
-    """Một phiên LLM của lượt chạy — qua gateway của nền tảng (via = gateway) hoặc gọi thẳng nhà cung cấp bằng kết nối
-    AI nền tảng giao (via = direct). Lỗi → LlmError. Mỗi lần gọi trả Usage đúng số API LLM trả về.
+    """Một phiên LLM của lượt chạy — qua gateway của nền tảng (via = gateway) hoặc gọi
+    thẳng nhà cung cấp bằng kết nối AI nền tảng giao (via = direct). Lỗi → LlmError. Mỗi
+    lần gọi trả Usage đúng số API LLM trả về.
     """
 
     model: str
@@ -68,14 +70,17 @@ class LlmFactory(Protocol):
     def for_task(
         self, execution: dict[str, Any], direct: dict[str, Any], bind: dict[str, str]
     ) -> Llm | None:
-        """None: lệnh không có execution / directLlm (chấm bằng luật). Gateway lạ, có cả hai, phong bì sai → AgentError.
-        bind = {commandId, agentCode, agentVersion}: phong bì khoá của directLlm phải đúng lượt này.
+        """None: lệnh không có execution / directLlm (chấm bằng luật). Gateway lạ, có cả
+        hai, phong bì sai → AgentError.
+        bind = {commandId, agentCode, agentVersion}: phong bì khoá của directLlm phải
+        đúng lượt này.
         """
         ...
 
 
 class Progress(Protocol):
-    """usage: usage cộng dồn (hợp đồng A2A 1.3.0) gửi kèm callback — nền tảng giữ ảnh chụp cuối cho sổ usage."""
+    """usage: usage cộng dồn (hợp đồng A2A 1.3.0) gửi kèm callback — nền tảng giữ ảnh
+    chụp cuối cho sổ usage."""
 
     def __call__(
         self,
@@ -94,7 +99,7 @@ class Outcome:
     error: dict[str, Any] | None = None
 
 
-# ── lệnh ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# ── lệnh ──────────────────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class RunCommand:
     """Phần của ar.run.v1 mà use case cần (dự thảo 7.1)."""
@@ -155,11 +160,13 @@ class RunCommand:
         return (self.raw.get("errorOutput") or {}).get("url")
 
 
-# ── use case ────────────────────────────────────────────────────────────────────────────────────────────────────────
+# ── use case ──────────────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class AiLimits:
-    """max_input_chars = 0: không tự cắt — gửi toàn văn, để model / gateway quyết (vượt → hỏi theo mục).
-    max_output_tokens: trần token ra mỗi lời gọi, ≤ maxOutputTokens của phiên do nền tảng mở (8192).
+    """max_input_chars = 0: không tự cắt — gửi toàn văn, để model / gateway quyết
+    (vượt → hỏi theo mục).
+    max_output_tokens: trần token ra mỗi lời gọi, ≤ maxOutputTokens của phiên do nền
+    tảng mở (8192).
     """
 
     max_input_chars: int = 0
@@ -178,13 +185,15 @@ class ReviewUrd:
     def execute(
         self, cmd: RunCommand, progress: Progress, canceled: Callable[[], bool]
     ) -> Outcome | None:
-        """Chạy trọn một lệnh. Trả Outcome (đã ghi đầu ra / error.json); None nếu bị huỷ giữa chừng."""
+        """Chạy trọn một lệnh. Trả Outcome (đã ghi đầu ra / error.json); None nếu bị huỷ
+        giữa chừng."""
         work = Path(tempfile.mkdtemp(prefix="urd-"))
         try:
             return self._review(cmd, progress, canceled, work)
         except AgentError as e:
             return self._fail(cmd, e)
-        except Exception as e:  # noqa: BLE001 — lỗi lạ báo internal, không lộ chi tiết
+        # bắt mọi lỗi lạ có chủ đích: báo internal, không lộ chi tiết
+        except Exception as e:
             return self._fail(
                 cmd, internal(f"Lỗi nội bộ của agent: {type(e).__name__}")
             )
@@ -259,9 +268,10 @@ class ReviewUrd:
             )
             items = ai.review_document(items)
         if ai.active and not ai.done:
-            items = ai.review_sections(items, progress, canceled)
-            if items is None:
+            reviewed = ai.review_sections(items, progress, canceled)
+            if reviewed is None:
                 return None
+            items = reviewed
 
         result_url = cmd.slot_url("result")
         if result_url is None:
@@ -310,9 +320,8 @@ class ReviewUrd:
         if cmd.error_url:
             try:
                 self._put_json(cmd.error_url, error)
-            except (
-                Exception
-            ) as x:  # noqa: BLE001 — không ghi được error.json vẫn báo FAILED
+            # bắt mọi lỗi có chủ đích: không ghi được error.json vẫn báo FAILED
+            except Exception as x:
                 log.warning("không ghi được error.json: %s", type(x).__name__)
         return Outcome(False, error=error)
 
@@ -322,12 +331,14 @@ class ReviewUrd:
         )
 
 
-# ── bước AI (uỷ quyền chấm cho LLM qua gateway, parse câu trả lời vào kết quả) ─────────────────────────────────────
+# ── bước AI (uỷ quyền chấm cho LLM qua gateway, parse câu trả lời vào kết quả) ────────
 class AiStep:
-    """toan-van: một lời gọi — toàn văn đã che + mọi tiêu chí → AI trả mảng kết luận, agent parse và gộp (merge_ai).
-    theo-muc (hoặc dự phòng khi tài liệu quá cỡ / câu trả lời hỏng): mỗi mục có nội dung một lời gọi.
-    Hết trần chi phí / gateway không trả lời → dừng, giữ kết luận luật. DLP chặn → masking_failed; mất phiên → lỗi
-    thử lại được (nền tảng mở lại phiên)."""
+    """toan-van: một lời gọi — toàn văn đã che + mọi tiêu chí → AI trả mảng kết luận,
+    agent parse và gộp (merge_ai).
+    theo-muc (hoặc dự phòng khi tài liệu quá cỡ / câu trả lời hỏng): mỗi mục có nội dung
+    một lời gọi.
+    Hết trần chi phí / gateway không trả lời → dừng, giữ kết luận luật. DLP chặn →
+    masking_failed; mất phiên → lỗi thử lại được (nền tảng mở lại phiên)."""
 
     def __init__(
         self,
@@ -344,13 +355,13 @@ class AiStep:
             mask,
             limits,
         )
-        self.usage, self.stopped, self.done, self.notes, self.last_error = (
+        self.usage, self.stopped, self.done, self.last_error = (
             Usage(),
             "",
             False,
-            [],
             "",
         )
+        self.notes: list[str] = []
         self.report: Callable[[dict[str, Any]], None] | None = (
             None  # sau mỗi lần gọi: gửi usage cộng dồn
         )
@@ -367,8 +378,10 @@ class AiStep:
             "qua gateway" if self.llm.via == "gateway" else "gọi trực tiếp nhà cung cấp"
         )
         used = (
-            f"AI {how} ({self.llm.model}, {self.usage.calls} lượt, {self.usage.input_tokens}/"
-            f"{self.usage.output_tokens} token vào/ra, cache {self.usage.cache_read} đọc / "
+            f"AI {how} ({self.llm.model}, {self.usage.calls} lượt, "
+            f"{self.usage.input_tokens}/"
+            f"{self.usage.output_tokens} token vào/ra, "
+            f"cache {self.usage.cache_read} đọc / "
             f"{self.usage.cache_creation} ghi)"
         )
         return "; ".join(
@@ -389,7 +402,8 @@ class AiStep:
         if not isinstance(answers, list):
             if not self.stopped:
                 self.notes.append(
-                    f"toàn văn ({len(question)} ký tự): {self.last_error or 'câu trả lời hỏng'} — hỏi theo mục"
+                    f"toàn văn ({len(question)} ký tự): "
+                    f"{self.last_error or 'câu trả lời hỏng'} — hỏi theo mục"
                 )
             return items
         self.notes.append(
@@ -488,7 +502,8 @@ class AiStep:
                 ) from None
             if e.kind == "auth":  # directLlm: nhà cung cấp từ chối khoá
                 raise bad_ai_key(
-                    "Nhà cung cấp AI từ chối khoá của kết nối AI — kiểm tra lại kết nối AI"
+                    "Nhà cung cấp AI từ chối khoá của kết nối AI — "
+                    "kiểm tra lại kết nối AI"
                 ) from None
             self.last_error = (
                 "vượt ngữ cảnh của model" if e.kind == "too_large" else str(e)

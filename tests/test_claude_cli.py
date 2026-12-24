@@ -6,12 +6,12 @@ câu trả lời dựng sẵn và ghi lại tham số + prompt của mỗi lời
 
 import json
 import shutil
-import sys
 import textwrap
 from types import SimpleNamespace
 
 import pytest
 from conftest import SKILLS
+from fakes import FakeCli
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel
 
@@ -22,7 +22,7 @@ from skillops.agent import (
     SkillAgent,
     SkillSpec,
 )
-from skillops.claude_cli import ClaudeCli, ClaudeCliChatModel
+from skillops.claude_cli import ClaudeCli, ClaudeCliChatModel, CliOptions
 from skillops.config import AgentConfig
 from skillops.offline_model import OfflineSkillModel
 
@@ -47,9 +47,7 @@ def fake_claude(tmp_path):
     """Lệnh `claude` giả: trả lần lượt các structured_output trong replies.json."""
     state = tmp_path / "fake"
     state.mkdir()
-    exe = state / "claude"
-    exe.write_text(
-        f"#!{sys.executable}\n" + textwrap.dedent(f"""
+    script = textwrap.dedent(f"""
             import json, sys, pathlib
             d = pathlib.Path({str(state)!r})
             n = len(list(d.glob("call_*.json")))
@@ -59,24 +57,8 @@ def fake_claude(tmp_path):
             print(json.dumps({{"is_error": False, "result": "",
                               "total_cost_usd": 0.01,
                               "structured_output": replies[n]}}))
-            """),
-        encoding="utf-8",
-    )
-    exe.chmod(0o755)
-
-    class Fake:
-        path = str(exe)
-
-        @staticmethod
-        def reply(*replies):
-            (state / "replies.json").write_text(json.dumps(replies), encoding="utf-8")
-
-        @staticmethod
-        def calls():
-            files = sorted(state.glob("call_*.json"), key=lambda p: int(p.stem[5:]))
-            return [json.loads(p.read_text()) for p in files]
-
-    return Fake
+            """)
+    return FakeCli(state, script)
 
 
 def arg(argv, flag):
@@ -111,16 +93,17 @@ def test_branch_dispatch(tmp_path, fake_claude):
     """SkillAgent(...) chọn nhánh theo agent.model; model từ config hoặc SKILL.md."""
     skill = skill_with(tmp_path, model="haiku")
     offline = SkillAgent(skill, AgentConfig())
-    assert type(offline) is ApiSkillAgent and isinstance(offline, SkillAgent)
+    assert isinstance(offline, ApiSkillAgent) and isinstance(offline, SkillAgent)
     assert isinstance(offline.model, OfflineSkillModel)
 
     opts = {"cli_path": fake_claude.path}
     cli = SkillAgent(skill, AgentConfig(model="claude-cli:opus", options=opts))
-    assert type(cli) is ClaudeCliSkillAgent and cli.model.model == "opus"
+    assert isinstance(cli, ClaudeCliSkillAgent) and cli.model.model == "opus"
     from_skill = AgentFactory().build(
         skill, AgentConfig(model="claude-cli", options=opts)
     )
-    assert type(from_skill) is ClaudeCliSkillAgent and from_skill.model_name == "haiku"
+    assert isinstance(from_skill, ClaudeCliSkillAgent)
+    assert from_skill.model_name == "haiku"
     # SKILL.md không có model -> model mặc định của tài khoản (không truyền --model)
     assert SkillAgent(SKILLS["v3"], AgentConfig(model="claude-cli")).model_name is None
 
@@ -240,7 +223,7 @@ def test_chat_model_render_and_turn(fake_claude):
 
     def ls(path: str) -> str:
         """Liệt kê thư mục."""
-        return ""
+        return path
 
     out = model.bind_tools([ls]).invoke(msgs)
     assert out.content == "xem"
@@ -250,17 +233,31 @@ def test_chat_model_render_and_turn(fake_claude):
     assert "# Gọi tool" in arg(fake_claude.calls()[0]["argv"], "--system-prompt")
 
 
+def test_chat_model_stream_is_one_chunk(fake_claude):
+    """stream: cả câu trả lời trong một chunk (LangChain thêm chunk rỗng đánh dấu
+    cuối), gộp lại có cùng nội dung, tool call và metadata như invoke."""
+    fake_claude.reply({"text": "xem", "tool_calls": [{"name": "ls", "args": {"p": 1}}]})
+    model = ClaudeCliChatModel(model="sonnet", cli_path=fake_claude.path)
+    chunks = list(model.stream([HumanMessage("hỏi")]))
+    assert [c.content for c in chunks if c.content] == ["xem"]
+    out = sum(chunks[1:], chunks[0])
+    assert out.content == "xem"
+    assert [(c["name"], c["args"]) for c in out.tool_calls] == [("ls", {"p": 1})]
+    assert out.response_metadata["cost_usd"] == 0.01
+
+
 def test_claude_cli_cache_and_errors(tmp_path, fake_claude):
     """Lời gọi giống nhau lấy từ cache; CLI báo lỗi -> RuntimeError sau khi thử lại."""
     fake_claude.reply({"a": 1}, {"a": 2})
-    cli = ClaudeCli("sonnet", cli_path=fake_claude.path, cache_dir=tmp_path / "c")
+    options = CliOptions(cli_path=fake_claude.path)
+    cli = ClaudeCli("sonnet", options=options, cache_dir=tmp_path / "c")
     assert cli.call("S", "P", {"type": "object"}) == {"a": 1}
     assert cli.call("S", "P", {"type": "object"}) == {"a": 1}
     assert cli.last_cost_usd == 0.0 and len(fake_claude.calls()) == 1
     with pytest.raises(RuntimeError, match="lỗi"):
         ClaudeCli.parse('{"is_error": true, "result": "Not logged in"}')
     assert ClaudeCli.parse('{"result": "kq: {\\"b\\": 2}"}') == ({"b": 2}, 0.0)
-    bad = ClaudeCli(cli_path=str(tmp_path / "khong-co"), retries=2)
+    bad = ClaudeCli(options=CliOptions(cli_path=str(tmp_path / "khong-co"), retries=2))
     with pytest.raises(RuntimeError, match="sau 2 lần"):
         bad.call("S", "P", {})
 
@@ -282,17 +279,18 @@ def test_token_usage_includes_prompt_cache():
     assert ClaudeCli.token_usage(None) is None
 
 
-def test_old_cache_entry_is_refreshed_once(tmp_path):
+def test_old_cache_entry_is_refreshed_once(tmp_path, monkeypatch):
     """File cache cũ (chỉ có kết quả): gọi lại để có token, sau đó lấy từ cache."""
-    import json
+    import subprocess
 
     cli = ClaudeCli("sonnet", cache_dir=tmp_path)
-    key = cli._cache_file("sys", "prompt", {"type": "object"})
+    key = cli.cache_file("sys", "prompt", {"type": "object"})
     key.write_text(json.dumps({"text": "cũ"}), "utf-8")
     calls = []
 
-    def fake_run(*a, **kw):
-        calls.append(1)
+    def fake_run(cmd, **kw):
+        """subprocess.run giả: ghi lệnh + prompt, trả kết quả mới kèm usage."""
+        calls.append((cmd[0], kw["input"]))
         out = {
             "is_error": False,
             "structured_output": {"text": "mới"},
@@ -301,18 +299,12 @@ def test_old_cache_entry_is_refreshed_once(tmp_path):
         }
         return SimpleNamespace(stdout=json.dumps(out), stderr="", returncode=0)
 
-    import subprocess
-
-    orig = subprocess.run
-    subprocess.run = fake_run
-    try:
-        assert cli.call("sys", "prompt", {"type": "object"}) == {"text": "mới"}
-        assert cli.last_usage["total_tokens"] == 7 and not cli.last_cached
-        assert cli.call("sys", "prompt", {"type": "object"}) == {"text": "mới"}
-        assert cli.last_cached and cli.last_usage["total_tokens"] == 7
-        assert cli.last_cost_usd == 0.0 and len(calls) == 1
-    finally:
-        subprocess.run = orig
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert cli.call("sys", "prompt", {"type": "object"}) == {"text": "mới"}
+    assert cli.last_usage["total_tokens"] == 7 and not cli.last_cached
+    assert cli.call("sys", "prompt", {"type": "object"}) == {"text": "mới"}
+    assert cli.last_cached and cli.last_usage["total_tokens"] == 7
+    assert cli.last_cost_usd == 0.0 and calls == [("claude", "prompt")]
 
 
 # ---------- structured output (with_structured_output) ----------
@@ -357,7 +349,7 @@ def test_structured_output_parse_error_is_returned(fake_claude):
         llm.with_structured_output(_Verdict).invoke("x")
 
 
-def test_structured_output_usage_per_call_across_threads(tmp_path, fake_claude):
+def test_structured_output_usage_per_call_across_threads(fake_claude):
     """Nhiều luồng dùng chung một model (pipeline doc-audit chấm các lô song song): lời
     gọi nào
     cũng nhận đúng usage của nó, không đọc `last_usage` dùng chung."""

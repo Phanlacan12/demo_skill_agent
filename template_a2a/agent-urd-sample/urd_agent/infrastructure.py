@@ -1,4 +1,5 @@
-"""Hiện thực các cổng: tệp qua URL ký sẵn (S3), lấy kho git, push notification A2A, LLM (gateway hoặc trực tiếp)."""
+"""Hiện thực các cổng: tệp qua URL ký sẵn (S3), lấy kho git, push notification A2A, LLM
+(gateway hoặc trực tiếp)."""
 
 from __future__ import annotations
 
@@ -65,7 +66,8 @@ class PresignedObjectIO:
 
 
 class GitRepoFetcher:
-    """Lấy kho đúng commit: bản chụp archiveV2 (tar.gz) hoặc clone bằng PAT (cloneUrl + credential). Không log PAT."""
+    """Lấy kho đúng commit: bản chụp archiveV2 (tar.gz) hoặc clone bằng PAT (cloneUrl +
+    credential). Không log PAT."""
 
     def __init__(self, objects: PresignedObjectIO):
         self.objects = objects
@@ -89,7 +91,10 @@ class GitRepoFetcher:
         files = sum(
             1 for p in target.rglob("*") if p.is_file() and ".git" not in p.parts
         )
-        return f"{repo.get('subsystemCode', '')} {_label(repo)}: {how} thành công, {files} tệp"
+        return (
+            f"{repo.get('subsystemCode', '')} {_label(repo)}: "
+            f"{how} thành công, {files} tệp"
+        )
 
     def _extract(self, repo: dict[str, Any], target: Path) -> str:
         try:
@@ -160,7 +165,8 @@ def _label(repo: dict[str, Any]) -> str:
 
 
 class PushNotifier:
-    """Push notification A2A (dự thảo 5.2): gửi ít nhất một lần, thử lại 3 lần; mất thì nền tảng đối soát bằng GetTask."""
+    """Push notification A2A (dự thảo 5.2): gửi ít nhất một lần, thử lại 3 lần; mất thì
+    nền tảng đối soát bằng GetTask."""
 
     def __init__(self, config: dict[str, Any], attempts: int = 3, timeout: float = 10):
         self.url = config.get("url") or ""
@@ -192,9 +198,11 @@ class PushNotifier:
             time.sleep(1 + n * 2)
 
 
-# ── LLM: qua gateway của nền tảng (execution) hoặc gọi thẳng nhà cung cấp (directLlm) ──────────────────────────
+# ── LLM: qua gateway của nền tảng (execution) hoặc gọi thẳng nhà cung cấp
+# (directLlm) ──────────────────────────────────────────────────────────────────────────
 TOO_LONG = re.compile(
-    r"too long|context (length|window|limit)|maximum context|too many tokens|prompt is too",
+    r"too long|context (length|window|limit)|maximum context|too many tokens"
+    r"|prompt is too",
     re.IGNORECASE,
 )
 ANTHROPIC_URL = "https://api.anthropic.com"
@@ -205,8 +213,10 @@ def _bad(detail: str) -> AgentError:
 
 
 class DirectKey:
-    """Khoá RSA bí mật của agent để mở directLlm.credential (phong bì RSA-OAEP-256+A256GCM). Khoá công khai đi vào card
-    (llmAccess.direct.credentialEncryption); keyId = JWK thumbprint (RFC 7638) nếu không đặt. Bản rõ không log, không lưu.
+    """Khoá RSA bí mật của agent để mở directLlm.credential (phong bì
+    RSA-OAEP-256+A256GCM). Khoá công khai đi vào card
+    (llmAccess.direct.credentialEncryption); keyId = JWK thumbprint (RFC 7638) nếu
+    không đặt. Bản rõ không log, không lưu.
     """
 
     def __init__(self, private_pem: bytes, key_id: str = ""):
@@ -241,7 +251,8 @@ class DirectKey:
         bind: dict[str, str],
         now: datetime | None = None,
     ) -> dict[str, Any]:
-        """Mở phong bì → DirectCredentialPayload; kiểm keyId, commandId / agentCode / agentVersion và exp."""
+        """Mở phong bì → DirectCredentialPayload; kiểm keyId, commandId / agentCode /
+        agentVersion và exp."""
         if credential.get("keyId") != self.key_id:
             raise _bad("Phong bì khoá AI không dành cho khoá của agent này")
         try:
@@ -289,22 +300,26 @@ CLI_AUTH = re.compile(
 
 
 def claude_cli() -> str:
-    """Đường dẫn Claude Code CLI (AGENT_CLAUDE_CLI, mặc định `claude` trên PATH); "" khi không có."""
+    """Đường dẫn Claude Code CLI (AGENT_CLAUDE_CLI, mặc định `claude` trên PATH); "" khi
+    không có."""
     return shutil.which(os.environ.get("AGENT_CLAUDE_CLI", "claude")) or ""
 
 
 def cli_login() -> bool:
-    """Agent có đăng nhập Claude CLI của chính nó (token gói thuê bao hoặc khoá API trong môi trường)."""
+    """Agent có đăng nhập Claude CLI của chính nó (token gói thuê bao hoặc khoá API
+    trong môi trường)."""
     return bool(
         os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY")
     )
 
 
 class CliLlm:
-    """directLlm providerType claude_cli: chạy Claude Code CLI một lần mỗi lời gọi, như gateway (không công cụ, không MCP,
-    không lưu phiên, thư mục tạm rỗng, chỉ biến môi trường cần thiết). Prompt qua stdin; JSON Schema qua --json-schema.
-    Đăng nhập: token trong phong bì (sk-ant-oat… → CLAUDE_CODE_OAUTH_TOKEN, khác → ANTHROPIC_API_KEY); không có →
-    đăng nhập của agent. Usage = trường usage CLI trả về; requestId = session_id của lần chạy.
+    """directLlm providerType claude_cli: chạy Claude Code CLI một lần mỗi lời gọi, như
+    gateway (không công cụ, không MCP, không lưu phiên, thư mục tạm rỗng, chỉ biến môi
+    trường cần thiết). Prompt qua stdin; JSON Schema qua --json-schema.
+    Đăng nhập: token trong phong bì (sk-ant-oat… → CLAUDE_CODE_OAUTH_TOKEN, khác →
+    ANTHROPIC_API_KEY); không có → đăng nhập của agent. Usage = trường usage CLI trả về;
+    requestId = session_id của lần chạy.
     """
 
     def __init__(self, exe: str, model: str, token: str, provider: str, timeout: float):
@@ -440,9 +455,11 @@ class CliLlm:
 
 class GatewayLlmFactory:
     """Lệnh → phiên LLM.
-    - execution: chỉ chấp nhận gateway của nền tảng (LLM_GATEWAY_URL); run token không bao giờ đi tới địa chỉ khác.
+    - execution: chỉ chấp nhận gateway của nền tảng (LLM_GATEWAY_URL); run token
+      không bao giờ đi tới địa chỉ khác.
       Không đặt LLM_GATEWAY_URL (dev) → tin gatewayUrl của lệnh.
-    - directLlm: cần DirectKey (card khai llmAccess.modes có direct); mở phong bì, gọi thẳng nhà cung cấp.
+    - directLlm: cần DirectKey (card khai llmAccess.modes có direct); mở phong bì,
+      gọi thẳng nhà cung cấp.
     Có cả hai → từ chối (hợp đồng: loại trừ nhau)."""
 
     def __init__(
@@ -492,7 +509,8 @@ class GatewayLlmFactory:
                 "direct" in self.modes and "none" not in self.modes
             ):  # card chỉ khai direct: bắt buộc có kết nối AI
                 raise need_ai_key(
-                    "Lệnh không có directLlm: nền tảng chưa giao khoá API / loại LLM của kết nối AI"
+                    "Lệnh không có directLlm: nền tảng chưa giao khoá API / "
+                    "loại LLM của kết nối AI"
                 )
             return None
         url, token = str(execution.get("gatewayUrl") or "").rstrip("/"), str(
@@ -523,7 +541,8 @@ class GatewayLlmFactory:
     ) -> MessagesLlm | CliLlm:
         if self.direct_key is None:
             raise _bad(
-                "Agent không bật chế độ gọi LLM trực tiếp (thiếu AGENT_LLM_PRIVATE_KEY_FILE)"
+                "Agent không bật chế độ gọi LLM trực tiếp "
+                "(thiếu AGENT_LLM_PRIVATE_KEY_FILE)"
             )
         provider = str(direct.get("providerType") or "")
         if provider not in self.direct_providers:
@@ -563,9 +582,10 @@ class GatewayLlmFactory:
 
 
 class MessagesLlm:
-    """directLlm anthropic_api: POST <base>/v1/messages (Anthropic Messages API của nhà cung cấp), structured output
-    theo JSON schema; không stream / tools. x-api-key = khoá AI đã mở từ phong bì. Mỗi lần gọi trả Usage = đúng trường usage
-    API trả về (input / output / cache đọc / cache ghi) và model thật trong câu trả lời.
+    """directLlm anthropic_api: POST <base>/v1/messages (Anthropic Messages API của nhà
+    cung cấp), structured output theo JSON schema; không stream / tools. x-api-key =
+    khoá AI đã mở từ phong bì. Mỗi lần gọi trả Usage = đúng trường usage API trả về
+    (input / output / cache đọc / cache ghi) và model thật trong câu trả lời.
     """
 
     KINDS: ClassVar[dict[str, dict[int, str]]] = {"direct": {401: "auth", 403: "auth"}}
@@ -592,8 +612,8 @@ class MessagesLlm:
     def ask(
         self, system: str, user: str, schema: dict[str, Any], max_tokens: int = 0
     ) -> tuple[Any, Usage]:
-        """Một lời gọi structured output → (JSON đã parse, usage). Từ chối / bị cắt / không phải JSON → LlmError
-        bad_answer, token đã tốn vẫn nằm trong `used`."""
+        """Một lời gọi structured output → (JSON đã parse, usage). Từ chối / bị cắt /
+        không phải JSON → LlmError bad_answer, token đã tốn vẫn nằm trong `used`."""
         body = {
             "model": self.model,
             "max_tokens": max_tokens or self.max_tokens,
@@ -645,8 +665,9 @@ class MessagesLlm:
         )
 
     def _post(self, body: dict[str, Any]) -> tuple[httpx.Response, int, int]:
-        """→ (câu trả lời 200, số lần gọi lỗi trước đó, tổng ms chờ API). Lỗi cuối → LlmError mang used = các lần lỗi
-        (failedCalls, durationMs; không có token vì API không trả usage)."""
+        """→ (câu trả lời 200, số lần gọi lỗi trước đó, tổng ms chờ API). Lỗi cuối →
+        LlmError mang used = các lần lỗi (failedCalls, durationMs; không có token vì API
+        không trả usage)."""
         kinds, fails, ms = self.KINDS[self.via], 0, 0
 
         def err(kind: str, code: str, detail: str = "") -> LlmError:
@@ -701,11 +722,15 @@ GATEWAY_WIRE = "vnpt_llm_v1"
 
 
 class GatewayLlm(MessagesLlm):
-    """LLM gateway của nền tảng theo hợp đồng llm-gateway/v1: POST <gatewayUrl>/api/v1/messages, Authorization: Bearer
-    <runToken>, thân camelCase (maxTokens, system, messages[].content[] khối text, outputSchema), trả ApiResponse<T>
-    chuẩn VNPT (statusCode, messageCode, message, status, transactionId, data). Chỉ dạng REST (stream: false).
-    Lỗi phân loại theo messageCode: LLMGW-001 mất phiên · LLMGW-402 hết trần chi phí · LLMGW-431 DLP chặn ·
-    LLMGW-461 gói thuê bao hết hạn mức · LLMGW-471 nhà cung cấp từ chối khoá (không thử lại) · LLMGW-400 / 413 quá cỡ · 429 / 5xx / LLMGW-529 thử lại theo Retry-After.
+    """LLM gateway của nền tảng theo hợp đồng llm-gateway/v1: POST
+    <gatewayUrl>/api/v1/messages, Authorization: Bearer <runToken>, thân camelCase
+    (maxTokens, system, messages[].content[] khối text, outputSchema), trả
+    ApiResponse<T> chuẩn VNPT (statusCode, messageCode, message, status, transactionId,
+    data). Chỉ dạng REST (stream: false).
+    Lỗi phân loại theo messageCode: LLMGW-001 mất phiên · LLMGW-402 hết trần chi phí ·
+    LLMGW-431 DLP chặn · LLMGW-461 gói thuê bao hết hạn mức · LLMGW-471 nhà cung cấp từ
+    chối khoá (không thử lại) · LLMGW-400 / 413 quá cỡ · 429 / 5xx / LLMGW-529 thử lại
+    theo Retry-After.
     """
 
     CODES: ClassVar[dict[str, str]] = {

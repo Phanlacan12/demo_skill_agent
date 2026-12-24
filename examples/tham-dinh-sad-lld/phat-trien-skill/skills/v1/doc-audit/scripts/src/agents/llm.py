@@ -16,11 +16,11 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from langchain_core.language_models import BaseChatModel
+from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable, RunnableLambda
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 from src.config import get_settings
 
 
@@ -70,11 +70,25 @@ def _make_llm(model: str, effort: str | None) -> BaseChatModel:
         from langchain_anthropic import ChatAnthropic
 
         # Không truyền temperature: API Anthropic hiện tại trả 400 khi có temperature/top_p/top_k.
+        # timeout/stop truyền rõ giá trị mặc định (None): mypy không đọc được default
+        # khai báo dạng Field(None, alias=...) của ChatAnthropic.
+        output_config = {"effort": effort} if effort else None
+        if s.anthropic_api_key is None:
+            # không cấu hình khoá: ChatAnthropic tự lấy ANTHROPIC_API_KEY / gateway
+            return ChatAnthropic(
+                model_name=model,
+                max_tokens_to_sample=s.llm_max_tokens,
+                timeout=None,
+                stop=None,
+                output_config=output_config,
+            )
         return ChatAnthropic(
-            model=model,
-            max_tokens=s.llm_max_tokens,
-            api_key=s.anthropic_api_key,
-            output_config={"effort": effort} if effort else None,
+            model_name=model,
+            max_tokens_to_sample=s.llm_max_tokens,
+            timeout=None,
+            stop=None,
+            api_key=SecretStr(s.anthropic_api_key),
+            output_config=output_config,
         )
     if s.llm_provider == "claude_cli":
         return ClaudeCLIChatModel(
@@ -197,12 +211,23 @@ class ClaudeCLIChatModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=_to_ai_message(data))])
 
     def with_structured_output(
-        self, schema: type[BaseModel], *, include_raw: bool = False, **kwargs: Any
-    ) -> Runnable:
-        """Dùng --json-schema của Claude Code; kết quả nằm ở trường structured_output."""
+        self,
+        schema: dict[str, Any] | type,
+        *,
+        include_raw: bool = False,
+        **kwargs: Any,
+    ) -> Runnable[LanguageModelInput, dict[str, Any] | BaseModel]:
+        """Dùng --json-schema của Claude Code; kết quả nằm ở trường structured_output.
 
-        def parse(msg: AIMessage):
-            parsed, err = None, None
+        Chỉ hỗ trợ schema là lớp pydantic BaseModel.
+        """
+        if not (isinstance(schema, type) and issubclass(schema, BaseModel)):
+            raise TypeError(
+                f"ClaudeCLIChatModel chỉ hỗ trợ schema là lớp pydantic, nhận {schema!r}"
+            )
+        model_cls: type[BaseModel] = schema
+
+        def parse(msg: AIMessage) -> dict[str, Any] | BaseModel:
             so = msg.additional_kwargs.get("structured_output")
             try:
                 if so is None:
@@ -210,18 +235,20 @@ class ClaudeCLIChatModel(BaseChatModel):
                         f"claude -p không trả structured_output (stop_reason="
                         f"{msg.response_metadata.get('stop_reason')})"
                     )
-                parsed = schema.model_validate(so)
+                parsed = model_cls.model_validate(so)
             except Exception as e:
                 if not include_raw:
                     raise
-                err = e
+                return {"raw": msg, "parsed": None, "parsing_error": e}
             return (
-                {"raw": msg, "parsed": parsed, "parsing_error": err}
+                {"raw": msg, "parsed": parsed, "parsing_error": None}
                 if include_raw
                 else parsed
             )
 
-        return self.bind(json_schema=schema.model_json_schema()) | RunnableLambda(parse)
+        return self.bind(json_schema=model_cls.model_json_schema()) | RunnableLambda(
+            parse
+        )
 
     def _command(self, system: str, json_schema: dict | None) -> list[str]:
         cmd = [

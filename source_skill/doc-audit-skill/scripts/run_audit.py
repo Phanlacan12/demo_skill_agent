@@ -1,25 +1,32 @@
-"""Chạy một lần thẩm định SAD / LLD / Sizing và ghi kết quả theo output slot của agent card (SKILL.md).
+"""Chạy một lần thẩm định SAD / LLD / Sizing và ghi kết quả theo output slot của agent
+card (SKILL.md).
 
 Ví dụ:
     python scripts/run_audit.py --project GenSlide --period 2026-H2 \\
         --sad sad.docx --lld lld.docx --sizing sizing.xlsx --output-dir out/
 
     # chỉ lớp deterministic, không gọi LLM, không gửi tài liệu đi đâu
-    python scripts/run_audit.py --project GenSlide --sad sad.docx --no-llm --output-dir out/
+    python scripts/run_audit.py --project GenSlide --sad sad.docx --no-llm \\
+        --output-dir out/
 
-Khoá API chỉ đọc từ biến môi trường (ANTHROPIC_API_KEY / OPENAI_API_KEY), không nhận qua tham số dòng lệnh.
+Khoá API chỉ đọc từ biến môi trường (ANTHROPIC_API_KEY / OPENAI_API_KEY), không nhận qua
+tham số dòng lệnh.
 
 Kết quả trong --output-dir:
-    result.json                kết luận theo tiêu chí (slot `result`, schema: references/output-schema.md)
-    bao-cao-tham-dinh.md       báo cáo đọc trực tiếp (slot `artifact-1`)
-    outputs.json               manifest: verdict, số tiêu chí theo trạng thái, đường dẫn từng slot
-    work/<kỳ>_<dự án>/         parsed_input.json, prompt_manifest.json, llm_calls/ (CHỨA NGUYÊN VĂN tài liệu)
+    result.json           kết luận theo tiêu chí (slot `result`, schema:
+                          references/output-schema.md)
+    bao-cao-tham-dinh.md  báo cáo đọc trực tiếp (slot `artifact-1`)
+    outputs.json          manifest: verdict, số tiêu chí theo trạng thái, đường dẫn
+                          từng slot
+    work/<kỳ>_<dự án>/    parsed_input.json, prompt_manifest.json, llm_calls/ (CHỨA
+                          NGUYÊN VĂN tài liệu)
 Manifest cũng được in ra stdout (một dòng JSON cuối cùng).
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
 import os
@@ -86,7 +93,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     o.add_argument(
         "--projects-dir",
         type=Path,
-        help="Thư mục dữ liệu dự án có sẵn (waivers.yaml, audit_log.jsonl của các kỳ trước). "
+        help="Thư mục dữ liệu dự án có sẵn (waivers.yaml, audit_log.jsonl của các kỳ "
+        "trước). "
         "Không dùng cùng --waivers",
     )
     o.add_argument(
@@ -128,7 +136,8 @@ def parse_args(argv=None) -> argparse.Namespace:
             p.error(f"--{key}: không tìm thấy file {f}")
         if f.suffix.lower() not in formats:
             p.error(
-                f"--{key}: định dạng {f.suffix} không hỗ trợ, cần một trong {sorted(formats)}"
+                f"--{key}: định dạng {f.suffix} không hỗ trợ, cần một trong "
+                f"{sorted(formats)}"
             )
         if f.stat().st_size > MAX_INPUT_MB * 1024 * 1024:
             p.error(f"--{key}: file lớn hơn {MAX_INPUT_MB} MB")
@@ -155,9 +164,10 @@ def configure_llm(args: argparse.Namespace) -> None:
 
 
 def main(argv=None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):  # Windows: console mặc định không phải UTF-8
-        sys.stdout.reconfigure(encoding="utf-8")
-        sys.stderr.reconfigure(encoding="utf-8")
+    # Windows: console mặc định không phải UTF-8
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
     args = parse_args(argv)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
@@ -179,11 +189,13 @@ def main(argv=None) -> int:
         if args.waivers:
             shutil.copyfile(args.waivers, target)
         elif target.exists():
-            target.unlink()  # chạy lại cùng --output-dir: không giữ ngoại lệ của lần trước
+            # chạy lại cùng --output-dir: không giữ ngoại lệ của lần trước
+            target.unlink()
 
     sys.path.insert(0, str(SCRIPTS_DIR))
-    from src.main import run  # noqa: E402  (import sau khi đặt env)
-    from src.reporters.markdown_gen import render_markdown  # noqa: E402
+    # import sau khi đặt env
+    from src.main import run
+    from src.reporters.markdown_gen import render_markdown
 
     ns = argparse.Namespace(
         project=args.project,
@@ -209,7 +221,10 @@ def main(argv=None) -> int:
     report_path.write_text(render_markdown(report), encoding="utf-8")
 
     warnings = [
-        f"{slot}: {path.name} {path.stat().st_size} byte vượt maxBytes {SLOT_LIMITS[slot]}"
+        (
+            f"{slot}: {path.name} {path.stat().st_size} byte vượt maxBytes "
+            f"{SLOT_LIMITS[slot]}"
+        )
         for slot, path in (("result", result_path), ("artifact-1", report_path))
         if path.stat().st_size > SLOT_LIMITS[slot]
     ]

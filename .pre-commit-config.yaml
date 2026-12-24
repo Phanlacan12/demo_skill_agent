@@ -5,6 +5,8 @@ repos:
     -   id: check-yaml
         # manifest k8s (template_a2a/agent-urd-sample/nen-tang/) gồm nhiều document `---`
         args: [--allow-multiple-documents]
+        # template Helm là Go template ({{- ... }}), không phải YAML: kiểm bằng `helm lint`
+        exclude: ^dong-goi-image/helm/[^/]+/templates/
     -   id: end-of-file-fixer
     -   id: trailing-whitespace
 # rev của isort / black phải khớp phiên bản ghim trong requirements-dev.txt

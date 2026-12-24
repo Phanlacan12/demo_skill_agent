@@ -1,0 +1,54 @@
+{{- if .Values.tests.enabled }}
+# helm test <release> -n <namespace>: kiem_ket_noi.py nhanh qua đúng địa chỉ BE gọi (Ingress), không gọi AI.
+# A0 health, A1 card + URL /a2a, BE19 hợp đồng 1.9.0, ERR bảng mã lỗi, ERR-KEY X-API-Key.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "agent.fullname" . }}-kiem-ket-noi
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    seccompProfile: {type: RuntimeDefault}
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.hostAliases }}
+  hostAliases:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.affinity }}
+  affinity:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  containers:
+    - name: kiem-ket-noi
+      image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      command: [python, /app/kiem-tra/kiem_ket_noi.py, nhanh, --url, {{ include "agent.url" . | quote }}]
+      env:
+        - name: HOME
+          value: /tmp
+        - name: A2A_API_KEY
+          valueFrom:
+            secretKeyRef: {name: {{ include "agent.secretName" . | quote }}, key: A2A_API_KEY}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+{{- end }}

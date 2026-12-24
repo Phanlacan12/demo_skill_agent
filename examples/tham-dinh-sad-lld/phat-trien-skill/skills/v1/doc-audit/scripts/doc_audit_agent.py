@@ -231,7 +231,7 @@ class DocAuditAgent(BaseAgent):
         report = final["report"]
         if tracker is not None:
             tracker.raise_if_fatal(report)
-        items = self._items(ctx, report, files, use_llm)
+        items = self._items(report, files, use_llm)
         artifacts = {
             "artifact-1": Artifact.text(p.markdown.render_markdown(report)),
             "artifact-2": Artifact(
@@ -394,7 +394,7 @@ class DocAuditAgent(BaseAgent):
 
     # ---------- đầu ra ----------
     def _items(
-        self, ctx: RunContext, report: Any, files: dict[str, Path | None], use_llm: bool
+        self, report: Any, files: dict[str, Path | None], use_llm: bool
     ) -> list[dict[str, Any]]:
         """96 ItemResult theo thứ tự checklist."""
         checklist = self.pipeline.checklist.get_checklist()
@@ -433,19 +433,25 @@ def sniff(path: Path) -> str:
         return ".pdf"
     if head.startswith(b"PK"):
         try:
-            names = set(zipfile.ZipFile(path).namelist())
+            with zipfile.ZipFile(path) as zf:
+                names = set(zf.namelist())
         except zipfile.BadZipFile:
             return ""
-        if "word/document.xml" in names:
-            return ".docx"
-        if "xl/workbook.xml" in names:
-            return ".xlsx"
-        return ""
+        return _ooxml_format(names)
     try:
         head.decode("utf-8")
     except UnicodeDecodeError:
         return ""
     return ".md" if head.strip() else ""
+
+
+def _ooxml_format(names: set[str]) -> str:
+    """Đuôi tệp của gói OOXML theo danh sách phần trong zip: docx / xlsx, khác -> ""."""
+    if "word/document.xml" in names:
+        return ".docx"
+    if "xl/workbook.xml" in names:
+        return ".xlsx"
+    return ""
 
 
 def item_of(r: Any, version: str) -> dict[str, Any]:

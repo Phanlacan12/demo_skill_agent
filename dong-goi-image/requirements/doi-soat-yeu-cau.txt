@@ -1,0 +1,8 @@
+# phụ thuộc của skill doi-soat-yeu-cau (v4), cài thêm vào môi trường chạy skillops
+langchain-core>=0.3
+langchain-anthropic>=0.2
+python-docx>=1.1
+pypdf>=4.0
+openpyxl>=3.1
+# agent tự chạy `graphify update <kho> --no-cluster` (bản đang dùng trên máy dev)
+graphifyy==0.9.113

@@ -12,7 +12,8 @@ Mỗi tiến trình một thư mục riêng, nên bản cũ và bản mới cùn
 canary không đụng lượt của nhau. Lượt kết thúc bình thường thì TaskExecutor xoá thư mục
 của lượt; tiến trình chết giữa lượt (kill -9, mất điện) thì thư mục còn lại, và tiến
 trình kế tiếp của cùng skill xoá nó lúc khởi động (`reap`): chỉ xoá thư mục mà tiến
-trình ghi trong `.pid` đã chết. Tiến trình thoát bình thường thì tự xoá thư mục của mình.
+trình ghi trong `.pid` đã chết. Tiến trình thoát bình thường thì tự xoá thư mục của
+mình.
 """
 
 from __future__ import annotations
@@ -74,7 +75,9 @@ class Workspace:
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def reap(self) -> list[Path]:
-        """Xoá thư mục của các tiến trình đã chết (cùng skill); trả các thư mục đã xoá."""
+        """Xoá thư mục của các tiến trình đã chết (cùng skill); trả các thư mục đã
+        xoá.
+        """
         removed = []
         for d in sorted(self.base.iterdir()):
             if d == self.dir or not d.is_dir():
